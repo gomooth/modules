@@ -3,6 +3,7 @@ package helper
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/jwt"
+	"github.com/gomooth/pkg/http/jwt/jwtstore"
 	"github.com/gomooth/pkg/http/middleware"
 
 	"server-api/internal/global"
@@ -24,7 +25,7 @@ func AdminGuard() []gin.HandlerFunc {
 		middleware.JWTStatefulWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
-			AdminStatefulStore(), // 多地登录
+			jwtstore.NewMultiRedisStore(global.AdminSessionStoreClient), // 多地登录
 		),
 	}
 	if factory, injected := registry.AdminRoleCheck(); injected {
@@ -43,7 +44,7 @@ func UserGuard() []gin.HandlerFunc {
 		middleware.JWTStatefulWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
-			UserStatefulStore(), // 单端登录
+			jwtstore.NewSingleRedisStore(global.SessionStoreClient), // 单端登录
 		),
 		middleware.WithRole(attr.RoleUser),
 		auditIdentitySetter(),

@@ -11,10 +11,7 @@ import (
 )
 
 type User struct {
-	ID        uint           `gorm:"primaryKey"`
-	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	DeletedAt gorm.DeletedAt `gorm:"index"`
+	ID uint `gorm:"primaryKey"`
 
 	CheckedGenre uint8       `gorm:"not null;comment:当前选择角色"`
 	Account      string      `gorm:"not null;size:32;uniqueIndex;comment:账号"`
@@ -28,6 +25,10 @@ type User struct {
 	LastDriverNo string `gorm:"not null;size:32;default:'';comment:最后登录设备号"`
 
 	UserRoles []*UserRole `gorm:"foreignKey:UserID"`
+
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }
 
 func (u User) HasPassword() bool {

@@ -9,10 +9,7 @@ import (
 )
 
 type UserStat struct {
-	ID        uint           `gorm:"primaryKey"`
-	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	DeletedAt gorm.DeletedAt `gorm:"index"`
+	ID uint `gorm:"primaryKey"`
 
 	UserID         uint                  `gorm:"not null;uniqueIndex"`
 	InviterID      uint                  `gorm:"not null;comment:邀请者ID"`
@@ -25,4 +22,8 @@ type UserStat struct {
 	UTMTerm        string                `gorm:"column:utm_term;size:256;comment:注册时广告投放字词关键字"`
 	UTMContent     string                `gorm:"column:utm_content;size:256;comment:注册时广告投放内容"`
 	LastVisitAt    *time.Time
+
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }

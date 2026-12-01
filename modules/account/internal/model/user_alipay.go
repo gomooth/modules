@@ -7,10 +7,7 @@ import (
 )
 
 type UserAlipay struct {
-	ID        uint           `gorm:"primaryKey"`
-	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	DeletedAt gorm.DeletedAt `gorm:"index"`
+	ID uint `gorm:"primaryKey"`
 
 	UserID uint `gorm:"not null;index"`
 	BindAt *time.Time
@@ -22,4 +19,8 @@ type UserAlipay struct {
 	AvatarURL string
 
 	Mobile string // 手机号
+
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }

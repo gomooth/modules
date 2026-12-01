@@ -104,6 +104,7 @@ modules/<模块>/internal/service/<面>/<域>/   # 能力包（镜像；生成�
 - `Service` 是空结构体 `type service struct{}`
 - 方法第一个参数为 `context.Context`
 - `Service` 不持有状态，每次通过 `new(service)` 实例化
+- **禁止 Service 直接使用 `*gorm.DB`（含 `global.Database()`、`db.WithContext`、`db.Transaction`）**——分层契约：DB 操作全部落 DAO（`repository-standard.md` 的「原始模式」=DAO 层事务方法）；**复杂事务/多表原子操作下沉为 DAO 方法**（service 转调+缓存失效挂尾），service 层只见领域语义与编排
 - DAO 通过工厂函数获取：`pdao.NewUser()`、`pdao.NewVWUser()`
 - DAO 错误必须用 `xerror.WrapWithXCode` 包装成业务错误码，禁止泄漏数据库细节
 - 使用 `dbquery.NewQuery(filter, options...)` 构建查询选项
@@ -157,3 +158,22 @@ return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
     - 资源名用复数名词（如：tokens, passwords, users, files）
     - 操作通过 HTTP Method + 资源名表达，不用动词
     - 路径参数用 `:id`、`:genre`、`:business` 等单数名词
+
+### 禁止在循环内调用 DAO
+
+for/range 循环体内不得调用 DAO 工厂或执行查询（`dao.NewXxx()`、`db.Raw` 等）——N+1 查询与连接开销。正确形态：循环外一次性批量预取（`IN` 集合/`Pluck` 预载），循环内纯内存过滤与组装：
+
+```go
+// 好：循环外批量取，循环内组装
+ids := make([]uint, 0, len(items))
+for _, it := range items { ids = append(ids, it.ID) }
+perms, err := dao.NewPermission().ListByIDs(ctx, ids) // 循环外一次
+for _, p := range perms { ... }
+
+// 禁止：循环内逐次查询
+for _, it := range items {
+	p, _ := dao.NewPermission().First(ctx, it.ID) // N+1
+}
+```
+
+循环内的条件分支若需查询（如按条件选数据源），先纯内存判定条件、循环外取数。

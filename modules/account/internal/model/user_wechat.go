@@ -7,10 +7,7 @@ import (
 )
 
 type UserWechat struct {
-	ID        uint           `gorm:"primaryKey"`
-	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
-	DeletedAt gorm.DeletedAt `gorm:"index"`
+	ID uint `gorm:"primaryKey"`
 
 	UserID uint `gorm:"not null;index"`
 	BindAt *time.Time
@@ -29,4 +26,8 @@ type UserWechat struct {
 	PhoneNumber      string
 	PurePhoneNumber  string
 	PhoneCountryCode string
+
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }

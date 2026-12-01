@@ -36,7 +36,7 @@ type ListenerFailure struct {
 
 // failedJob / failedListener gorm 模型（不导出：表 failed_jobs / failed_listeners）。
 type failedJob struct {
-	gorm.Model
+	ID uint `gorm:"primaryKey"`
 
 	JobName     string
 	JobArgs     string
@@ -45,6 +45,10 @@ type failedJob struct {
 	Handled     bool
 	HandledAt   *int64
 	Compensated bool
+
+	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }
 
 type failedListener struct {

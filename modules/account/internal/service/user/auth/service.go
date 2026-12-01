@@ -75,7 +75,10 @@ func (s *Service) makeToken(ctx context.Context, user *model.VWUser, opt *LoginO
 
 	duration := 1 * 24 * time.Hour
 	// 单一登陆
-	store := helper.UserStatefulStore()
+	store, err := helper.UserStatefulStore()
+	if err != nil {
+		return nil, err
+	}
 	tk, err := jwt.NewTokenBuilder(
 		[]byte(global.Config().App.Secret),
 		httpcontext.User{
@@ -138,7 +141,11 @@ func (s *Service) Logout(ctx context.Context) error {
 		return nil
 	}
 
-	if err := helper.UserStatefulStore().Clean(ctx, owner.GetID()); nil != err {
+	store, serr := helper.UserStatefulStore()
+	if serr != nil {
+		return serr
+	}
+	if err := store.Clean(ctx, owner.GetID()); nil != err {
 		return xerror.WrapWithXCode(err, ecode.ErrorHandleFailed)
 	}
 
