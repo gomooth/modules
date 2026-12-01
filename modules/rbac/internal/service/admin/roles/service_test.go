@@ -1,0 +1,167 @@
+package roles
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"server-api/internal/global"
+	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/model"
+	"server-api/testhelper"
+)
+
+func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+
+func setupRoles(t *testing.T) {
+	t.Helper()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
+	cleanup := func() {
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (601, 602)")
+		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'svc-roles-%')")
+		db.Exec("DELETE FROM roles WHERE title LIKE 'svc-roles-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+}
+
+// TestRolesCRUD 域行为全链路：创建→详情→修改→列表→删除；标题冲突；
+// 写路径触发权限集失效（版本号 bump 不报错）。
+func TestRolesCRUD(t *testing.T) {
+	setupRoles(t)
+	ctx := context.Background()
+	svc := new(Service)
+
+	// 创建
+	in := &CreateRequest{Title: "svc-roles-admin", Remark: "运营", State: 1, DataScope: 1}
+	require.NoError(t, in.Validate())
+	created, err := svc.Create(ctx, in)
+	require.NoError(t, err)
+	require.NotNil(t, created)
+	assert.NotZero(t, created.ID)
+	assert.Equal(t, "svc-roles-admin", created.Title)
+
+	// 标题冲突（唯一约束语义 → 业务错误码）
+	_, err = svc.Create(ctx, &CreateRequest{Title: "svc-roles-admin", State: 1, DataScope: 1})
+	assert.Error(t, err, "重复标题应返回冲突错误")
+
+	// 详情
+	got, err := svc.First(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "svc-roles-admin", got.Title)
+
+	// 修改（改备注+状态）
+	modified, err := svc.Modify(ctx, created.ID, &ModifyRequest{CreateRequest{Title: "svc-roles-admin2", Remark: "改备注", State: 1, DataScope: 2}})
+	require.NoError(t, err)
+	assert.Equal(t, "svc-roles-admin2", modified.Title)
+	assert.Equal(t, "改备注", modified.Remark)
+
+	// 列表（过滤标题）
+	list, total, err := svc.Paginate(ctx, &PaginateRequest{FilterTitleLike: "svc-roles-admin2"})
+	require.NoError(t, err)
+	assert.Equal(t, uint(1), total)
+	assert.Len(t, list, 1)
+
+	// 删除（软删）
+	require.NoError(t, svc.Delete(ctx, created.ID))
+	_, err = svc.First(ctx, created.ID)
+	assert.Error(t, err, "软删后详情应 404 语义")
+}
+
+// TestRolePermissionsReplace 角色-权限全量替换语义（PUT）：
+// 差集增删、保留交集；写后失效；不存在的权限点拒绝。
+func TestRolePermissionsReplace(t *testing.T) {
+	setupRoles(t)
+	ctx := context.Background()
+
+	role, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-perm", State: 1, DataScope: 1})
+	require.NoError(t, err)
+
+	db, _ := global.Database().Get(dao.DBName())
+	p1 := &model.Permission{Type: 1, Title: "r1", Method: "GET", Path: "/admin/rbac/svc-r1", State: 1}
+	p2 := &model.Permission{Type: 1, Title: "r2", Method: "GET", Path: "/admin/rbac/svc-r2", State: 1}
+	p3 := &model.Permission{Type: 1, Title: "r3", Method: "GET", Path: "/admin/rbac/svc-r3", State: 1}
+	require.NoError(t, db.Create(p1).Error)
+	require.NoError(t, db.Create(p2).Error)
+	require.NoError(t, db.Create(p3).Error)
+
+	// 初次全量：[p1, p2]
+	require.NoError(t, new(Service).ReplacePermissions(ctx, role.ID, []uint{p1.ID, p2.ID}))
+	ids, err := dao.NewRolePermission().PermissionIDsOfRole(ctx, role.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uint{p1.ID, p2.ID}, ids)
+
+	// 再替换：[p2, p3]——p1 删、p2 留、p3 增
+	require.NoError(t, new(Service).ReplacePermissions(ctx, role.ID, []uint{p2.ID, p3.ID}))
+	ids, err = dao.NewRolePermission().PermissionIDsOfRole(ctx, role.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uint{p2.ID, p3.ID}, ids, "全量替换语义：差集增删保留交集")
+
+	// 不存在的权限点 → 拒绝且零变更
+	err = new(Service).ReplacePermissions(ctx, role.ID, []uint{p3.ID, 99999})
+	assert.Error(t, err, "绑定不存在的权限点应拒绝")
+	ids, err = dao.NewRolePermission().PermissionIDsOfRole(ctx, role.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uint{p2.ID, p3.ID}, ids, "拒绝时零变更（事务回滚语义）")
+}
+
+// TestUserRoleReplace 用户角色全量替换（PUT）语义：差集增删+失效扇出。
+func TestUserRoleReplace(t *testing.T) {
+	setupRoles(t)
+	ctx := context.Background()
+
+	role, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-bind", State: 1, DataScope: 1})
+	require.NoError(t, err)
+
+	svc := new(Service)
+	require.NoError(t, svc.ReplaceUserRoles(ctx, 601, []uint{role.ID}))
+	require.NoError(t, svc.ReplaceUserRoles(ctx, 602, []uint{role.ID}))
+
+	roles, err := dao.NewRole().RolesOfUser(ctx, 601)
+	require.NoError(t, err)
+	assert.Len(t, roles, 1)
+
+	// 601 换绑为空（清空）
+	require.NoError(t, svc.ReplaceUserRoles(ctx, 601, nil))
+	roles, err = dao.NewRole().RolesOfUser(ctx, 601)
+	require.NoError(t, err)
+	assert.Empty(t, roles)
+
+	// 602 保持
+	roles, err = dao.NewRole().RolesOfUser(ctx, 602)
+	require.NoError(t, err)
+	assert.Len(t, roles, 1)
+
+	// 不存在的角色拒绝
+	err = svc.ReplaceUserRoles(ctx, 601, []uint{99999})
+	assert.Error(t, err)
+}
+
+// TestProfile 当前用户角色与权限集出口。
+func TestProfile(t *testing.T) {
+	setupRoles(t)
+	ctx := context.Background()
+
+	role, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-profile", State: 1, DataScope: 1})
+	require.NoError(t, err)
+
+	db, _ := global.Database().Get(dao.DBName())
+	perm := &model.Permission{Type: 1, Title: "profile-p", Method: "GET", Path: "/admin/rbac/svc-profile", State: 1}
+	require.NoError(t, db.Create(perm).Error)
+	require.NoError(t, db.Create(&model.RolePermission{RoleID: role.ID, PermissionID: perm.ID}).Error)
+	require.NoError(t, db.Create(&model.RbacUserRole{UserID: 602, RoleID: role.ID}).Error)
+
+	p, err := new(Service).Profile(ctx, 602)
+	require.NoError(t, err)
+	assert.Len(t, p.Roles, 1)
+	assert.Equal(t, "svc-roles-profile", p.Roles[0].Title)
+	assert.NotEmpty(t, p.Permissions, "profile 应含权限点集")
+
+	// 无绑定用户：空集非错误
+	p, err = new(Service).Profile(ctx, 601)
+	require.NoError(t, err)
+	assert.Empty(t, p.Roles)
+}

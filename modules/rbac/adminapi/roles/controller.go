@@ -1,0 +1,244 @@
+package roles
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/gomooth/pkg/http/httpcontext"
+	"github.com/gomooth/utils/valutil"
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
+
+	menusSvc "server-api/modules/rbac/internal/service/admin/menus"
+	svc "server-api/modules/rbac/internal/service/admin/roles"
+	"server-api/shared/lang"
+)
+
+// Controller Roles管理（域包薄层：参数解析与响应封装）。
+type Controller struct {
+}
+
+func (c *Controller) Paginate(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	var in svc.PaginateRequest
+	if err := ctx.ShouldBindQuery(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	records, total, err := new(svc.Service).Paginate(ctx, &in)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.ListWithPagination(total, records)
+}
+
+func (c *Controller) Create(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	var in svc.CreateRequest
+	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	entity, err := new(svc.Service).Create(ctx, &in)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Post(entity)
+}
+
+func (c *Controller) Detail(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	entity, err := new(svc.Service).First(ctx, uint(id))
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Retrieve(entity)
+}
+
+func (c *Controller) Modify(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	var in svc.ModifyRequest
+	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	entity, err := new(svc.Service).Modify(ctx, uint(id), &in)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Post(entity)
+}
+
+func (c *Controller) Delete(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	if err := new(svc.Service).Delete(ctx, uint(id)); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Delete(nil)
+}
+
+// Permissions 角色当前权限点列表（替换界面回显）。
+func (c *Controller) Permissions(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	records, err := new(svc.Service).PermissionsOfRole(ctx, uint(id))
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Retrieve(records)
+}
+
+// ReplacePermissions 角色-权限全量替换（差集增删保留交集）。
+func (c *Controller) ReplacePermissions(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	var in svc.ReplacePermissionsRequest
+	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := new(svc.Service).ReplacePermissions(ctx, uint(id), in.PermissionIDs); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.WithMessage("替换成功")
+}
+
+// UserRoles 用户当前角色列表。
+func (c *Controller) UserRoles(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	userID := valutil.Int(ctx.Param("userID"))
+	if userID <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	// 复用 profile 出口形态（角色列表）
+	p, err := new(svc.Service).Profile(ctx, uint(userID))
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Retrieve(p.Roles)
+}
+
+// ReplaceUserRoles 用户-角色全量替换。
+func (c *Controller) ReplaceUserRoles(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	userID := valutil.Int(ctx.Param("userID"))
+	if userID <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	var in svc.ReplaceUserRolesRequest
+	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := new(svc.Service).ReplaceUserRoles(ctx, uint(userID), in.RoleIDs); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.WithMessage("替换成功")
+}
+
+// Profile 当前登录者角色与权限集+菜单树（前端动态路由数据源）。
+func (c *Controller) Profile(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	user, err := httpcontext.Parse(ctx)
+	if err != nil || user.User() == nil || user.User().GetID() == 0 {
+		rru.WithError(xerror.NewXCode(xcode.Unauthorized))
+		return
+	}
+	userID := user.User().GetID()
+
+	p, err := new(svc.Service).Profile(ctx, userID)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	// 菜单树（menus 能力包——前端动态路由；super=全量启用菜单）
+	menuTree, err := new(menusSvc.Service).MenusOfUser(ctx, userID)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Retrieve(profilePayload{Roles: p.Roles, Permissions: p.Permissions, IsSuper: p.IsSuper, Menus: menuTree})
+}
+
+// profilePayload profile 响应聚合（roles 域聚合 menus 能力包——面层组合）。
+type profilePayload struct {
+	Roles       interface{} `json:"roles"`
+	Permissions interface{} `json:"permissions"`
+	IsSuper     bool        `json:"isSuper"`
+	Menus       interface{} `json:"menus"`
+}
