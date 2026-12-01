@@ -1,0 +1,60 @@
+package mqhelper
+
+import (
+	"context"
+	"testing"
+
+	"github.com/gomooth/mq"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeConsumeServer 测试假引擎（实现 IConsumeServer 空壳）。
+type fakeConsumeServer struct{}
+
+func (f *fakeConsumeServer) Register(dest string, handler mq.IHandler, opts ...mq.RegisterOption) error {
+	return nil
+}
+func (f *fakeConsumeServer) Start(ctx context.Context) error       { return nil }
+func (f *fakeConsumeServer) Shutdown(ctx context.Context) error    { return nil }
+func (f *fakeConsumeServer) HealthCheck(ctx context.Context) error { return nil }
+func (f *fakeConsumeServer) Count() uint                           { return 0 }
+
+// TestRegisterAndBuild 注册后可按名构造出工厂产出物。
+func TestRegisterAndBuild(t *testing.T) {
+	t.Cleanup(func() { unregisterEngineForTest("test-engine") })
+
+	RegisterEngine("test-engine", func() (mq.IConsumeServer, error) {
+		return &fakeConsumeServer{}, nil
+	})
+
+	svr, err := BuildEngine("test-engine")
+	require.NoError(t, err)
+	assert.IsType(t, &fakeConsumeServer{}, svr)
+}
+
+// TestBuildUnknownEngine 未注册引擎返回 error（含引擎名，启动期不静默）。
+func TestBuildUnknownEngine(t *testing.T) {
+	_, err := BuildEngine("nope-engine")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nope-engine")
+}
+
+// TestRegisterDuplicatePanics 重复注册同名引擎 panic（装配错误启动期暴露）。
+func TestRegisterDuplicatePanics(t *testing.T) {
+	t.Cleanup(func() { unregisterEngineForTest("dup-engine") })
+
+	RegisterEngine("dup-engine", func() (mq.IConsumeServer, error) {
+		return &fakeConsumeServer{}, nil
+	})
+	assert.Panics(t, func() {
+		RegisterEngine("dup-engine", func() (mq.IConsumeServer, error) {
+			return &fakeConsumeServer{}, nil
+		})
+	})
+}
+
+// unregisterEngineForTest 委托导出版（单实现）。
+func unregisterEngineForTest(name string) {
+	UnregisterEngineForTest(name)
+}

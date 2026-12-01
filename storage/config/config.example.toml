@@ -1,0 +1,246 @@
+[server]
+    # 静态资源（端口共享：上传域名与目录）
+    [server.resource]
+    # 资源域名
+    host = "https://res.domain.com"
+    # 资源上传目录。该目录为 host 的根目录，相对于项目根目录，或者使用绝对路径
+    path = "storage/public"
+
+    # 用户端端口（:8000，面向登录用户，JWT 鉴权独立）
+    [server.user]
+    # 服务监听地址和端口
+    addr = "0.0.0.0:8000"
+    # 端口隔离模式：path=目录隔离（同域名，URL 带 /user 端口段；缺省）| domain=域名隔离（独立域名，无端口段）
+    # 改后需重启（不参与热重载）；非法取值启动报错
+    # isolation = "path"
+    # 服务域名
+    host = ""
+        # HTTP 缓存
+        [server.user.cache]
+        enabled = false
+        addr    = "127.0.0.1:6379"
+        auth    = ""
+        db      = 4
+        # 会话 Redis DB（与其他端口隔离：同一用户两端登录互不顶号、注销不连坐）
+        [server.user.session]
+        db = 10
+        # CORS 跨域白名单（prod 未配置=拒绝跨域并告警；local 全放行）
+        [server.user.cors]
+        origins = []
+        # 登录限流（防爆破；enabled 缺省=开，显式 false 才关；内存令牌桶零 Redis 依赖，
+        # 多实例各自计数；精确全局限流需 Redis 后续扩展）
+        [server.user.rate_limit]
+        ip_per_minute = 10
+        account_per_minute = 5
+
+    # 管理端端口（:8001，面向管理后台，JWT 鉴权独立）
+    [server.admin]
+    addr = "0.0.0.0:8001"
+    # 端口隔离模式（语义同 [server.user].isolation；缺省 path）
+    # isolation = "path"
+    host = ""
+        [server.admin.cache]
+        enabled = false
+        addr    = "127.0.0.1:6379"
+        auth    = ""
+        db      = 4
+        # 会话 Redis DB（与用户端隔离，默认 11）
+        [server.admin.session]
+        db = 11
+        # CORS 跨域白名单（prod 未配置=拒绝跨域并告警；local 全放行）
+        [server.admin.cors]
+        origins = []
+        # 登录限流（语义同 [server.user.rate_limit]）
+        [server.admin.rate_limit]
+        ip_per_minute = 10
+        account_per_minute = 5
+        # 管理端操作审计（默认关，显式 enabled=true 才开；开启需重启（建表随启动态
+        # ——false/缺省启动不建 audit_logs 表，热开未建表=写失败丢批）；每请求读取
+        # 支持热关；异步批量落库不阻塞请求，查询面 GET /admin/audit/audits）
+        [server.admin.audit]
+        enabled = false
+
+    # OpenAPI 三方开放面（:8002，AppID + 签名）
+    [server.openapi]
+    # 端口隔离模式（openapi 缺省 domain：三方开放面按独立域名部署；显式 path 则 URL 带 /openapi 端口段）
+    # isolation = "domain"
+    # 服务监听地址和端口
+    addr = "0.0.0.0:8002"
+    # 服务域名
+    host = ""
+    # 签名调试开关（仅非生产环境使用，开启后匹配 debug_app_id 的请求将返回签名计算结果，不返回业务数据）
+    sign_debug_enabled = false
+    # 调试用 AppID，仅在 sign_debug_enabled=true 时生效
+    sign_debug_app_id = "sign-debugger"
+    # 调试用 AppSecret，仅在 sign_debug_enabled=true 时生效
+    sign_debug_secret = "sign-debugger-secret"
+        # OpenAPI HTTP 缓存
+        [server.openapi.cache]
+        enabled = false
+        addr    = "127.0.0.1:6379"
+        auth    = ""
+        db      = 4
+
+[app]
+# 服务标识
+id = "server-api"
+# 服务名
+name = "应用名"
+# app 环境
+env = "local"
+# 是否自动删除样例文件
+clear_example_file = false
+# 启动后是否自动删除配置文件
+clear_config_file = false
+# 监听配置文件变更，自动更新配置
+watch_config_enabled = false
+# pprof 调试服务（默认关闭；开启后 127.0.0.1:6060 提供 /debug/pprof/ 与 goroutineleak 诊断）
+pprof_enabled = false
+pprof_addr = "127.0.0.1:6060"
+# 密钥：jwt 认证等
+secret = "go-quick-server-template"
+    # 管理后台配置
+    [app.admin]
+    # 初始帐号
+    account = "admin"
+    # 初始密码
+    password = "123456"
+
+    [app.log]
+    # 日志目录
+    dir = "storage/logs"
+    # 日志等级
+    level = "info"
+    # 日志格式：text-文本(默认)，json-JSON(普遍应用于云服务器)
+    format = ""
+    # 是否输出到控制台
+    std_print = false
+    # 是否打印 http 日志
+    http_log = true
+    # 是否仅打印 http 错误日志
+    http_log_only_error = true
+
+    # 链路追踪（段语义详见 docs/configuration.md「链路追踪」；
+    # 本段不支持热重载，改动需重启生效）
+    [app.trace]
+    # 总开关：关闭 = 全局 noop，零开销
+    enabled = false
+    # OTLP collector 地址（host:port，http:// 前缀自动剥离；空 = 不上报，trace 仅进本地日志关联）
+    otlp_endpoint = ""
+    # 采样率（0.0~1.0，越界收敛：0 = 全丢弃、1 = 全采样）
+    sample_ratio = 1.0
+    # 是否生成数据库 SQL span（GORM 插件；火焰图深度，默认关）
+    db_span = false
+    # 是否生成 Redis 命令 span（高频调用 span 量大，默认关）
+    redis_span = false
+
+    # 指标（[app.metrics] 不支持热重载，改动需重启）
+    [app.metrics]
+    # 总开关：关闭 = 维持 noop，零开销
+    enabled = false
+    # OTLP collector 地址（空 = 不上报；http:// 前缀自动剥离）
+    otlp_endpoint = ""
+    # Prometheus 出口地址（enabled=true 且非空才监听；默认 127.0.0.1:6061 仅本机）
+    prom_addr = "127.0.0.1:6061"
+
+
+# 模块私有段（可选）：模块使用的数据库连接名（缺省 platform；audit_logs 重表可迁独立库）
+# [modules.audit]
+# db_connect = "platform"
+
+[data]
+    # 持久存储
+    [data.persistent]
+    enabled = true
+    # 是否自动迁移基础表
+    auto_migrate = true
+        # 默认使用 SQLite，开箱即用，无需外部依赖
+        [[data.persistent.connects]]
+        name        = "platform"
+        type        = "sqlite"
+        dsn         = "storage/db/platform.db"
+        max_idle    = 10
+        max_open    = 100
+        log_mode    = false
+        max_life_time = 3600
+
+        # MySQL 示例（按需切换）：
+        # [[data.persistent.connects]]
+        # name        = "platform"
+        # type        = "mysql"
+        # dsn         = "user:password@tcp(127.0.0.1:3306)/platform?charset=utf8mb4&parseTime=true&loc=Local"
+        # max_idle    = 10
+        # max_open    = 100
+        # log_mode    = false
+        # max_life_time = 3600
+
+        # PostgreSQL 示例：
+        # [[data.persistent.connects]]
+        # name        = "platform"
+        # type        = "postgres"
+        # dsn         = "host=127.0.0.1 user=user password=password dbname=platform port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+        # max_idle    = 10
+        # max_open    = 100
+        # log_mode    = false
+        # max_life_time = 3600
+
+    # 内存数据库 Redis
+    [data.redis]
+    enabled = false
+    addr    = "127.0.0.1:6379"
+    auth    = ""
+    db      = 0
+    idle    = 100
+    active  = 10
+    wait    = true
+    connect_timeout = 3000
+
+    [data.elasticsearch]
+    enabled = false
+    urls = ["http://127.0.0.1:9200"]
+    sniff_enabled = false
+    debug_enabled = true
+        [data.elasticsearch.index]
+        key = ""
+
+    # 缓存
+    [data.cache]
+    enabled = false
+    engine = "redis"
+        [data.cache.redis]
+        addr    = "127.0.0.1:6379"
+        auth    = ""
+        db      = 4
+
+    # 分布式锁
+    [data.locker]
+    enabled = false
+    engine = "redis"
+        [data.locker.redis]
+        addr    = "127.0.0.1:6379"
+        auth    = ""
+        db      = 3
+
+
+# 消息消费者
+[consumer]
+    # 消费引擎：redis（默认）；kafka/httpsqs/rabbitmq 经 `mooth add-consumer/add-producer --engine` 启用或手工接线（docs/mq.md）
+    engine = "redis"
+
+    [consumer.redis]
+    addr    = "127.0.0.1:6379"
+    auth    = ""
+    db      = 3
+
+
+# 消息生产者
+[producer]
+    # 生产引擎：显式必填、无缺省（未配置即报错，防存量 kafka 部署静默切引擎）
+    # 示例取 redis；kafka/httpsqs/rabbitmq 经 `mooth add-consumer/add-producer --engine` 启用或手工接线（docs/mq.md）
+    engine  = "redis"
+
+    [producer.redis]
+    addr    = "127.0.0.1:6379"
+    auth    = ""
+    db      = 3
+
