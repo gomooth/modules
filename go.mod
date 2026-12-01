@@ -16,7 +16,7 @@ require (
 	github.com/gomooth/locker v0.2.0
 	github.com/gomooth/mq v0.4.0
 	github.com/gomooth/mq-redis v0.4.0
-	github.com/gomooth/pkg v0.7.3
+	github.com/gomooth/pkg v0.10.0
 	github.com/gomooth/utils v0.2.0
 	github.com/gomooth/xerror v0.1.0
 	github.com/prometheus/client_golang v1.24.1
@@ -36,6 +36,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.44.0
+	gorm.io/driver/mysql v1.6.0
 	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.2
 )
@@ -119,6 +120,5 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
-	gorm.io/driver/mysql v1.6.0 // indirect
 	gorm.io/driver/postgres v1.6.3 // indirect
 )

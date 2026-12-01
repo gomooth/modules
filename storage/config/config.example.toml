@@ -97,6 +97,8 @@ watch_config_enabled = false
 # pprof 调试服务（默认关闭；开启后 127.0.0.1:6060 提供 /debug/pprof/ 与 goroutineleak 诊断）
 pprof_enabled = false
 pprof_addr = "127.0.0.1:6060"
+# 会话形态（改后需重启）：stateless=无状态 access+refresh token 双轨（默认）；stateful=有状态滑动过期（redis 会话键顺延）
+session_mode = "stateless"
 # 密钥：jwt 认证等
 secret = "go-quick-server-template"
     # 管理后台配置

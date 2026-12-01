@@ -48,6 +48,15 @@ CWD 的用例**勿开 `t.Parallel`**（或改用 `t.Chdir`，其自带并行禁�
 - 跨包共享的包级生命周期标志（如 `global` 的 released）泄漏会炸同进程其他包的测试：用例尾部 `t.Cleanup` 复位（先例：`internal/global/release_test.go`）。
 - Mock 接口用 `testify/mock`，单元测试避免对 DB/HTTP 真实调用
 
+### 复跑幂等（count=2）
+
+改包级注册态的测试必须复位，保证同进程重复执行（`go test -count=2`）幂等：
+
+- registry 登记（消费者/任务/命令/路由/中间件注册）：`t.Cleanup(registry.ResetForTest)`（先例：`internal/registry/registry_test.go`）
+- 全局生命周期标志（released 等）：`t.Cleanup(global.ResetForTest)`
+- mqhelper 引擎/生产者表：`t.Cleanup(func() { mqhelper.UnregisterEngineForTest(name) })`、`mqhelper.UnregisterProducerForTest(name)`
+- `SetupTestWithDB` 的 DB 初始化自带连接名幂等跳过（进程内已初始化不重复装配，重名仅在首装报错 `database.ErrDuplicateRegistration`）——注册态不在此列，仍需上述钩子自理
+
 ### SetupOptions 详解
 
 ```go

@@ -11,7 +11,7 @@ import (
 )
 
 // Register 管理端认证域路由分组（面壳 main.go NOTE 锚组合；认证域例外：
-// 公开+受保护两组域内自建，spec 见 .ai-docs/superpowers/specs/2026-11-28-face-router-cohesion-design.md）。
+// 公开+受保护两组域内自建）。
 func Register(router gin.IRouter) {
 	api := Controller{}
 
@@ -23,6 +23,7 @@ func Register(router gin.IRouter) {
 	ra.Use(accountmw.LoginRateLimit("admin")...)
 	{
 		ra.POST("/tokens", api.Token)
+		ra.POST("/tokens/refresh", api.RefreshToken) // 刷新凭证（凭 refresh token 本身认证）
 	}
 
 	// 认证：登出 + 改密（与面壳受保护组同款组合，单点 helper.AdminGuard）

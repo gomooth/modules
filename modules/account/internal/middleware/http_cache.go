@@ -14,7 +14,7 @@ import (
 
 // HTTPCache 按端口构造 HTTP 缓存中间件（缓存 Redis 连接参数由端口运行器传入）。
 func HTTPCache(addr, password string, db int) gin.HandlerFunc {
-	jwtOpt := helper.JWTOption(false)
+	jwtOpt := helper.JWTOption()
 	return middleware.HttpCache(
 		middleware.WithHttpCacheLogger(global.Log),
 		middleware.WithHttpCacheUserIDFunc(func(c *gin.Context) (uint, error) {

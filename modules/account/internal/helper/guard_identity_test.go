@@ -37,7 +37,7 @@ func TestAuditIdentitySetterStrongestRole(t *testing.T) {
 		gin.SetMode(gin.TestMode)
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		req.Header.Set(jwt.TokenHeaderKey, tokenStr)
+		req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(tokenStr))
 		c.Request = req
 		auditIdentitySetter()(c)
 		if v, ok := c.Get(sharedaudit.IdentityKey); ok {

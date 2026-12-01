@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/gomooth/pkg/http/httpcontext"
@@ -13,6 +14,7 @@ import (
 	"server-api/internal/global"
 	"server-api/modules/account/internal/attr"
 	"server-api/modules/account/internal/dao"
+	moecode "server-api/modules/account/internal/ecode"
 	"server-api/modules/account/internal/helper"
 	"server-api/modules/account/internal/model"
 	"server-api/shared/ecode"
@@ -67,37 +69,79 @@ func (s *Service) Login(ctx context.Context, in *CreateTokenRequest, opts ...Log
 	return s.makeToken(ctx, user, opt)
 }
 
+// issueToken 按会话形态签发凭证（纯签发、无登录副作用，登录与刷新共用）：
+// stateless（默认）= 无状态 access（短寿命）+ refresh token（一次性轮换、
+// 可撤销，独立键空间）；stateful = 有状态滑动会话。
+func (s *Service) issueToken(ctx context.Context, user *model.VWUser, roles []httpcontext.IRole) (*TokenEntity, error) {
+	secret := []byte(global.Config().App.Secret)
+	jwtUser := httpcontext.User{ID: user.ID, Account: user.Account, Name: user.Nickname, Roles: roles}
+	entity := &TokenEntity{}
+
+	if helper.SessionMode() == helper.SessionModeStateless {
+		refreshStore, err := helper.RefreshUserStatefulStore()
+		if err != nil {
+			return nil, err
+		}
+		// 软单端：新登录使旧 refresh 失效（无状态 access 最长残留一个短寿命周期）
+		_ = refreshStore.Clean(ctx, user.ID)
+
+		accessTk, err := jwt.NewTokenBuilder(secret, jwtUser).
+			WithIssuer(global.Config().App.ID).
+			WithExpiration(helper.AccessTokenTTL).
+			Build()
+		if err != nil {
+			return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+		}
+		refreshTk, err := jwt.NewTokenBuilder(secret, jwtUser).
+			WithIssuer(global.Config().App.ID).
+			WithExtendData("face", "user"). // 面标识：跨面 refresh 在对端刷新点直接拒绝（不触发族吊销）
+			WithTokenType(jwt.TokenTypeRefresh).
+			WithExpiration(helper.SessionAbsoluteTTL).
+			WithStatefulStore(refreshStore).
+			Build()
+		if err != nil {
+			return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+		}
+		if entity.AccessToken, err = accessTk.ToString(ctx); err != nil {
+			return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+		}
+		if entity.RefreshToken, err = refreshTk.ToString(ctx); err != nil {
+			return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+		}
+		entity.ExpireTime = int64(helper.AccessTokenTTL.Seconds())
+		entity.RefreshExpire = int64(helper.SessionAbsoluteTTL.Seconds())
+		return entity, nil
+	}
+
+	store, err := helper.UserStatefulStore()
+	if err != nil {
+		return nil, err
+	}
+	tk, err := jwt.NewTokenBuilder(secret, jwtUser).
+		WithIssuer(global.Config().App.ID).
+		WithExpiration(helper.SessionAbsoluteTTL).
+		WithIdleTTL(helper.SessionIdleTTL).
+		WithStatefulStore(store).
+		Build()
+	if err != nil {
+		return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+	}
+	if entity.AccessToken, err = tk.ToString(ctx); err != nil {
+		return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+	}
+	entity.ExpireTime = int64(helper.SessionAbsoluteTTL.Seconds())
+	return entity, nil
+}
+
 func (s *Service) makeToken(ctx context.Context, user *model.VWUser, opt *LoginOptions) (*TokenEntity, error) {
 	roles, roleTitles, err := user.Roles()
 	if nil != err {
 		return nil, err
 	}
 
-	duration := 1 * 24 * time.Hour
-	// 单一登陆
-	store, err := helper.UserStatefulStore()
+	entity, err := s.issueToken(ctx, user, roles)
 	if err != nil {
 		return nil, err
-	}
-	tk, err := jwt.NewTokenBuilder(
-		[]byte(global.Config().App.Secret),
-		httpcontext.User{
-			ID:      user.ID,
-			Account: user.Account,
-			Name:    user.Nickname,
-			Roles:   roles,
-		},
-	).WithIssuer(global.Config().App.ID).
-		WithExpiration(duration).
-		WithStatefulStore(store).
-		Build()
-	if err != nil {
-		return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
-	}
-
-	tokenStr, err := tk.ToString(ctx)
-	if err != nil {
-		return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
 	}
 
 	now := time.Now()
@@ -122,17 +166,15 @@ func (s *Service) makeToken(ctx context.Context, user *model.VWUser, opt *LoginO
 		UTMContent:  header.UTMContent(),
 	})
 
-	return &TokenEntity{
-		AccessToken: tokenStr,
-		ExpireTime:  int64(duration.Seconds()),
-		Profile: &ProfileEntity{
-			ID:          user.ID,
-			Name:        user.ShowName(),
-			AvatarURL:   user.ShowAvatarURL(),
-			CurrentRole: user.CurrentRole().String(),
-			Roles:       roleTitles,
-		},
-	}, nil
+	entity.Profile = &ProfileEntity{
+		ID:          user.ID,
+		Name:        user.ShowName(),
+		AvatarURL:   user.ShowAvatarURL(),
+		CurrentRole: user.CurrentRole().String(),
+		Roles:       roleTitles,
+	}
+
+	return entity, nil
 }
 
 func (s *Service) Logout(ctx context.Context) error {
@@ -147,6 +189,13 @@ func (s *Service) Logout(ctx context.Context) error {
 	}
 	if err := store.Clean(ctx, owner.GetID()); nil != err {
 		return xerror.WrapWithXCode(err, ecode.ErrorHandleFailed)
+	}
+
+	// 无状态形态：同步清 refresh store（防 refresh 残留续命）
+	if helper.SessionMode() == helper.SessionModeStateless {
+		if refreshStore, serr := helper.RefreshUserStatefulStore(); serr == nil {
+			_ = refreshStore.Clean(ctx, owner.GetID())
+		}
 	}
 
 	return nil
@@ -179,4 +228,60 @@ func (s *Service) ChangePwd(ctx context.Context, in *ChangePwdRequest) error {
 
 	_ = s.Logout(ctx)
 	return nil
+}
+
+// RefreshToken 刷新访问凭证（无状态形态）：refresh token 一次性轮换（旧失效
+// 新签发）。重放（token 本体有效但 store 已拒）触发族吊销——Clean 该用户全部
+// refresh，防泄露续用。凭 refresh token 内的用户身份重签发（无登录副作用）。
+func (s *Service) RefreshToken(ctx context.Context, in *CreateTokenRefreshRequest) (*TokenEntity, error) {
+	tk, err := jwt.ParseRefreshTokenLoose(in.RefreshToken, helper.JWTOption())
+	if err != nil {
+		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
+	}
+	user, err := tk.GetUser(attr.NewRole)
+	if err != nil || user.GetID() == 0 {
+		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
+	}
+	if user.Extend["face"] != "user" { // 对面签发的 refresh：直接拒绝，不触发本面族吊销（防误伤对端）
+		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
+	}
+
+	refreshStore, err := helper.RefreshUserStatefulStore()
+	if err != nil {
+		return nil, err
+	}
+	if err := refreshStore.Check(ctx, user.ID, in.RefreshToken); err != nil {
+		// 已轮换或吊销——重放特征：族吊销
+		_ = refreshStore.Clean(ctx, user.ID)
+		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
+	}
+	if err := refreshStore.Remove(ctx, user.ID, in.RefreshToken); err != nil { // 轮换旧凭证（失败记日志：旧凭证残留一个窗口）
+		slog.Warn("refresh rotate remove failed", slog.Uint64("userID", uint64(user.ID)), slog.Any("error", err))
+	}
+
+	vw, err := dao.NewVWUser().First(ctx, user.ID, "UserRoles") // 刷新重签发需角色关联（与登录查询同款预载）
+	if err != nil {
+		return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+	}
+	if vw.State != 1 { // 封禁闸（与登录同款）：封禁用户不得经 refresh 续命，族吊销后拒绝
+		_ = refreshStore.Clean(ctx, user.ID)
+		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
+	}
+	roles, roleTitles, err := vw.Roles()
+	if err != nil {
+		return nil, xerror.WrapWithXCode(err, ecode.ErrorAuthFailed)
+	}
+
+	entity, err := s.issueToken(ctx, vw, roles)
+	if err != nil {
+		return nil, err
+	}
+	entity.Profile = &ProfileEntity{
+		ID:          vw.ID,
+		Name:        vw.ShowName(),
+		AvatarURL:   vw.ShowAvatarURL(),
+		CurrentRole: vw.CurrentRole().String(),
+		Roles:       roleTitles,
+	}
+	return entity, nil
 }

@@ -39,3 +39,15 @@ func (in *ChangePwdRequest) Validate() error {
 
 	return nil
 }
+
+// CreateTokenRefreshRequest 刷新凭证请求
+type CreateTokenRefreshRequest struct {
+	RefreshToken string `json:"refreshToken"`
+}
+
+func (in *CreateTokenRefreshRequest) Validate() error {
+	if len(in.RefreshToken) == 0 {
+		return xerror.New("刷新凭证不能为空")
+	}
+	return nil
+}

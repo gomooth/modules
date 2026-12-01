@@ -95,6 +95,11 @@ type ProjectConfig struct {
 		WatchConfigEnabled bool   `toml:"watch_config_enabled"` // 监听配置文件变更，自动更新配置
 		Secret             string `toml:"secret"`               // 密钥：jwt 认证等
 
+		// 会话形态（改后需重启）：stateless=无状态 access+refresh token 双轨
+		// （access 短寿命，过期后凭 refresh token 调刷新端点换新，默认）；
+		// stateful=有状态滑动过期（受保护路由命中顺延空闲窗口）
+		SessionMode string `toml:"session_mode"`
+
 		// pprof 调试服务（默认关闭；启用后仅本机可达，goroutineleak 等运行期诊断）
 		PProfEnabled bool   `toml:"pprof_enabled"`
 		PProfAddr    string `toml:"pprof_addr"` // 默认 127.0.0.1:6060

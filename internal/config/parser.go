@@ -76,6 +76,13 @@ func ParseConfig(content []byte) (*ProjectConfig, error) {
 
 // validate 校验配置项的合法性与唯一性约束。
 func (cnf *ProjectConfig) validate() error {
+	// 会话形态取值校验（空=缺省 stateless；改后需重启）
+	switch cnf.App.SessionMode {
+	case "", "stateless", "stateful":
+	default:
+		return xerror.Errorf("[app].session_mode 非法取值 %q（合法：stateless=无状态+refresh token / stateful=有状态滑动过期；缺省 stateless，改后需重启）", cnf.App.SessionMode)
+	}
+
 	// 端口隔离模式取值校验（遍历 serverIsolation 登记表——新端口随登记自动
 	// 纳入校验；先于持久化守卫：storage 禁用态也必须报非法值，守卫提前返回
 	// 会让本校验静默失效——校验落位陷阱用例见 parser_test）

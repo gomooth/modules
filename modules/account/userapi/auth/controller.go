@@ -2,7 +2,6 @@ package auth
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/gomooth/pkg/http/jwt"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
 
@@ -36,7 +35,8 @@ func (c *Controller) Token(ctx *gin.Context) {
 		return
 	}
 
-	rru.SetHeader(jwt.TokenHeaderKey, token.AccessToken)
+	// token 经响应 body 返回（accessToken 字段，OAuth token 端点惯例）；
+	// 响应侧不占用请求头语义的 Authorization（RFC 9110）
 	rru.Post(token)
 }
 
@@ -67,4 +67,26 @@ func (c *Controller) ChangePwd(ctx *gin.Context) {
 	}
 
 	rru.WithMessage("success")
+}
+
+// RefreshToken 刷新访问凭证（公开端点：凭 refresh token 本身认证）
+func (c *Controller) RefreshToken(ctx *gin.Context) {
+	rru := helper.NewResponse(ctx, true)
+
+	var in svc.CreateTokenRefreshRequest
+	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError, err.Error()))
+		return
+	}
+	if err := in.Validate(); nil != err {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError, err.Error()))
+		return
+	}
+
+	entity, err := new(svc.Service).RefreshToken(ctx, &in)
+	if err != nil {
+		rru.WithError(err)
+		return
+	}
+	rru.Post(entity)
 }

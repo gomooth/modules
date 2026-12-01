@@ -1,6 +1,9 @@
 ---
 paths:
-  - "/modules/*/internal/**"
+  - "/modules/*/internal/dao/**"
+  - "/modules/*/internal/model/**"
+  - "/modules/*/internal/attr/**"
+  - "/modules/*/internal/filter/**"
 ---
 
 # Repository 层开发规则

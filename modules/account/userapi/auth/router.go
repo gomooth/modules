@@ -10,8 +10,7 @@ import (
 	"server-api/shared/facepath"
 )
 
-// Register 用户端认证域路由分组（面壳 main.go NOTE 锚组合；
-// spec 见 .ai-docs/superpowers/specs/2026-11-28-face-router-cohesion-design.md）。
+// Register 用户端认证域路由分组（面壳 main.go NOTE 锚组合）。
 func Register(router gin.IRouter) {
 	api := Controller{}
 
@@ -23,6 +22,7 @@ func Register(router gin.IRouter) {
 	ra.Use(accountmw.LoginRateLimit("user")...)
 	{
 		ra.POST("/tokens", api.Token)
+		ra.POST("/tokens/refresh", api.RefreshToken) // 刷新凭证（凭 refresh token 本身认证）
 	}
 
 	// 认证：登出 + 改密（组合单点 helper.UserGuard）

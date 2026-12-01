@@ -16,4 +16,6 @@ var (
 	RequiredParamError = xcode.NewWithHTTPStatus(11007, http.StatusBadRequest, "必填参数错误")
 	SignError          = xcode.NewWithHTTPStatus(11008, http.StatusUnauthorized, "签名错误")
 	BusinessError      = xcode.NewWithHTTPStatus(11009, http.StatusBadRequest, "业务系统错误")
+	// NOTE: 11010 刷新凭证（[account] auth 域 tokens/refresh）
+	RefreshTokenInvalid = xcode.NewWithHTTPStatus(11010, http.StatusUnauthorized, "刷新凭证无效或已失效")
 )

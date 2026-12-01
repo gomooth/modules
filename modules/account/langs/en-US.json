@@ -7,5 +7,6 @@
   "11006": "Required parameter missing",
   "11007": "Required parameter invalid",
   "11008": "Signature verification failed",
-  "11009": "Business system error"
+  "11009": "Business system error",
+  "11010": "Refresh token invalid or expired"
 }

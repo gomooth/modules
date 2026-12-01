@@ -30,3 +30,21 @@ func UserStatefulStore() (jwt.StatefulStore, error) {
 	}
 	return jwtstore.NewSingleRedisStore(global.SessionStoreClient), nil
 }
+
+// RefreshAdminStatefulStore 管理端 refresh token store（多地并存；Redis DB11
+// 的 jwt:refresh: 键前缀，与访问会话键空间隔离——轮换/吊销互不连坐）。
+func RefreshAdminStatefulStore() (jwt.StatefulStore, error) {
+	if global.AdminSessionStoreClient == nil {
+		return nil, ErrSessionRedisDisabled
+	}
+	return jwtstore.NewMultiRedisStore(global.AdminSessionStoreClient, jwtstore.WithMultiKeyPrefix("jwt:refresh:")), nil
+}
+
+// RefreshUserStatefulStore 用户端 refresh token store（单端——新登录 Clean 旧
+// refresh 实现软单端；Redis DB10 的 jwt:refresh: 键前缀）。
+func RefreshUserStatefulStore() (jwt.StatefulStore, error) {
+	if global.SessionStoreClient == nil {
+		return nil, ErrSessionRedisDisabled
+	}
+	return jwtstore.NewSingleRedisStore(global.SessionStoreClient, jwtstore.WithSingleKeyPrefix("jwt:refresh:")), nil
+}

@@ -46,7 +46,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 - `regen-manifest`：无参数。任何时候可安全重跑；remove 后清单重生成失败时
   （如剩余模块恰为 V3 形态），它就是修复入口——两命令互为救生索。
 
-注：新模块的路由前缀与登录态守卫**开箱即用**：面壳前缀经 `facepath.Prefix("<端口>", "<模块>")`（端口隔离模式运行时决定，URL 形态 `[<端口段>/]<模块段>/<资源>`）；面壳自带公开组 `public`（无 guard）与受保护组 `protected := router.Group(facepath.Prefix(...), account.Facade.UserGuard()...)`（admin 面 `AdminGuard()`、openapi 面 `OpenapiAuth()`），gen-api 默认把域挂进 protected、`--public` 挂进 public；跨模块鉴权一律经 `account.Facade`（R2 正门，仍禁 import account internal）。
+注：新模块的路由前缀与登录态守卫**开箱即用**：面壳前缀经 `facepath.Prefix("<端口>", "<模块>")`（端口隔离模式运行时决定，URL 形态 `[<端口段>/]<模块段>/<资源>`）；面壳自带公开组 `public`（无 guard）与受保护组 `protected := router.Group(facepath.Prefix(...), account.Facade.UserGuard()...)`（admin 面 `AdminGuard()`、openapi 面 `OpenapiAuth()`），gen-api 默认把域挂进 protected、`--public` 挂进 public；跨模块鉴权一律经 `account.Facade`（跨模块唯一正门，仍禁 import account internal）。
 
 ## 调用形态
 

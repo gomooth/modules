@@ -28,7 +28,7 @@ modules/order/internal/service/user/product/{service,request,response}.go
 ```
 
 - 生成端点是**可跑骨架**，全链路（bind → Validate → service → 响应）直接通——controller 的 create/modify 已接线 `in.Validate()`，`Validate()` 空实现 `return nil`（加字段后在函数体首行 TODO 填校验）；service 方法返回零值，`First` 注释含 `WithXCode` + 模块 ecode 的业务错误示范。域生成自动联动 ecode/langs：`internal/ecode/ecode.go` NOTE 锚后追加 `<Title>NotFound` 码（max+1、幂等）、`langs/*.json` 插词条（字典序、glob 驱动有几个语言文件写几个）。真正的业务量在：request 字段与 `Validate()`、response entity、service 接 dao（参照 `modules/account/internal/service/admin/user/` 的 `dbquery.NewQuery` + `xcopy.Copy` 模式）
-- **鉴权开箱即用**：新模块面壳前缀经 `facepath.Prefix("<端口>", "<模块>")`（端口隔离模式运行时决定），自带公开组 `public`（无 guard）与受保护组 `protected := router.Group(facepath.Prefix(...), account.Facade.UserGuard()...)`（admin 面 `AdminGuard()`、openapi 面 `OpenapiAuth()`），gen-api 默认把域挂进 protected（fail-secure）、`--public` 挂进 public；跨模块鉴权一律经 `account.Facade`（R2 正门），openapi 域取三方应用用 `account.Facade.ParseOpenAPP(ctx)`
+- **鉴权开箱即用**：新模块面壳前缀经 `facepath.Prefix("<端口>", "<模块>")`（端口隔离模式运行时决定），自带公开组 `public`（无 guard）与受保护组 `protected := router.Group(facepath.Prefix(...), account.Facade.UserGuard()...)`（admin 面 `AdminGuard()`、openapi 面 `OpenapiAuth()`），gen-api 默认把域挂进 protected（fail-secure）、`--public` 挂进 public；跨模块鉴权一律经 `account.Facade`（跨模块唯一正门），openapi 域取三方应用用 `account.Facade.ParseOpenAPP(ctx)`
 
 ## 生成后行为（命令内闭环）
 

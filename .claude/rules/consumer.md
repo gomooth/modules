@@ -1,13 +1,15 @@
 ---
 paths:
-  - "/modules/**"
+  - "/modules/*/consumer/**"
+  - "/modules/*/internal/core/**"
+  - "/modules/*/module.go"
 ---
 
 # 消费者约定
 
 ## NOTE 注释约定
 
-所有注册函数中使用 `// NOTE:` 标记新功能位置，新代码加在 NOTE 之后。
+mooth 生成的 `module.go` 登记区恒带 `// NOTE:` 锚：NOTE 恒在登记区末尾，新代码插其上方（之前）。手写模块保持同形态。
 
 ## Consumer 组织（按 topic 分文件）
 
@@ -68,7 +70,7 @@ var TestHandler mq.IHandler = mq.FuncHandler(func(ctx context.Context, msg mq.Me
 `Engine` 字段声明该登记项挂哪条总线，运行期由 `[consumer].engine` 筛选接线：
 
 ```go
-// modules/example/example.go
+// modules/example/module.go
 func (m *module) Register() {
     // 消费者示例：redis 引擎声明（引擎由 [consumer].engine 决定，业务处理在面 consumer/）
     registry.RegisterConsumer(registry.Consumer{

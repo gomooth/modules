@@ -25,8 +25,8 @@ const (
 	loginRateMaxBodyBytes int64 = 1 << 20
 )
 
-// LoginRateLimit 构造登录防爆破两级限流中间件（挂登录公开组，组内仅
-// /tokens，影响面正确）：
+// LoginRateLimit 构造登录防爆破两级限流中间件（挂登录公开组，组内
+// /tokens 与 /tokens/refresh——刷新端点同受 IP 级限流覆盖，防刷新爆破）：
 //   - 键1 "ip:"+ClientIP：IP 维度总量兜底（默认 10/min）
 //   - 键2 "acct:"+ClientIP+"|"+账号：账号维度精限（默认 5/min）；body 无
 //     account 字段/解析失败回退纯 IP 键——同 IP 共享计数（fail-safe，

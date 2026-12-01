@@ -180,3 +180,25 @@ db_connect = "account-db"
 		t.Error("account 段不应吸收其他段的键")
 	}
 }
+
+// TestValidate_SessionMode 会话形态取值校验：非法值报错（点名配置项）、
+// 合法两值与空（缺省 stateless）放行。
+func TestValidate_SessionMode(t *testing.T) {
+	cfg := &ProjectConfig{}
+	cfg.App.SessionMode = "banana"
+	err := cfg.validate()
+	if err == nil {
+		t.Fatal("非法 session_mode 应报错")
+	}
+	if !strings.Contains(err.Error(), "session_mode") {
+		t.Fatalf("错误应点名配置项, got: %v", err)
+	}
+
+	for _, ok := range []string{"", "stateless", "stateful"} {
+		c := &ProjectConfig{}
+		c.App.SessionMode = ok
+		if err := c.validate(); err != nil {
+			t.Fatalf("合法取值 %q 应放行, got: %v", ok, err)
+		}
+	}
+}

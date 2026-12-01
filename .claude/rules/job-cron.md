@@ -1,13 +1,14 @@
 ---
 paths:
-  - "/modules/**"
+  - "/modules/*/internal/core/**"
+  - "/modules/*/module.go"
 ---
 
 # 定时任务与命令约定
 
 ## Handler 组织
 
-在模块内实现任务函数，经模块 `Register()` 方法（`modules/<模块>/<模块>.go`，
+在模块内实现任务函数，经模块 `Register()` 方法（`modules/<模块>/module.go`，
 由 `modules/modules.go` 清单循环调用）登记进 registry——**不存在全局注册文件**。
 
 快速路径：`mooth add-job <模块> --name <模块.动作> --spec "<cron>"` /
@@ -16,7 +17,7 @@ paths:
 幂等语义与全量用法见 `.claude/skills/mooth/`：
 
 ```go
-// modules/example/example.go
+// modules/example/module.go
 func (m *module) Register() {
     // 定时任务示例：每 10 分钟执行
     registry.RegisterJob(registry.Job{
@@ -40,8 +41,8 @@ func (m *module) Register() {
 
 - 必须实现 `job.ICommandJob` 接口
   - 方法签名：`Run(args ...string) error`
-- 定时任务/命令在**模块 `Register()` 方法** 中经 `registry.RegisterJob/RegisterCommand` 登记，新代码加在 `// NOTE:` 之后。
-- **防并发默认由 crontab 运行器外层装饰器承担**（production-ready item 5）：crontab 注册的每个任务执行前自动获取分布式锁，任务体无需自理：
+- 定时任务/命令在**模块 `Register()` 方法** 中经 `registry.RegisterJob/RegisterCommand` 登记，新代码插 `// NOTE:` 锚之前（NOTE 恒在登记区末尾）。
+- **防并发默认由 crontab 运行器外层装饰器承担**：crontab 注册的每个任务执行前自动获取分布式锁，任务体无需自理：
   - 锁键：`jobTask:{任务名}`（registry 任务名原样，如 `jobTask:example.simple`）
   - 拿不到锁=本轮跳过（另一实例在执行该任务）
   - Redis/locker 未启用=无锁照跑 + crontab 启动时告警一条（多实例部署需启用 locker）

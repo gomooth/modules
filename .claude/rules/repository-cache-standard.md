@@ -28,12 +28,12 @@ func NewUser() IUserCache {
 每次调用创建新实例（轻量设计，通过 `name` 隔离命名空间）：
 
 ```go
-func (s *user) getCacher() (dbcache.IDBCache[pmodel.VWUser, pfilter.User], error) {
+func (s *user) getCacher() (dbcache.IDBCache[model.VWUser, filter.User], error) {
     cacheManager, err := global.StringCacheManager()
     if err != nil {
         return nil, err
     }
-    return dbcache.New[pmodel.VWUser, pfilter.User](
+    return dbcache.New[model.VWUser, filter.User](
         s.name, cacheManager, dbcache.WithExpiration(time.Hour),
     ), nil
 }
@@ -46,8 +46,8 @@ func (s *user) getCacher() (dbcache.IDBCache[pmodel.VWUser, pfilter.User], error
 回调委托 DAO 查询，缓存命中直接返回：
 
 ```go
-return cacher.First(ctx, id, func(ctx context.Context) (*pmodel.VWUser, error) {
-    return pdao.NewVWUser().First(ctx, id)
+return cacher.First(ctx, id, func(ctx context.Context) (*model.VWUser, error) {
+    return dao.NewVWUser().First(ctx, id)
 })
 ```
 
@@ -56,8 +56,8 @@ return cacher.First(ctx, id, func(ctx context.Context) (*pmodel.VWUser, error) {
 免手动序列化，类型安全：
 
 ```go
-return dbcache.RememberOf[*pmodel.OpenAPP](ctx, cacher, key, func(ctx context.Context) (*pmodel.OpenAPP, error) {
-    return pdao.NewOpenAPP().FirstByAppID(ctx, appID)
+return dbcache.RememberOf[*model.OpenAPP](ctx, cacher, key, func(ctx context.Context) (*model.OpenAPP, error) {
+    return dao.NewOpenAPP().FirstByAppID(ctx, appID)
 })
 ```
 
@@ -69,7 +69,7 @@ return dbcache.RememberOf[*pmodel.OpenAPP](ctx, cacher, key, func(ctx context.Co
 result, err := cacher.Remember(ctx, key, func(ctx context.Context) ([]byte, error) {
     return json.Marshal(record)
 })
-var record pmodel.OpenAPP
+var record model.OpenAPP
 json.Unmarshal(result, &record)
 ```
 
@@ -86,4 +86,4 @@ cacher.Clear(ctx, dbcache.ClearWithTags(tag))      // 按标签
 
 ## 依赖方向
 
-`pcache → pdao`（穿透时委托 DAO 查询），不反向依赖。获取缓存管理器：`global.StringCacheManager()`
+`cache → dao`（穿透时委托 DAO 查询），不反向依赖。获取缓存管理器：`global.StringCacheManager()`
