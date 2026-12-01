@@ -645,7 +645,7 @@ func TestFaceShellNoPortMiddlewareUse(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", f, err)
 			}
-			// 逐行扫非注释行（终审 Minor #4：注释提及 router.Use 合法——
+			// 逐行扫非注释行（注释提及 router.Use 合法——
 			// 代码行照抓，守护精度提升不降强度）
 			for _, line := range strings.Split(string(src), "\n") {
 				trimmed := strings.TrimSpace(line)

@@ -9,6 +9,7 @@ import (
 	"server-api/modules/account"
 	"server-api/modules/audit"
 	"server-api/modules/example"
+	"server-api/modules/rbac"
 	sharedlang "server-api/shared/lang"
 )
 
@@ -16,6 +17,7 @@ var all = []fwmod.IModule{
 	account.Module,
 	audit.Module,
 	example.Module,
+	rbac.Module,
 }
 
 // RegisterAll 装配全部模块（Register 接线 + Release 挂链，LIFO 语义与

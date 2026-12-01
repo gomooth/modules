@@ -28,8 +28,10 @@ func TestSessionStorePortIsolation(t *testing.T) {
 	token := "test-token-port-isolation"
 	expire := time.Now().Add(time.Hour).Unix()
 
-	adminStore := AdminStatefulStore()
-	userStore := UserStatefulStore()
+	adminStore, err0 := AdminStatefulStore()
+	require.NoError(t, err0)
+	userStore, err0 := UserStatefulStore()
+	require.NoError(t, err0)
 
 	// 管理端登录
 	require.NoError(t, adminStore.Save(ctx, userID, token, expire))

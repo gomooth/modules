@@ -68,3 +68,17 @@ import (
 
 - **分层架构**：`Controller → Service → Repository(DAO + Cache) → Database`，依赖单向 — 详见 `docs/architecture.md`
 - **私有结构体 + 公开工厂函数**：`type user struct{}` + `func NewUser() IUser`
+
+## 嵌入字段字面量初始化
+
+结构体字面量初始化含嵌入字段（如 `httpmodel.ResponseModel`）时，直接使用提升字段键（promoted field），不写嵌入类型包装——静态检查（embedded field type can be removed from struct literal）同口径：
+
+```go
+// 好：提升字段直写
+return &entity{ID: m.ID, Title: m.Title}
+
+// 避免：嵌入类型包装
+return &entity{ResponseModel: httpmodel.ResponseModel{ID: m.ID}, Title: m.Title}
+```
+
+外层与嵌入字段同名冲突时才显式包装消歧。

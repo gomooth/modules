@@ -113,7 +113,24 @@ func AutoMigrateWithComment(db *gorm.DB, model any, comment string) error {
 	if db.Dialector != nil && db.Dialector.Name() == "sqlite" {
 		return mdb.AutoMigrate(model)
 	}
-	return mdb.Set("gorm:table_options", fmt.Sprintf("COMMENT='%s'", comment)).AutoMigrate(model)
+	if err := mdb.Set("gorm:table_options", fmt.Sprintf("COMMENT='%s'", comment)).AutoMigrate(model); err != nil {
+		return err
+	}
+	return patchTimeColumns(mdb, model)
+}
+
+// patchTimeColumns 时间列的驱动差异补丁分派：按 DB 系拆文件管理——
+// MySQL 系在 migrate_mysql.go；PG 系（openGauss/Kingbase 等，ON UPDATE
+// 等价物为 function+trigger）接入时新增 migrate_pg.go 并在此登记；
+// 未适配驱动跳过（gorm 应用层对 UpdatedAt 的自动维护跨驱动恒生效，
+// DDL 层补丁仅为非 gorm 写入的锦上添花）。
+func patchTimeColumns(db *gorm.DB, model any) error {
+	switch db.Dialector.Name() {
+	case "mysql":
+		return patchTimeColumnsMySQL(db, model)
+	default:
+		return nil
+	}
 }
 
 // withMigrating 复制 db 实例并开启迁移期开关（不改动原实例的共享 Config）。

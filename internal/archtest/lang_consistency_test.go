@@ -226,7 +226,7 @@ func TestSharedLangEcodeConsistency(t *testing.T) {
 	}
 }
 
-// TestConsistencyLogicDetects 守护逻辑自测（Review Focus #5）：漏词条与孤儿
+// TestConsistencyLogicDetects 守护逻辑自测：漏词条与孤儿
 // 词条两个方向都必须能红。TempDir 三 fixture：健康 / 码无词条 / 词条无码。
 func TestConsistencyLogicDetects(t *testing.T) {
 	writeFixture := func(t *testing.T, ecodeSrc string, langJSON string) (map[int]bool, map[string]map[int]bool) {
@@ -441,11 +441,11 @@ func mustGlob(t *testing.T, pattern string) []string {
 	return matches
 }
 
-// TestModuleLangsCoverSharedLanguages 模块语言集覆盖守护：有 langs/ 的模块，
-// 其语言文件集必须 ⊇ shared/lang/langs 的语言集（全仓支持语言）。整语言
-// 文件缺失对码-词条对拍不可见（对拍按「模块内存在的语言」展开）——缺失
-// 语言静默降级成内建文案且守护零报警（mooth 骨架只渲染双语言的系统性洞，
-// 市场仓 rbac 首例）。模块内建文案（xerror 中文）非翻译词条，不构成豁免：
+// TestModuleLangsCoverSharedLanguages 模块强制语言集守护：有 langs/ 的模块，
+// 其语言文件集必须 ⊇ 强制语言集 {zh-CN, en-US}（zh-HK 非强制、默认不提供
+// ——模块可自带扩展，超出最低要求合法）。整语言文件缺失对码-词条对拍
+// 不可见（对拍按「模块内存在的语言」展开）——缺失语言静默降级成内建文案
+// 且守护零报警。模块内建文案（xerror 中文）非翻译词条，不构成豁免：
 // 目录存在即意图=词条化，语言集须齐。
 func TestModuleLangsCoverSharedLanguages(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()
@@ -453,14 +453,9 @@ func TestModuleLangsCoverSharedLanguages(t *testing.T) {
 		t.Fatalf("find project root failed: %v", err)
 	}
 
-	sharedLangs, err := filepath.Glob(filepath.Join(root, "shared", "lang", "langs", "*.json"))
-	if err != nil || len(sharedLangs) == 0 {
-		t.Fatalf("shared/lang/langs 语言文件缺失（守护锚失效）: %v", err)
-	}
-	want := make(map[string]bool)
-	for _, f := range sharedLangs {
-		want[strings.TrimSuffix(filepath.Base(f), ".json")] = true
-	}
+	// 强制语言集固定（不从 shared/langs 推导——shared 侧的 zh-HK 存在
+	// 不构成模块级强制）
+	want := map[string]bool{"zh-CN": true, "en-US": true}
 
 	modsDir := filepath.Join(root, "modules")
 	entries, err := os.ReadDir(modsDir)
