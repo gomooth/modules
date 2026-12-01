@@ -1,0 +1,58 @@
+package roles
+
+import (
+	"github.com/gomooth/pkg/http/httpmodel"
+
+	"server-api/modules/rbac/internal/attr"
+)
+
+// PaginateRequest 分页查询参数。
+type PaginateRequest struct {
+	httpmodel.SearchRequest
+
+	FilterTitleLike string `form:"titleLike"`
+	FilterState     *int8  `form:"state"`
+}
+
+// CreateRequest 创建参数。
+type CreateRequest struct {
+	Title     string         `json:"title"`
+	Remark    string         `json:"remark"`
+	State     int8           `json:"state"`
+	DataScope attr.DataScope `json:"dataScope"`
+}
+
+func (in *CreateRequest) Validate() error {
+	if len(in.Title) == 0 || len(in.Title) > 64 {
+		return errTitleInvalid
+	}
+	if in.State != 0 && in.State != 1 {
+		return errStateInvalid
+	}
+	if _, err := attr.ParseDataScope(uint8(in.DataScope)); err != nil {
+		return errDataScopeInvalid
+	}
+	return nil
+}
+
+// ModifyRequest 修改参数（复用创建参数的字段与校验）。
+type ModifyRequest struct {
+	CreateRequest
+}
+
+func (in *ModifyRequest) Validate() error {
+	if err := in.CreateRequest.Validate(); nil != err {
+		return err
+	}
+	return nil
+}
+
+// ReplacePermissionsRequest 角色-权限全量替换。
+type ReplacePermissionsRequest struct {
+	PermissionIDs []uint `json:"permissionIds"`
+}
+
+// ReplaceUserRolesRequest 用户-角色全量替换。
+type ReplaceUserRolesRequest struct {
+	RoleIDs []uint `json:"roleIds"`
+}

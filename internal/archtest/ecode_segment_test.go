@@ -49,12 +49,26 @@ func TestModuleEcodeSegmentConsistency(t *testing.T) {
 
 		seg := declaredSegment(t, root, name)
 		for code := range codes {
-			if code < 10001 || code > 99999 {
-				t.Errorf("模块 %s 码 %d 越模块码五位区间 10001–99999", name, code)
+			// 位数分区：5 位=自建模块（模序 10-99）；6 位=市场模块
+			//（前 3 位模序 100-999）。模序=码/1000 恒成立（两种位数统一）。
+			digits := len(strconv.Itoa(code))
+			switch digits {
+			case 5:
+				if code/1000 < 10 || code/1000 > 99 {
+					t.Errorf("模块 %s 码 %d 越自建模序区间（5 位应模序 10-99）", name, code)
+					continue
+				}
+			case 6:
+				if code/1000 < 100 || code/1000 > 999 {
+					t.Errorf("模块 %s 码 %d 越市场模序区间（6 位应前 3 位模序 100-999）", name, code)
+					continue
+				}
+			default:
+				t.Errorf("模块 %s 码 %d 非法位数（模块码 5 位自建/6 位市场）", name, code)
 				continue
 			}
 			if code/1000 != seg {
-				t.Errorf("模块 %s 码 %d 前缀与 README 声明段 %d 不符（码值前两位应与声明段一致）", name, code, seg)
+				t.Errorf("模块 %s 码 %d 前缀与 README 声明段 %d 不符（模序=码/1000 应与声明段一致）", name, code, seg)
 			}
 		}
 	}
@@ -86,8 +100,9 @@ func declaredSegment(t *testing.T, root, module string) int {
 		t.Errorf("模块 %s 声明段解析失败: %v", module, err)
 		return 0
 	}
-	if seg < 10 || seg > 99 {
-		t.Errorf("模块 %s 声明段 %d 越模块序号区间 10–99", module, seg)
+	// 声明段=模序（5 位码模序 10-99=自建；6 位码前 3 位模序 100-999=市场）
+	if seg < 10 || seg > 999 {
+		t.Errorf("模块 %s 声明段 %d 越模序区间（10-99 自建 / 100-999 市场）", module, seg)
 		return 0
 	}
 	return seg

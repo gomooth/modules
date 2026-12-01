@@ -1,0 +1,8 @@
+# 模块安装前置声明（安装器据此对拍目标模板仓——特征缺失即拒绝安装
+# 并给出升级指引，杜绝装完编译红）
+name = "rbac"
+requires = [
+    "internal/registry/registry.go:func RegisterAdminRoleCheck",
+    "internal/registry/registry.go:func RegisterAdminLoginGate",
+    "internal/config/project.go:Extras map[string]interface{}",
+]

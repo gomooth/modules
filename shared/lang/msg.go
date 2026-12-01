@@ -1,17 +1,6 @@
 package lang
 
-import "github.com/gomooth/xerror/xcode"
+// 语言包消息码：原 6 位占位码（100xxx）已随错误码位数分区退役（6 位区
+// 划归市场模块）。业务消息码出现时另行约定（当前零消费、不预留位数）。
 
-var (
-	TestContent = xcode.NewWithMessage(100000, "测试语言包内容")
-
-	None      = xcode.NewWithMessage(100001, "")
-	Unknown   = xcode.NewWithMessage(100002, "未知")
-	Undefined = xcode.NewWithMessage(100003, "未定义")
-	Valid     = xcode.NewWithMessage(100004, "有效")
-	Invalid   = xcode.NewWithMessage(100005, "无效")
-	Expired   = xcode.NewWithMessage(100006, "已过期")
-
-	// NOTE: 其他业务语言码
-
-)
+// NOTE: 业务语言码在此声明

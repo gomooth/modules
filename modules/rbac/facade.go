@@ -1,20 +1,31 @@
 package rbac
 
 import (
+	"context"
+
 	fwmod "github.com/gomooth/framework/module"
+
+	"server-api/modules/rbac/internal/core"
+	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/middleware"
 )
 
 // 对其他模块的只读服务契约（模块唯一对外出口， 红线）：
 // 其他模块只准 import 本模块根包；Facade 返回类型不得携带 gorm model。
-// 本模块当前无对外契约（模块间协作走 facade 同步调用 + 共享 DB）。
 
 // IFacade 跨模块只读契约：嵌入 fwmod.IFacade 家族封印基座；新增出口加在 NOTE 锚之前。
 type IFacade interface {
 	fwmod.IFacade
 
-	// NOTE: 新增跨模块只读出口加在此处之前（范本：
-	// RbacBriefs(ctx context.Context, ids ...int64) ([]RbacBrief, error)
-	// ）
+	// HasPermission 判定用户对 method+path 的授权（super 短路+权限集
+	// 匹配——校验件同款语义的跨模块只读出口）。
+	HasPermission(ctx context.Context, userID int64, method, path string) (bool, error)
+	// RolesOfUser 用户持有的启用角色（跨模块显示用：无 gorm model）。
+	RolesOfUser(ctx context.Context, userID int64) ([]RoleBrief, error)
+	// ScopeOf 用户数据权限（策略+部门 id 集——业务 dao 显式接入范式）。
+	ScopeOf(ctx context.Context, userID int64) (ScopeBrief, error)
+
+	// NOTE: 新增跨模块只读出口加在此处之前
 }
 
 // Facade 模块对外唯一能力入口（零业务状态；测试替身唯一可换点，仅测试可赋值）。
@@ -22,3 +33,45 @@ var Facade IFacade = &facade{}
 
 // facade 私有实现（嵌入家族基座）。
 type facade struct{ fwmod.Facade }
+
+// ScopeBrief 数据权限简要（跨模块只读——无 gorm model）。
+type ScopeBrief struct {
+	IsSuper  bool
+	Strategy uint8
+	DeptIDs  []uint
+}
+
+// RoleBrief 角色简要（跨模块只读消费的唯一形态）。
+type RoleBrief struct {
+	ID    uint
+	Title string
+	State int8
+}
+
+// HasPermission 转调校验件能力（super 短路+权限集匹配；不含 strict
+// 未登记路由语义——跨模块查询语义恒为「命中与否」）。
+func (f *facade) HasPermission(ctx context.Context, userID int64, method, path string) (bool, error) {
+	return middleware.HasPermission(ctx, uint(userID), method, path)
+}
+
+// ScopeOf 转调 core（跨模块出口形态）。
+func (f *facade) ScopeOf(ctx context.Context, userID int64) (ScopeBrief, error) {
+	sc, err := core.ScopeOf(ctx, uint(userID))
+	if err != nil {
+		return ScopeBrief{}, err
+	}
+	return ScopeBrief{IsSuper: sc.IsSuper, Strategy: uint8(sc.Strategy), DeptIDs: sc.DeptIDs}, nil
+}
+
+// RolesOfUser 用户启用角色列表。
+func (f *facade) RolesOfUser(ctx context.Context, userID int64) ([]RoleBrief, error) {
+	roles, err := dao.NewRole().RolesOfUser(ctx, uint(userID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RoleBrief, 0, len(roles))
+	for _, r := range roles {
+		out = append(out, RoleBrief{ID: r.ID, Title: r.Title, State: r.State})
+	}
+	return out, nil
+}

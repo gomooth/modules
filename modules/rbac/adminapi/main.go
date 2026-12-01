@@ -6,6 +6,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"server-api/modules/account"
+	"server-api/modules/rbac/adminapi/departments"
+	"server-api/modules/rbac/adminapi/menus"
+	"server-api/modules/rbac/adminapi/permissions"
+	"server-api/modules/rbac/adminapi/roles"
 	"server-api/shared/facepath"
 )
 
@@ -22,8 +26,16 @@ func Register(router *gin.Engine) {
 	protected := router.Group(facepath.Prefix("admin", "rbac"), account.Facade.AdminGuard()...)
 	// 空组占位引用（首个 gen-api 挂载前 public/protected 未被使用会编译红；挂载后冗余但合法，可删）
 	_ = public
-	_ = protected
 
 	// NOTE: 域 Register 在此组合（受保护域收 protected；公开域收 public；认证域域内自建）
 	// product.Register(protected)
+
+	permissions.Register(protected)
+
+	roles.Register(protected)
+
+	menus.Register(protected)
+
+	departments.Register(protected)
+
 }

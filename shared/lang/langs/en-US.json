@@ -13,12 +13,5 @@
   "4001": "Authorization login failed",
   "4002": "Please enter the 2FA code",
   "4003": "Invalid verification code",
-  "4004": "Verification code expired, please refresh",
-  "100000": "Test language pack content",
-  "100001": "",
-  "100002": "Unknown",
-  "100003": "Undefined",
-  "100004": "Valid",
-  "100005": "Invalid",
-  "100006": "Expired"
+  "4004": "Verification code expired, please refresh"
 }

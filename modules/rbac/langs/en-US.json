@@ -1,3 +1,17 @@
 {
-  "13001": "rbac module internal error"
+  "101001": "rbac internal error",
+  "101002": "role not found",
+  "101003": "permission not found",
+  "101004": "invalid role title",
+  "101005": "invalid role state",
+  "101006": "invalid data scope",
+  "101007": "role title already exists",
+  "101008": "menu not found",
+  "101009": "invalid menu title",
+  "101010": "invalid menu state",
+  "101011": "department not found",
+  "101012": "department has children, cannot delete",
+  "101013": "invalid data scope",
+  "101014": "invalid department title",
+  "101015": "invalid department state"
 }

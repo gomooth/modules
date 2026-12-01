@@ -1,0 +1,209 @@
+package roles
+
+import (
+	"context"
+	"strings"
+
+	"github.com/gomooth/framework/dbquery"
+	"github.com/gomooth/xerror"
+	"github.com/zywaited/xcopy"
+
+	"server-api/modules/rbac/internal/core"
+	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/ecode"
+	"server-api/modules/rbac/internal/filter"
+	"server-api/modules/rbac/internal/model"
+)
+
+// Service 角色管理能力包（面适配服务，只被 adminapi import；覆盖角色
+// CRUD、角色-权限/用户-角色全量替换、profile 出口——管理面紧凑单域）。
+type Service struct{}
+
+// Paginate 角色分页列表。
+func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity, uint, error) {
+	records, total, err := dao.NewRole().Paginate(ctx, dbquery.NewQuery(
+		filter.Role{
+			TitleLike: in.FilterTitleLike,
+			State:     in.FilterState,
+		},
+		dbquery.WithSorts[filter.Role](in.Sort),
+		dbquery.WithOffsetPage[filter.Role](in.Start, in.Limit),
+	))
+	if err != nil {
+		return nil, 0, err
+	}
+
+	out := make([]*entity, 0, len(records))
+	for _, r := range records {
+		out = append(out, toEntity(r))
+	}
+	return out, total, nil
+}
+
+// Create 创建角色（标题唯一冲突经唯一索引+兜底判定 → 业务错误码）。
+func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error) {
+	record := &model.Role{
+		Title:     in.Title,
+		Remark:    in.Remark,
+		State:     in.State,
+		DataScope: in.DataScope,
+	}
+	if err := dao.NewRole().Create(ctx, record); err != nil {
+		if isDuplicateEntry(err) {
+			return nil, xerror.NewXCode(ecode.RoleTitleExists)
+		}
+		return nil, err
+	}
+
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return nil, err
+	}
+	return toEntity(record), nil
+}
+
+// First 角色详情。
+func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
+	record, err := dao.NewRole().First(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return toEntity(record), nil
+}
+
+// Modify 修改角色（标题改判唯一冲突）。
+func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*entity, error) {
+	record, err := dao.NewRole().First(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	record.Title = in.Title
+	record.Remark = in.Remark
+	record.State = in.State
+	record.DataScope = in.DataScope
+	if err := dao.NewRole().Save(ctx, record); err != nil {
+		if isDuplicateEntry(err) {
+			return nil, xerror.NewXCode(ecode.RoleTitleExists)
+		}
+		return nil, err
+	}
+
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return nil, err
+	}
+	return toEntity(record), nil
+}
+
+// Delete 删除角色（软删；绑定与关联保留为悬挂软引用——绑定侧查询
+// join roles 已过滤软删行，悬挂不参与授权）。
+func (s *Service) Delete(ctx context.Context, id uint) error {
+	if _, err := dao.NewRole().Delete(ctx, id); err != nil {
+		return err
+	}
+	return core.InvalidatePermSet(ctx)
+}
+
+// ReplacePermissions 角色-权限全量替换（dao 事务原子；缓存失效挂尾）。
+func (s *Service) ReplacePermissions(ctx context.Context, roleID uint, permissionIDs []uint) error {
+	if _, err := dao.NewRole().First(ctx, roleID); err != nil {
+		return err
+	}
+	if err := dao.NewRolePermission().ReplacePermissions(ctx, roleID, permissionIDs); err != nil {
+		return err
+	}
+	return core.InvalidatePermSet(ctx)
+}
+
+// ReplaceUserRoles 用户-角色全量替换（dao 事务原子；缓存失效挂尾）。
+func (s *Service) ReplaceUserRoles(ctx context.Context, userID uint, roleIDs []uint) error {
+	if err := dao.NewRbacUserRole().ReplaceUserRoles(ctx, userID, roleIDs); err != nil {
+		return err
+	}
+	return core.InvalidatePermSet(ctx)
+}
+
+// PermissionsOfRole 角色当前权限点列表（替换界面的现状回显）。
+func (s *Service) PermissionsOfRole(ctx context.Context, roleID uint) ([]*permBrief, error) {
+	ids, err := dao.NewRolePermission().PermissionIDsOfRole(ctx, roleID)
+	if err != nil {
+		return nil, err
+	}
+	perms, err := dao.NewPermission().ListByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*permBrief, 0, len(perms))
+	for i := range perms {
+		out = append(out, toPermBrief(&perms[i]))
+	}
+	return out, nil
+}
+
+// Profile 当前登录者的角色与权限集（前端路由判定数据源）。
+func (s *Service) Profile(ctx context.Context, userID uint) (*ProfileEntity, error) {
+	roles, err := dao.NewRole().RolesOfUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	perms, err := core.PermSetOf(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	p := &ProfileEntity{Roles: make([]*roleBrief, 0, len(roles)), Permissions: make([]*permBrief, 0, len(perms))}
+	for i := range roles {
+		if roles[i].Title == core.RoleSuper {
+			p.IsSuper = true
+		}
+		p.Roles = append(p.Roles, toRoleBrief(&roles[i]))
+	}
+	for i := range perms {
+		p.Permissions = append(p.Permissions, toPermBrief(&perms[i]))
+	}
+	return p, nil
+}
+
+// toEntity model → entity（xcopy）。
+func toEntity(r *model.Role) *entity {
+	out := new(entity)
+	if err := xcopy.Copy(out, r); err == nil {
+		return out
+	}
+	return &entity{Title: r.Title, Remark: r.Remark, State: r.State, DataScope: uint8(r.DataScope)}
+}
+
+func toRoleBrief(r *model.Role) *roleBrief {
+	out := new(roleBrief)
+	_ = xcopy.Copy(out, r)
+	return out
+}
+
+func toPermBrief(p *model.Permission) *permBrief {
+	out := new(permBrief)
+	_ = xcopy.Copy(out, p)
+	return out
+}
+
+// uniqueIDs 去重保序（存在性校验按集合语义——请求重复 id 不误报不存在）。
+func uniqueIDs(ids []uint) []uint {
+	seen := make(map[uint]struct{}, len(ids))
+	out := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// isDuplicateEntry 唯一索引冲突（底层驱动差异——按错误文本宽松判定，
+// 冲突兜底语义：标题唯一索引兜底并发窗口）。
+func isDuplicateEntry(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Duplicate entry") || strings.Contains(msg, "UNIQUE constraint failed")
+}

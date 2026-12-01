@@ -135,16 +135,16 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 		}
 	}
 
-	// seed 两个消息 key（zh:100000 / zh:100001）——幂等
+	// seed 两个词条 key（zh:3001 / zh:3002）——幂等
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
-	_ = cacheManager.Set(context.Background(), "lang:zh-CN:100000", "msg-a")
-	_ = cacheManager.Set(context.Background(), "lang:zh-CN:100001", "msg-b")
+	_ = cacheManager.Set(context.Background(), "lang:zh-CN:3001", "msg-a")
+	_ = cacheManager.Set(context.Background(), "lang:zh-CN:3002", "msg-b")
 	// 种的键测试后清理：共享 Redis 里永不过期的残留键会误导排查
 	// （生产请求经 Matcher 归一查 zh-CN 键，lang:zh:* 残留查不到但脏）
 	t.Cleanup(func() {
-		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:100000")
-		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:100001")
+		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:3001")
+		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:3002")
 	})
 
 	fn := langHandle()
@@ -157,18 +157,18 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		gotA = fn(context.Background(), 100000, language.MustParse("zh-CN"))
+		gotA = fn(context.Background(), 3001, language.MustParse("zh-CN"))
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
-		gotB = fn(context.Background(), 100001, language.MustParse("zh-CN"))
+		gotB = fn(context.Background(), 3002, language.MustParse("zh-CN"))
 	}()
 	close(start)
 	wg.Wait()
 
-	assert.Equal(t, "msg-a", gotA, "code 100000 应取回自己的文案")
-	assert.Equal(t, "msg-b", gotB, "code 100001 应取回自己的文案（不串号）")
+	assert.Equal(t, "msg-a", gotA, "code 3001 应取回自己的文案")
+	assert.Equal(t, "msg-b", gotB, "code 3002 应取回自己的文案（不串号）")
 }
 
 // probeRedisClient 构造只读 TTL 探针 client（与 cache 同库同实例参数，
@@ -207,7 +207,7 @@ func TestLangInitSetsTTL(t *testing.T) {
 	require.NoError(t, Init(context.Background()))
 
 	probe := probeRedisClient(t)
-	ttl := probe.TTL(context.Background(), "lang:zh-CN:100000").Val()
+	ttl := probe.TTL(context.Background(), "lang:zh-CN:3001").Val()
 	assert.Greater(t, ttl, time.Hour, "预热写入的词条键应带长 TTL（30 天档），不得永不过期")
 }
 
