@@ -1,0 +1,6 @@
+*
+!.gitignore
+!config
+!config/*.example.*
+!config/*.local.*
+!config/config.ci.toml

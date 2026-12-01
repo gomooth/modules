@@ -1,0 +1,27 @@
+#!/bin/sh
+# pre-commit 本地闸（spec 2026-11-29 CI 门禁）：与 CI gate job 同构三步。
+# 跳过本次检查：git commit --no-verify
+# --no-renames：纯 rename（内容零修改）在默认 rename 检测下状态为 R、
+# 被 ACM 过滤逃逸闸（rename 拆为 A+D 后新路径命中；只看内容闸不管删路径）
+staged=$(git diff --cached --name-only --no-renames --diff-filter=ACM | grep '\.go$')
+[ -z "$staged" ] && exit 0
+
+if ! command -v goimports >/dev/null 2>&1; then
+    echo "pre-commit: 未安装 goimports——go install golang.org/x/tools/cmd/goimports@latest"
+    exit 1
+fi
+
+fail=0
+for f in $staged; do
+    tmp=$(mktemp /tmp/qst-precommit-XXXX.go)
+    git show ":$f" > "$tmp"   # 从 index 取内容，防 partial-stage 漏洞
+    if [ -n "$(goimports -l -local server-api "$tmp")" ]; then
+        echo "pre-commit: $f 未过 goimports（修复：make fmt 后重新 git add）"
+        fail=1
+    fi
+    rm -f "$tmp"
+done
+[ "$fail" -ne 0 ] && exit 1
+
+go vet ./... || exit 1
+go test -short ./... -count=1 || exit 1

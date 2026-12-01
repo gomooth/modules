@@ -1,0 +1,137 @@
+package middleware
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gomooth/pkg/http/middleware"
+	"github.com/ulule/limiter/v3"
+	"github.com/ulule/limiter/v3/drivers/store/memory"
+
+	"server-api/internal/global"
+)
+
+// 登录限流默认限额（[server.<port>].rate_limit 限额 <=0 时取值）。
+const (
+	loginRateDefaultIPPerMinute      int64 = 10
+	loginRateDefaultAccountPerMinute int64 = 5
+
+	// loginRateMaxBodyBytes 账号提取的 body 预读上限（1MB）：登录为公开
+	// 预认证端点、全链无请求体上限——超长 body 不全量缓冲。
+	loginRateMaxBodyBytes int64 = 1 << 20
+)
+
+// LoginRateLimit 构造登录防爆破两级限流中间件（挂登录公开组，组内仅
+// /tokens，影响面正确）：
+//   - 键1 "ip:"+ClientIP：IP 维度总量兜底（默认 10/min）
+//   - 键2 "acct:"+ClientIP+"|"+账号：账号维度精限（默认 5/min）；body 无
+//     account 字段/解析失败回退纯 IP 键——同 IP 共享计数（fail-safe，
+//     缺字段不构成限流旁路）
+//
+// 机制复用 pkg DynamicRateLimit + ulule 内存 store（零 Redis 依赖，多实例
+// 各自计数；构造形态对照 openapi/rate_limiter.go 先例，仅换 store）；超限
+// 429 响应即 pkg 形态（{"error","retry_after"} + X-RateLimit-* 头）。
+// enabled 每请求读 global.Config()（热更关停即直通）；限额为挂载期定值
+// （ulule limiter 的 rate 随实例构造，改动需重启）。
+func LoginRateLimit(port string) []gin.HandlerFunc {
+	ipLimit, acctLimit := loginRateLimits(port)
+
+	ipLimiter := limiter.New(
+		memory.NewStoreWithOptions(limiter.StoreOptions{
+			Prefix:          "login:limiter:byIp",
+			CleanUpInterval: limiter.DefaultCleanUpInterval,
+		}),
+		limiter.Rate{Period: time.Minute, Limit: ipLimit},
+	)
+	acctLimiter := limiter.New(
+		memory.NewStoreWithOptions(limiter.StoreOptions{
+			Prefix:          "login:limiter:byAccount",
+			CleanUpInterval: limiter.DefaultCleanUpInterval,
+		}),
+		limiter.Rate{Period: time.Minute, Limit: acctLimit},
+	)
+
+	return []gin.HandlerFunc{
+		gateLoginRateLimit(port, middleware.DynamicRateLimit(func(c *gin.Context) string {
+			return "ip:" + c.ClientIP()
+		}, ipLimiter)),
+		gateLoginRateLimit(port, middleware.DynamicRateLimit(func(c *gin.Context) string {
+			return "acct:" + c.ClientIP() + "|" + loginAccount(c)
+		}, acctLimiter)),
+	}
+}
+
+// gateLoginRateLimit enabled 配置门（每请求读端口段，热更生效）：关闭时
+// c.Next() 续走链上后续 handler——被包裹的限流件不在 handler 链上，跳过
+// 即完全旁路本层限流；开启时交由限流件裁决（超限内部 Abort）。
+func gateLoginRateLimit(port string, limit gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !loginRateLimitEnabled(port) {
+			c.Next()
+			return
+		}
+		limit(c)
+	}
+}
+
+// loginRateLimits 挂载期读端口段限额（<=0 取默认：IP 10/min、账号 5/min）。
+func loginRateLimits(port string) (ipPerMinute, accountPerMinute int64) {
+	cnf := global.Config()
+	section := &cnf.Server.User.RateLimit
+	if port == "admin" {
+		section = &cnf.Server.Admin.RateLimit
+	}
+
+	ipPerMinute, accountPerMinute = section.IPPerMinute, section.AccountPerMinute
+	if ipPerMinute <= 0 {
+		ipPerMinute = loginRateDefaultIPPerMinute
+	}
+	if accountPerMinute <= 0 {
+		accountPerMinute = loginRateDefaultAccountPerMinute
+	}
+	return ipPerMinute, accountPerMinute
+}
+
+// loginRateLimitEnabled 每请求读端口段 enabled：nil=默认开（安全默认，
+// 显式 false 才关闭）。
+func loginRateLimitEnabled(port string) bool {
+	cnf := global.Config()
+	section := &cnf.Server.User.RateLimit
+	if port == "admin" {
+		section = &cnf.Server.Admin.RateLimit
+	}
+
+	if section.Enabled == nil {
+		return true
+	}
+	return *section.Enabled
+}
+
+// loginAccount 预读 JSON body 提取账号（键2 的账号分量）。读完立即回填
+// body（GetRawData 会抽干请求流，handler 的 ShouldBindJSON 不受预读影响）；
+// 无账号字段/读取或解析失败回退空串——键2 退化为纯 IP 键。
+// 预读包 1MB 上限（MaxBytesReader）：超长 body 不全量入内存，超限读取
+// 报错走上述回退路径（空账号键 + handler 侧对残缺 body 绑定自然报错）。
+func loginAccount(c *gin.Context) string {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, loginRateMaxBodyBytes)
+
+	b, err := c.GetRawData()
+	// 读取失败也回填已读字节：handler 侧行为与未预读时一致（残缺 body 由
+	// handler 的绑定校验兜底报错）
+	c.Request.Body = io.NopCloser(bytes.NewReader(b))
+	if err != nil {
+		return ""
+	}
+
+	var in struct {
+		Account string `json:"account"`
+	}
+	if err := json.Unmarshal(b, &in); err != nil {
+		return ""
+	}
+	return in.Account
+}

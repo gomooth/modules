@@ -1,0 +1,11 @@
+{
+  "11001": "Internal server error",
+  "11002": "Invalid request parameters",
+  "11003": "Access not authorized",
+  "11004": "Request has expired",
+  "11005": "Request method not supported",
+  "11006": "Required parameter missing",
+  "11007": "Required parameter invalid",
+  "11008": "Signature verification failed",
+  "11009": "Business system error"
+}

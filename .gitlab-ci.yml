@@ -1,0 +1,46 @@
+stages: [gate, test, build]
+
+# gate：本地闸镜像（与 .githooks/pre-commit 三步同构）。
+# 单测档零设施（无需 redis service）；测试二进制含 mattn sqlite
+# 仍需 CGO+gcc（golang 镜像自带 gcc）
+gate:
+  stage: gate
+  image: golang:1.27
+  variables: { CGO_ENABLED: "1" }
+  script:
+    - go install golang.org/x/tools/cmd/goimports@latest
+    - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+    - test -z "$(goimports -l -local server-api .)" || { goimports -l -local server-api .; exit 1; }
+    - go vet ./...
+    - go test -short ./... -count=1
+
+# test：全量（sqlite + redis 真设施，与本地 make test 同口径）。
+# GitLab services 经服务主机名（redis:6379）可达、127.0.0.1 不通——
+# 拷 CI 配置后统一改写 redis 地址
+test:
+  stage: test
+  image: golang:1.27
+  services:
+    - name: redis:7-alpine
+      alias: redis
+  variables: { CGO_ENABLED: "1" }
+  script:
+    - cp storage/config/config.ci.toml storage/config/config.toml
+    - sed -i 's/127\.0\.0\.1:6379/redis:6379/g' storage/config/config.toml
+    - go build ./...
+    - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
+
+# golangci-lint：分诊期报告不阻断（allow_failure）；镜像钉 v2.15.0 防漂移
+# （分诊期增量对比才有意义，升级时显式改 tag）。官方镜像 CGO/类型检查
+# 可能有噪音——分诊期容忍，只看报告增量）
+golangci:
+  stage: test
+  image: golangci/golangci-lint:v2.15.0
+  allow_failure: true
+  script: [golangci-lint run]
+
+build:
+  stage: build
+  image: golang:1.27
+  script: [go build ./cmd/server]
+  variables: { CGO_ENABLED: "0" }   # 镜像 make build:linux 的 CGO=0 路径

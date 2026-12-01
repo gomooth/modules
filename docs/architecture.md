@@ -1,0 +1,189 @@
+# 架构说明
+
+## 形态
+
+**领域模块化单体（modular monolith）**：领域为一级隔离轴（`modules/`），
+端口是薄装配面（可同进程可分进程——部署决策而非架构决策），
+跨模块协作 = facade 同步只读 + 共享 DB + Kafka；无跨进程业务调用。
+将某模块搬出进程 + 独立 DB + 网络接口调用 = 拆微服务（逃生门，非默认）。
+
+## 目录结构
+
+```
+├── cmd/server/main.go       # 唯一二进制入口；-mode 选运行形态；装配经 modules 清单
+├── modules/                 # ★ 领域模块 = 职责分工一级轴
+│   ├── account/             # 用户·角色·权限（模板自带）
+│   │   ├── userapi/         # 面（public，薄）：面壳 main.go + 域子包（router+controller）（生成基线，生长规则见 .claude/rules/api-standard.md「域生长规则」）
+│   │   ├── adminapi/        # 面向管理端（面壳组合 facepath 前缀受保护组喂业务域）
+│   │   ├── openapi/         # 三方开放面（面壳 + system/ 域；面级中间件挂载在面壳）
+│   │   ├── internal/        # 模块私有（编译器强制对外不可见）
+│   │   │   ├── service/     # 能力包（嵌套 user/admin/openapi × 域，与 mooth 一致；
+│   │   │   │                #   request/response + 业务逻辑；互不依赖；
+│   │   │   │                #   与 <面>/<域>/ 镜像——域完整栈 = 面包 + 镜像能力包）
+│   │   │   ├── model/ dao/ cache/ attr/ filter/ ecode/
+│   │   │   └── helper/ middleware/（openapi/：面专属件——签名/鉴权；面级件限流/缓存归端口 openapiport 装配）
+│   │   ├── facade.go        # IFacade 接口 + var Facade 单例 + 私有实现（跨模块唯一契约）
+│   │   ├── seed.go          # 管理员种子（经 registry.BootHook 挂载）
+│   │   ├── migrate.go       # 模块迁移闭包（RegisterMigration 登记，模型即 DDL 权威）
+│   │   └── module.go       # (m *module) Register()：三面路由 + 迁移/启动钩子；Release() 配对释放；var Module 出口
+│   ├── example/             # 示例模块（脚手架范本：job/command/三引擎消费者/facade 示范）
+│   └── modules.go           # fwmod.IModule（framework/module 包）切片循环装配，Register + Release 双向闭环（mooth 独占维护，无人手工编辑）
+├── internal/                # 平台层（零模块 import，archtest 守护强制）
+│   ├── bootstrap/           # 装配：initialize → 迁移 → BootHooks → Manager Run → global.Release
+│   ├── config/              # TOML 解析 + atomic 热重载（Swap/Current）
+│   ├── database/            # RWMutex 连接注册表 + 统一迁移入口（AutoMigrateWithComment）
+│   ├── httpserver/          # 端口共用：Setup 中间件链 / Runner 生命周期壳 / 错误上报
+│   ├── logger/ registry/ mqhelper/ archtest/
+│   ├── store/               # 平台持久化 store 子树（gorm 不出平台层）
+│   │   ├── failedstore/     # 失败任务/消费落库（job 失败记录）
+│   │   └── langstore/       # 语言包持久化（langs 表）
+│   ├── global/              # 配置/日志/DB/Redis/缓存/锁门面 accessor
+│   └── server/              # 运行器子树（包独立）
+│       ├── userport/        # :8000 用户端（JWT，会话 DB10）
+│       ├── adminport/       # :8001 管理端（JWT，会话 DB11，键空间隔离）
+│       ├── openapiport/     # :8002 三方开放面（AppID+签名）
+│       ├── crontab/         # cron 运行器（registry.Jobs，logger/失败落库包装）
+│       └── queuer/          # 消费运行器（[consumer].engine 决定 redis/kafka）
+├── shared/                  # 跨领域横切（零 gorm：持久化归平台 store / 模块）
+│   ├── lang/                # i18n 纯逻辑（加载器+lang:reload 命令，表经 langstore；词条 lang/langs/）
+│   ├── health/              # 健康检查领域 + api/（每端口挂载）
+│   └── ecode/               # 通用码 3xxx/4xxx
+└── storage/                 # 配置/日志/静态资源
+```
+
+## 依赖方向与 import 白名单
+
+```
+装配层（cmd + modules/modules.go）→ modules → shared → internal(平台)
+```
+
+| 调用方 | 只准 import |
+|---|---|
+| 平台 `internal/*` | **禁止 import 任何模块**（零例外） |
+| 面壳 `modules/*/userapi` 等 | 本模块 `internal/service/*` + 平台 + shared |
+| `internal/service/*` 能力包 | 互不依赖；各依赖本模块 model/dao + 平台 + shared |
+| 其他模块 | **只准 import 对方 facade 根包**（`server-api/modules/<name>`） |
+| 业务包（`modules/*/internal/**`） | 不依赖任何面 |
+| 装配层（cmd、modules 清单） | 各模块 `Module` 实例（`fwmod.IModule`，唯一豁免点） |
+
+以上由 `internal/archtest` 守护测试强制（基于直接 import 图）。
+
+## 分包与聚合判据
+
+import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包该聚合」——新增包、挪包、
+聚合犹豫时按以下判据裁决（速查版见 `.claude/rules/architecture-standard.md`，
+编辑结构时自动注入）。
+
+### 1. 分层判据：包位于所有消费者的最低层之下
+
+一个包的目录层级不得高于它的**任何一个**消费者。目录树是依赖图的投影——
+读者从树就能读出「谁在下」，不靠逐个翻 import。
+
+> 案例：`internal/store/langstore` 不放 `shared/lang/internal`。lang 持久化被
+> shared/lang（跨领域）消费，而 shared 在 internal 之上——store 必须降到
+> 消费链最低层（平台层）才能被两边引用。
+>
+> 案例：审计身份契约放 `shared/audit` 而非任一模块——双向都有消费方（写侧
+> account guard 链尾、读侧 audit 采集中间件），单侧持有即成 Go import 环
+> （account 根包 import helper 装配 guard、audit 面又需 account facade 取
+> guard）。**双向消费的跨模块数据契约归 shared 中立地；单向对外暴露才走
+> facade 根包**。
+
+### 2. 聚合判据：共享抽象才聚合，共享依赖不聚合
+
+- **聚合的理由是共享抽象/共享机制**：同一机制的多形态（`server/` 五包共享
+  「运行形态」抽象）、同一抽象的多实现，才值得聚合进一个子树。
+- **仅共享底层依赖不构成聚合理由**：一批包都 import gorm ≠ 该聚合成一个
+  大目录。技术分类聚合是 dao god-package 反模式的重演。
+- **rule of three**：两处重复容忍，第三处出现才提取共享内核——过早抽象
+  比重复更贵。
+
+### 3. 机制层与形态层分立
+
+- **机制**（被消费的通用能力，如 `httpserver` 的 Runner/Setup）独立成包，
+  位于消费者的目录之下、平级于消费它们的子树。
+- **形态**（`-mode` 的运行形态选项）按形态聚合（`server/` 子树五包与
+  `-mode` 五个值一一对应）。
+- 两轴不合并：`server/httpserver` 会把机制伪装成第六种形态——机制被
+  `server/userport` 消费，同树平级等于目录谎报层级。
+
+### 4. 子树分组触发线
+
+- 根 `internal/` 下出现 ≥2 个同类前缀包即分子树（先例：`failedstore` +
+  `langstore` → `internal/store/`）。
+- **模板仓现在做，业务仓等触发**：克隆者第一眼看到的应是最终形态；
+- 模块自有持久化放 `modules/<m>/internal`——模块数量增长不推高
+  `internal/store` 膨胀（平台 store 只收跨领域真正的平台件）。
+
+### 5. middleware 归属
+
+```
+层 1  协议级（引擎全局链）   internal/httpserver/      Setup 按序挂
+层 2  模块私有实现           modules/<m>/internal/middleware/
+层 3  挂载点组装             模块 faces 挂路由时 group.Use(...)   ← 生效处
+（跨仓共享件在 gomooth/pkg/http/middleware，模板不改动）
+```
+
+| 新中间件性质 | 落点 |
+|---|---|
+| 所有端口都要 / 协议相关（trace id、header 解析） | `internal/httpserver/`，入 Setup 链并更新链注释与形状测试 |
+| 单领域使用（鉴权、签名，含面专属件） | `modules/<m>/internal/middleware/`（可子目录分面）+ 挂载点 `Use`（配置门控） |
+| 端口面级件（整面生效的限流/缓存） | 随端口 setup closure 装配（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（`internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware` 注册、端口取挂（HTTPCache 先例）。模块面壳禁挂面级件（archtest R9） |
+| 「机制归平台、实现按模块变」 | 挂载点自挂模式（实现归模块、配置门控、面挂载点生效）——不设平台注入位 |
+| 跨模块业务横切 | 先问能否做成 facade 只读服务或组合件工厂（鉴权 guard 即此形态，`account.Facade.UserGuard()` 等）；属协议性才下沉 httpserver，否则是「模块间只准 facade」的违例信号 |
+
+端口 HTTP 缓存即「registry 注册面级件」样板：实现 `account/internal/middleware`
+（JWTOption 带模块依赖，R1 挡平台直挂）、门控 `[server.<port>].cache.enabled`、
+经 `registry.RegisterPortMiddleware` 注册、端口 setup closure 取挂（先于 Runner
+的 Routes 挂载循环——根除字母序丢缓存）。开放面限流/请求缓存为零模块依赖形态：
+实现在 `internal/server/openapiport/middleware.go`、随端口 setupEngine 装配
+（Redis 未启用降级直通）；签名/鉴权件仍属 account（域 router 挂载，跨模块经
+facade 出口——域内聚布局见 modules/account 模块 README）。
+
+## 启动流程
+
+```
+cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Register 登记面/任务/命令/消费者/钩子/迁移 + Release 挂链
+  → bootstrap.Boot(cnf)
+    → initialize：ParseConfig → InitLogger → InitDataBase（DB→Locker→Redis→Cache）
+    → registerPlatformMigrations（平台 store 表）→ MigrateData（registry.Migrations 统一执行）
+    → registry.BootHooks()（管理员种子等）
+    → app.Manager 注册运行器（-mode 决定：all=user+admin+openapi+cron+consumer）
+    → apps.Run(ctx)（信号 → 逆序 Shutdown）
+    → global.Release（LIFO：模块释放钩子 + cache→redis→locker→db）
+```
+
+**迁移所有权（分布式）**：表的所有者声明自己的 AutoMigrate——模块在
+`modules/<m>/migrate.go` 经 `registry.RegisterMigration` 登记（操作模型即 DDL
+权威，无迁移侧副本）；平台 store（failedstore/langstore）由 bootstrap 统一
+登记。`global.MigrateData` 在 `auto_migrate` 门控下按注册顺序统一执行。
+迁移经 `database.AutoMigrateWithComment` 走统一入口：MySQL 表注释、
+sqlite 跳注释、**禁建外键**（has-many 关联不落 FK 约束，仅存 id 软引用）、
+索引一律 gorm 自动命名（sqlite 索引名为库级全局，显式命名跨表撞名）。
+
+cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.timeout 可包裹超时）→ `global.Release`。
+
+## 模块解剖与扩展点
+
+- **新增模块**：`mooth new-module <name> --faces user,admin,job`（独立仓 gomooth/mooth）；
+  生成整棵子树 + 重生成 `modules/modules.go` 清单——不改任何手写文件。
+- **新增面**：`mooth add-face <module> --face <f>`。
+- **ecode 号段**：通用 3xxx/4xxx（4 位语义码）在 `shared/ecode`；模块码五位制
+  10001–99999（模块序号×1000，如 account 11xxx、example 10xxx），声明在各模块 README 首行；
+  新模块由 mooth 扫描递增 13+ 起。
+- **会话隔离**：[server.user].session.db（默认 10）与 [server.admin].session.db（默认 11）——
+  同一用户两端登录互不顶号、注销不连坐。
+
+## 全局组件访问
+
+| 组件 | 访问方式 | 禁用时行为 |
+|------|---------|-----------|
+| 配置 | `global.Config()`（原子读） | — |
+| 日志 | `global.Log`（`*slog.Logger`） | — |
+| 环境 | `global.Env()` | — |
+| 数据库 | `global.Database().Get("platform")` | 返回未注册错误 |
+| Redis | `global.RedisClient()` | 返回 error |
+| 分布式锁 | `global.Locker()` | 返回 error |
+| 缓存 | `global.StringCacheManager()` | 返回 error |
+| 会话客户端 | `global.SessionStoreClient`（user DB10）/ `global.AdminSessionStoreClient`（DB11） | nil |
+| 释放钩子 | `global.RegisterRelease(fn)` / `global.Release(ctx)`（幂等，LIFO） | Release 后注册 panic |

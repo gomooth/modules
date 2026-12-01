@@ -1,0 +1,55 @@
+---
+paths:
+  - "/modules/**"
+---
+
+# 定时任务与命令约定
+
+## Handler 组织
+
+在模块内实现任务函数，经模块 `Register()` 方法（`modules/<模块>/<模块>.go`，
+由 `modules/modules.go` 清单循环调用）登记进 registry——**不存在全局注册文件**。
+
+快速路径：`mooth add-job <模块> --name <模块.动作> --spec "<cron>"` /
+`mooth add-cmd <模块> --name <模块:动作>`——生成 `internal/core/<name_snake>.go`
+任务/命令体函数（Run<Pascal> 骨架）与 Register 登记（插对应 NOTE 锚之前），
+幂等语义与全量用法见 `.claude/skills/mooth/`：
+
+```go
+// modules/example/example.go
+func (m *module) Register() {
+    // 定时任务示例：每 10 分钟执行
+    registry.RegisterJob(registry.Job{
+        Name: "example.simple",
+        Spec: "*/10 * * * *",
+        Run:  RunExample,
+    })
+
+    // 一次性命令示例：-mode=cmd -cmd.name=example-simple -cmd.args=ver:v1
+    registry.RegisterCommand(registry.Command{
+        Name: "example-simple",
+        Run: func(ctx context.Context, args map[string]string) error { ... },
+    })
+
+    // NOTE: 新任务登记加在此处之前
+    // NOTE: 新命令登记加在此处之前
+}
+```
+
+## 开发约定
+
+- 必须实现 `job.ICommandJob` 接口
+  - 方法签名：`Run(args ...string) error`
+- 定时任务/命令在**模块 `Register()` 方法** 中经 `registry.RegisterJob/RegisterCommand` 登记，新代码加在 `// NOTE:` 之后。
+- **防并发默认由 crontab 运行器外层装饰器承担**（production-ready item 5）：crontab 注册的每个任务执行前自动获取分布式锁，任务体无需自理：
+  - 锁键：`jobTask:{任务名}`（registry 任务名原样，如 `jobTask:example.simple`）
+  - 拿不到锁=本轮跳过（另一实例在执行该任务）
+  - Redis/locker 未启用=无锁照跑 + crontab 启动时告警一条（多实例部署需启用 locker）
+  - 仅**特殊键语义**（跨任务互斥、与命令共键等——先例 `lang:reload` 用 `jobTask:lang:reload`）才在任务体内自理 `global.Locker()` 加锁：键 `jobTask:{业务域}:{动作}`、获取失败 `return nil`（跳过）而非返回错误、`defer` 释放
+- 锁 TTL 语义（gomooth/locker v0.2.0 redislock；`global.Locker()` 默认无选项装配）：**有 TTL，默认 30s**（`redislock` `defaultTimeout`），且看门狗默认开启、每 10s（timeout/3）自动续期——持有者存活期间锁不过期（超长任务安全，进程在续期就在）；持有者崩溃后锁最长 30s 自然释放（`Close()` 不主动清锁、依赖 TTL 过期），无需人工清理崩溃残留锁
+- 在定时任务内部用 `context.Background()` 创建上下文
+
+## 命令约定
+
+- 命名规则：`:` 分隔业务域和动作（`lang:reload`），简单命令 `-` 分隔（`example-simple`）。
+- 命令参数以 `map[string]string` 传入（`-cmd.args=key:value` 由 bootstrap 统一解析）；需要别名时在 Run 内自行取 `args["ver"]`/`args["version"]`。

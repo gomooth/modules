@@ -36,3 +36,12 @@ logs
 .cursor
 
 /mooth
+
+### OS junk（系统垃圾文件：macOS Finder / Windows Explorer 产物）
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+Desktop.ini

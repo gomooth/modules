@@ -1,0 +1,126 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"log"
+	"os"
+
+	"server-api/internal/bootstrap"
+	"server-api/internal/global"
+	"server-api/internal/server/queuer"
+	"server-api/modules"
+)
+
+var (
+	version   = "unknown" // 版本号
+	buildTime = "unknown" // 构建时间
+	gitCommit = "unknown" // Git提交哈希
+)
+
+var (
+	flagVersion bool
+
+	flagConf, flagMode string
+
+	flagCMDName    string
+	flagCMDTimeout int
+	flagCMDArgs    bootstrap.FlagSlice
+)
+
+func step() {
+	flag.BoolVar(&flagVersion, "version", false, "show version")
+
+	flag.StringVar(&flagConf, "conf", "storage/config/config.toml", "config path, support remote url")
+	flag.StringVar(&flagMode, "mode", "all", "server mode: all, user, admin, openapi, cronjob/cron/job, consumer, cmd/command")
+
+	// cmd 参数解析
+	flag.StringVar(&flagCMDName, "cmd.name", "", "command task name, only support `cmd` mode")
+	flag.IntVar(&flagCMDTimeout, "cmd.timeout", 0, "command task run timeout, second")
+	flag.Var(&flagCMDArgs, "cmd.args", "command task run args. default use `:` split key and value, e.g., `-cmd.args=ver:v1.1028` is key=`ver`, value=`v1.1028`")
+
+	flag.Usage = func() {
+		_, _ = fmt.Fprintf(os.Stderr, "Usage: %s [OPTIONS]\n", os.Args[0])
+		_, _ = fmt.Fprint(os.Stderr, "OPTIONS:\n")
+		flag.PrintDefaults()
+	}
+
+	flag.Parse()
+}
+
+// @title server API
+// @version 1.0
+// @description 接口文档.
+
+func main() {
+	step()
+
+	global.BuildParam = global.AppBuildParam{
+		Version:   version,
+		BuildTime: buildTime,
+		GitCommit: gitCommit,
+	}
+	if flagVersion {
+		fmt.Printf("Version: %s\n", version)
+		fmt.Printf("Build at: %s\n", buildTime)
+		fmt.Printf("Git commit: %s\n", gitCommit)
+		fmt.Println("\nThank you for your use.")
+		os.Exit(0)
+	}
+
+	log.Println("launcher starting...")
+	log.Printf("launcher flags: conf=%s, mode=%s\n", flagConf, flagMode)
+
+	cnf := bootstrap.Param{
+		ConfigFilename:  flagConf,
+		RegisterServers: make([]bootstrap.ServerType, 0, 4),
+	}
+
+	// 装配清单：登记各模块的面/任务/命令/消费者（含 cmd 模式的命令注册）
+	modules.RegisterAll()
+
+	// 平台级命令（失败闭环 failed:list/replay/mark：消费运行器域自带；
+	// 不进 modules 清单——模块清单归 mooth 独占生成）
+	queuer.RegisterCommands()
+
+	// command 命令
+	if flagMode == "cmd" || flagMode == "command" {
+		cnf.CMDParam = &bootstrap.CMDBootParam{
+			Name:    flagCMDName,
+			Timeout: flagCMDTimeout,
+			Args:    flagCMDArgs,
+		}
+		if err := bootstrap.Command(cnf); err != nil {
+			log.Fatalf("boot command cmd failed: %+v\n", err.Error())
+		}
+		return
+	}
+
+	switch flagMode {
+	case "all":
+		cnf.RegisterServers = append(
+			cnf.RegisterServers,
+			bootstrap.InitServerTypeUser,
+			bootstrap.InitServerTypeAdmin,
+			bootstrap.InitServerTypeOpenAPI,
+			bootstrap.InitServerTypeCronjob,
+			bootstrap.InitServerTypeConsumer,
+		)
+	case "user":
+		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeUser)
+	case "admin":
+		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeAdmin)
+	case "openapi":
+		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeOpenAPI)
+	case "cron", "job", "cronjob":
+		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeCronjob)
+	case "consumer":
+		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeConsumer)
+	default:
+		log.Fatalf("boot failed: mode err. is %+v\n", flagMode)
+	}
+
+	if err := bootstrap.Boot(cnf); err != nil {
+		log.Fatalf("boot failed: %+v\n", err.Error())
+	}
+}
