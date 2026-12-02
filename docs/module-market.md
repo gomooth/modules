@@ -9,7 +9,7 @@
 ```bash
 # 1. 安装（在模板仓根目录执行；默认拉市场仓最新）
 mooth add-module rbac
-#   指定版本：mooth add-module rbac --version v0.3.0
+#   指定版本：mooth add-module rbac --version v0.4.0
 #   离线/网络不稳：mooth add-module rbac --source /path/to/modules-clone
 
 # 2. 重启服务（装配新模块；首次启动自动建表+超管种子）

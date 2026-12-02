@@ -438,8 +438,8 @@ func TestAuditMiddlewareSkipsFreeRoutes(t *testing.T) {
 	assert.Equal(t, "/audit-mw-normal", entries[0].Route)
 }
 
-// TestAuditMiddlewareFormBody form-urlencoded body 的键名脱敏（评审
-// Important #1：非 JSON 退化整串 PII 掩码不做键名掩码，form 打公开登录端点
+// TestAuditMiddlewareFormBody form-urlencoded body 的键名脱敏（非 JSON
+// 退化整串 PII 掩码不做键名掩码，form 打公开登录端点
 // 会把口令明文落 BodyDigest）。form body 本身即 k=v 形态 → 走 query 同款
 // 路径：敏感键值掩 ****、值 PII 掩码叠加。
 func TestAuditMiddlewareFormBody(t *testing.T) {
@@ -565,7 +565,7 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// TestAuditFlushRespectsCtx flush 尊重释放链 ctx（Task 2：入参 ctx 此前被
+// TestAuditFlushRespectsCtx flush 尊重释放链 ctx（入参 ctx 此前被
 // 忽略、persist 恒 Background——释放链 15s 预算无从传导）：已取消 ctx →
 // 排空落库走 SaveAudits(ctx) 快速失败 → 既有丢批 error 日志路径（不挂起、
 // flush 仍返回 nil）；正常 ctx 对照排空落库成功。

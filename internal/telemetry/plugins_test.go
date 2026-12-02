@@ -190,7 +190,7 @@ func TestPluginsDisabledReturnNil(t *testing.T) {
 }
 
 // TestRedisHookMarksErrorStatus next 返回错误：span 应标 Error 状态
-// （trace 延后清理 T3——失败命令在 trace 树上可见失败原因）。
+// （失败命令在 trace 树上可见失败原因）。
 func TestRedisHookMarksErrorStatus(t *testing.T) {
 	if err := testhelper.SetupTest(); err != nil {
 		t.Fatalf("SetupTest 失败: %v", err)

@@ -72,7 +72,7 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
 - 域路由在 `<面>/<域>/router.go` 定义，导出 `Register(r gin.IRouter)`；面壳 `main.go` 的 NOTE 锚处 import + 组合调用（面壳 `Register(router *gin.Engine)` 签名不变，由端口运行器经 registry 调用）
 - 业务域收面壳建好的现成受保护组（不自建安全组合）；认证域（auth）例外：公开+受保护两组域内自建（登录天然公开）
 - 受保护组的安全组合**单实现双出口**：account 模块内用 `helper.XXXGuard()` 单点；**其他模块一律经 `account.Facade.UserGuard()/AdminGuard()`（模块间只准 import 对方 facade 根包，archtest 守护）**——`modules/account/adminapi/main.go` 是面壳建组+域收组的范本；openapi 面经 `account.Facade.OpenapiAuth()/OpenapiAuthWithoutSign()`，三方应用上下文用 `account.Facade.ParseOpenAPP(ctx)`（返回 Brief 无密钥）
-- **模块面壳禁挂面级中间件**（`router.Use` 零容忍，archtest 守护测试强制）：面级件归端口装配（openapi 面住 `internal/server/openapiport`；user/admin 经 registry 注册——见 [architecture-standard.md](architecture-standard.md) middleware 归属表）。gin `Use` 只覆盖后续注册路由、面挂载序 = modules.go 清单序不可依赖
+- **模块面壳禁挂面级中间件**（`router.Use` 零容忍，archtest 守护测试强制）：面级件归端口装配（openapi 面住 `internal/server/openapiport`；user/admin 经 registry 注册——见 [middleware-standard.md](middleware-standard.md) 归属表）。gin `Use` 只覆盖后续注册路由、面挂载序 = modules.go 清单序不可依赖
 - mooth 配套（TEMPLATE_LAYOUT_V6 起）：面壳前缀经 facepath、预建公开组与受保护组；gen-api 默认挂 `protected`（fail-secure），显式公开端点用 `--public` 旗标挂**公开组 `public`**（同模块命名空间，不挂裸 router）；旧形态面壳（public/protected 双组声明不完整）跑 gen-api 触发升级门禁（硬报错不静默降级）
 - API 端点命名严格遵循 RESTful 资源命名风格：
     - 资源名用复数名词（如：tokens, passwords, users, files）

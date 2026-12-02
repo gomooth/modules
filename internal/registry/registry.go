@@ -173,9 +173,9 @@ type portMiddlewareEntry struct {
 // RegisterPortMiddleware 登记某端口的面级中间件工厂（可多模块追加，按
 // （order, 注册序）挂载；factory 在端口装配期调用——返回 nil 表示该件
 // 禁用不挂载）。
-// 面级件随端口 setup closure 装配、先于一切面路由注册（B 波 spec D4：
+// 面级件随端口 setup closure 装配、先于一切面路由注册：
 // gin Use 只对后续路由生效，面挂载序=modules.go 清单序不可依赖——
-// 实现带模块依赖时这是 R1 下模块→平台的唯一通道，RegisterRoutes 同族）。
+// 实现带模块依赖时这是模块→平台的唯一通道，RegisterRoutes 同族。
 func RegisterPortMiddleware(port Port, order int, factory func() []gin.HandlerFunc) {
 	if factory == nil {
 		return

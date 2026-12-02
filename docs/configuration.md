@@ -1,6 +1,6 @@
 # 配置说明
 
-配置字段清单及注释见 `storage/config/config.example.toml`（不存在时会自动复制为 `config.toml`）。本文只记录 toml 表达不出的行为特性。
+配置字段清单及注释见 `storage/config/config.example.toml`；`config.toml` 不存在时启动会自动复制一份自 example（`-conf` 走缺省流程时）。本文只记录 toml 表达不出的行为特性。
 
 ## 端口与形态
 
@@ -76,7 +76,7 @@ db_connect = "platform"
 引擎构造经 `internal/server/queuer/engines.go` 注册表（平台唯一 wiring 点）。**所选
 引擎的连接地址未配置时启动即报错**（如 engine=redis 而 `[consumer.redis].addr` 为
 空——含「未登记任何该引擎消费者」的裸裁剪部署；此前静默跳过的行为已改为显式报错）。
-不用某引擎的克隆者裁剪方式见 `.claude/rules/consumer.md`「引擎裁剪」。
+不用某引擎的克隆者裁剪方式见 `docs/mq.md`「装配与裁剪」。
 
 ## pprof 调试服务
 

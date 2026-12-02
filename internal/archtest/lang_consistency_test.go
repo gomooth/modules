@@ -359,7 +359,7 @@ func TestScanCodeCountsDetectsDuplicate(t *testing.T) {
 }
 
 // TestLangsKeyOrder 词条文件键序守护：全部 langs/*.json（shared 与各模块）
-// 的错误 KEY 按 code 数值升序（约定见 coding-standard「语言包与国际化」——
+// 的错误 KEY 按 code 数值升序（约定见 ecode-lang-standard「语言包与国际化」——
 // 字符串字典序会让 100xxx 排到 3xxx 前，数值倒挂）。json.Decoder 流式
 // 按输入序出键，天然保序检测。
 func TestLangsKeyOrder(t *testing.T) {
@@ -420,7 +420,7 @@ func assertLangsKeyOrder(t *testing.T, path string) {
 			continue
 		}
 		if code <= prev {
-			t.Errorf("%s 键序非 code 升序：%d 出现在 %d 之后（约定见 coding-standard）", path, code, prev)
+			t.Errorf("%s 键序非 code 升序：%d 出现在 %d 之后（约定见 ecode-lang-standard）", path, code, prev)
 		}
 		prev = code
 		var val json.RawMessage

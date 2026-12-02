@@ -65,8 +65,8 @@ func TestSaveListenerFailureRoundtrip(t *testing.T) {
 	assert.Equal(t, "handler panic", reason)
 }
 
-// TestListAndMarkListenerFailures 失败闭环的读/标记路径（production-ready
-// item 4）：状态位列 + 未处理查询 + 标记后不再出现 + 分页。
+// TestListAndMarkListenerFailures 失败闭环的读/标记路径：
+// 状态位列 + 未处理查询 + 标记后不再出现 + 分页。
 func TestListAndMarkListenerFailures(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err)

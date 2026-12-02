@@ -1,6 +1,6 @@
 // Package global_test 外部测试包（testhelper import global，内部包会 import
-// cycle）：验证 initCache/initLocker 的 redis client 挂链路 hook（trace
-// 延后清理 T5）——cache/locker 的 redis 操作产生命令级 span。InitDataBase
+// cycle）：验证 initCache/initLocker 的 redis client 挂链路 hook
+// ——cache/locker 的 redis 操作产生命令级 span。InitDataBase
 // 为导出入口，行为断言（挂 hook 的对外效果）不受外部包影响。
 package global_test
 

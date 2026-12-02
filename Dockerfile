@@ -22,7 +22,7 @@ RUN set -eux \
     && echo "Asia/Shanghai" > /etc/timezone \
     && apk del tzdata \
     # 创建相关目录
-    && mkdir -p /app/config /app/storage/logs
+    && mkdir -p /app/config /app/storage/logs /app/storage/db
 
 EXPOSE 8000 8001 8002
 

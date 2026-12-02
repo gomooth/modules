@@ -30,16 +30,6 @@ paths:
 - 根 `internal/` 下同类前缀包 ≥2 → 分子树（先例 `internal/store/`）
 - 模板仓现在做（克隆者看最终形态）；模块自有持久化放 `modules/<m>/internal`，不进 `internal/store`
 
-## middleware 归属
+## middleware 与迁移归属
 
-| 性质 | 落点 |
-|---|---|
-| 协议级（所有端口/协议相关） | `internal/httpserver/` 入 Setup 链（更新链注释与 `setup_test.go` 形状断言） |
-| 单领域（含面专属件） | `modules/<m>/internal/middleware/`（可子目录分面，先例 `internal/middleware/openapi/`：签名/鉴权）+ 挂载点 `Use`（面壳/域 router 挂载，配置门控） |
-| 端口面级件（整面生效） | **随端口 setup closure 装配**（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（先例 `internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware(port, order, factory)` 注册、端口按（order, 注册序）稳定排序取挂（先例 HTTPCache=OrderFeature）。**顺序契约**：采集/遥测类用 `OrderCapture`（外层——缓存命中请求也落审计行，先例 audit 模块工厂：创建+启动 writer、flush 登记释放链、返回中间件——首个带生命周期的工厂形态）；功能类用 `OrderFeature`。模块面壳**禁**挂面级件 |
-| 机制平台/实现模块 | 挂载点自挂模式，不设平台注入位 |
-| 跨模块业务横切 | 先问 facade 只读服务**或组合件工厂**（契约见 account/facade.go 注释——只读查询 + 无状态组合件）；协议性才下沉 httpserver，否则是「模块间只准 facade」违例信号 |
-
-## 迁移所有权
-
-表的所有者（模块/平台 store）经 `registry.RegisterMigration` 自登记 AutoMigrate——模型即 DDL 权威，无迁移侧副本；统一走 `database.AutoMigrateWithComment`（禁外键、索引自动命名、sqlite 可移植 tag，见 `repository-standard.md`）。
+middleware 五类落点速查见 [middleware-standard.md](middleware-standard.md)（编辑 middleware/httpserver/registry/端口路径时自动注入）；迁移所有权（AutoMigrate 自登记、模型即 DDL 权威）见 [repository-standard.md](repository-standard.md)「迁移所有权（分布式）」。

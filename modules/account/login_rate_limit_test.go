@@ -16,8 +16,8 @@ import (
 	"server-api/modules/account/userapi"
 )
 
-// TestLoginRateLimitMounted 登录限流挂载不变线（production-ready item 6 的
-// 生产接线验证）：user/admin 两端口公开组各挂两级限流。限额挂载期读取——
+// TestLoginRateLimitMounted 登录限流挂载不变线（生产接线验证）：
+// user/admin 两端口公开组各挂两级限流。限额挂载期读取——
 // 先压低至 3/2 再注册；同账号连发前 2 次到达 handler（账号不存在 → 认证
 // 失败，非 429），第 3 次在 handler 之前即 429（限流先于认证）。
 func TestLoginRateLimitMounted(t *testing.T) {

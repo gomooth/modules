@@ -14,7 +14,7 @@ import (
 
 // TestSetupFallsBackToExampleAnchor 验证 fresh clone 场景（无 config.toml）：
 // 查找链落空时直接锚定 example 模板路径加载（ParseConfig 快速路径原样
-// 返回，不复制不落盘），而非静默跳过（终审 Important #6：此前整包 DB
+// 返回，不复制不落盘），而非静默跳过（此前整包 DB
 // 用例静默 skip 造成误导性绿灯）。
 func TestSetupFallsBackToExampleAnchor(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()

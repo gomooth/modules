@@ -13,7 +13,7 @@ import (
 )
 
 // TestRedisPusherExample redis 生产者冒烟（miniredis 真链路——默认形态唯一
-// 引擎；I-4：本测试必须在 queuer 包跑，engines.go 的 init 在此二进制链接，
+// 引擎；本测试必须在 queuer 包跑，engines.go 的 init 在此二进制链接，
 // 生产注册表可达；mqhelper 包链接不到该注册）。
 // 经 EngineProducer 走注册表而非 GetProducer 单例：Shutdown 用例的 cleanup
 // 会 UnregisterProducerForTest 复位单例闩锁（复跑防线），但 EngineProducer

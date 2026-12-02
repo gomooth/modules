@@ -20,8 +20,8 @@ import (
 
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
 
-// TestLoginSuccessAndWrongPassword 登录服务行为测试（终审 Important #2：
-// service 层此前零测试）。建用户 → 正确密码登录成功 → 错误密码返回认证错误。
+// TestLoginSuccessAndWrongPassword 登录服务行为测试（service 层此前零测试）。
+// 建用户 → 正确密码登录成功 → 错误密码返回认证错误。
 func TestLoginSuccessAndWrongPassword(t *testing.T) {
 	// fresh-clone sqlite 开箱形态 redis 未启用：登录成功路径需有状态
 	// 会话 store（组件未启用是生产语义），该形态 skip

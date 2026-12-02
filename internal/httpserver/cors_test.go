@@ -13,7 +13,7 @@ import (
 	"server-api/testhelper"
 )
 
-// CORS 生产白名单行为测试（spec 裁定 #1）。响应头断言一律走
+// CORS 生产白名单行为测试。响应头断言一律走
 // httptest.NewServer 真实请求（Recorder 不冻结头图，验证不了
 // 「客户端实际收到什么」——testing-standard「真实 HTTP 可达性验证」）。
 //

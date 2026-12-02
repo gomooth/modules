@@ -32,6 +32,10 @@ modules/<模块>/internal/
 7. 表示是否等二义性的字段类型为 `tinyint(1) unsigned NOT NULL`
 8. 表示枚举的字段类型为 `tinyint(2) NOT NULL`
 
+## 迁移所有权（分布式）
+
+表的所有者（模块/平台 store）经 `registry.RegisterMigration` 自登记 AutoMigrate——模型即 DDL 权威，无迁移侧副本；统一走 `database.AutoMigrateWithComment`（禁外键、索引自动命名、sqlite 可移植 tag，见上文「数据库设计约定」）。
+
 ## model — 实体模型
 
 1. 每张表一个文件，文件名 `snake_case`，表名的单数形式（如 `表user_login_logs` -> `user_login_log`）

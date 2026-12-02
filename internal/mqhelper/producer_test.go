@@ -75,8 +75,8 @@ func (f *fakeProducer) ProduceBatch(ctx context.Context, dest string, messages [
 	return nil
 }
 
-// TestGetProducerNoEngine [producer].engine 显式必填（Review Focus 1：
-// 空值不得静默回退任何默认引擎——防存量 kafka 部署静默切换）。
+// TestGetProducerNoEngine [producer].engine 显式必填
+// （空值不得静默回退任何默认引擎——防存量 kafka 部署静默切换）。
 func TestGetProducerNoEngine(t *testing.T) {
 	saved := global.Config().Producer.Engine
 	global.Config().Producer.Engine = ""

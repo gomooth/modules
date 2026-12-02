@@ -17,7 +17,7 @@ import (
 	"server-api/internal/store/failedstore"
 )
 
-// tryLockFunc 锁获取注入缝（production-ready item 5，brief 钉死签名）：
+// tryLockFunc 锁获取注入缝（钉死单一签名）：
 //   - ok=true：拿到锁，release 为解锁闭包（调用方 defer）；
 //   - ok=false 且 err=nil：锁被他持，本轮跳过；
 //   - err!=nil：locker 不可用（未启用等），无锁照跑。
@@ -42,7 +42,7 @@ func (s server) Start(_ context.Context) error {
 	slog.Info("cronjob server starting...")
 
 	// locker 未启用：任务将无锁照跑（decorate err 分支）——多实例部署会
-	// 重复执行，启动告警一条（production-ready item 5）。
+	// 重复执行，启动告警一条。
 	if _, err := global.Locker(); err != nil {
 		slog.Warn("cronjob locker unavailable, jobs run without distributed lock (多实例部署需启用 locker)", "err", err)
 	}

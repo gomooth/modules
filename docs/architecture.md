@@ -15,7 +15,7 @@
 │   ├── account/             # 用户·角色·权限（模板自带）
 │   │   ├── userapi/         # 面（public，薄）：面壳 main.go + 域子包（router+controller）（生成基线，生长规则见 .claude/rules/api-standard.md「域生长规则」）
 │   │   ├── adminapi/        # 面向管理端（面壳组合 facepath 前缀受保护组喂业务域）
-│   │   ├── openapi/         # 三方开放面（面壳 + system/ 域；面级中间件挂载在面壳）
+│   │   ├── openapi/         # 三方开放面（面壳 + signatures/ 域：OpenAPP 签名自检；端口探针归装配层注册）
 │   │   ├── internal/        # 模块私有（编译器强制对外不可见）
 │   │   │   ├── service/     # 能力包（嵌套 user/admin/openapi × 域，与 mooth 一致；
 │   │   │   │                #   request/response + 业务逻辑；互不依赖；
@@ -26,6 +26,8 @@
 │   │   ├── seed.go          # 管理员种子（经 registry.BootHook 挂载）
 │   │   ├── migrate.go       # 模块迁移闭包（RegisterMigration 登记，模型即 DDL 权威）
 │   │   └── module.go       # (m *module) Register()：三面路由 + 迁移/启动钩子；Release() 配对释放；var Module 出口
+│   ├── audit/               # 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载）
+│   ├── system/              # 系统域（开放能力族：openapi times / adminapi versions；无表纯查询，无码零词条）
 │   ├── example/             # 示例模块（脚手架范本：job/command/三引擎消费者/facade 示范）
 │   └── modules.go           # fwmod.IModule（framework/module 包）切片循环装配，Register + Release 双向闭环（mooth 独占维护，无人手工编辑）
 ├── internal/                # 平台层（零模块 import，archtest 守护强制）
@@ -97,6 +99,10 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
   大目录。技术分类聚合是 dao god-package 反模式的重演。
 - **rule of three**：两处重复容忍，第三处出现才提取共享内核——过早抽象
   比重复更贵。
+- **无实体的开放能力可立域，纯机制横切归 shared**：会长出业务/实体/对外
+  契约的能力族（有生长预期、URL 模块段要语义诚实、生长路径须 mooth 可达）
+  立领域模块（先例 audit、system——平台能力长成域）；永不长实体的纯机制
+  横切（探活/翻译/端口前缀谱系）归 shared（先例 health/lang/facepath）。
 
 ### 3. 机制层与形态层分立
 
@@ -128,12 +134,12 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 |---|---|
 | 所有端口都要 / 协议相关（trace id、header 解析） | `internal/httpserver/`，入 Setup 链并更新链注释与形状测试 |
 | 单领域使用（鉴权、签名，含面专属件） | `modules/<m>/internal/middleware/`（可子目录分面）+ 挂载点 `Use`（配置门控） |
-| 端口面级件（整面生效的限流/缓存） | 随端口 setup closure 装配（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（`internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware` 注册、端口取挂（HTTPCache 先例）。模块面壳禁挂面级件（archtest R9） |
+| 端口面级件（整面生效的限流/缓存） | 随端口 setup closure 装配（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（`internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware` 注册、端口取挂（HTTPCache 先例）。模块面壳禁挂面级件（archtest 守护测试强制） |
 | 「机制归平台、实现按模块变」 | 挂载点自挂模式（实现归模块、配置门控、面挂载点生效）——不设平台注入位 |
 | 跨模块业务横切 | 先问能否做成 facade 只读服务或组合件工厂（鉴权 guard 即此形态，`account.Facade.UserGuard()` 等）；属协议性才下沉 httpserver，否则是「模块间只准 facade」的违例信号 |
 
 端口 HTTP 缓存即「registry 注册面级件」样板：实现 `account/internal/middleware`
-（JWTOption 带模块依赖，R1 挡平台直挂）、门控 `[server.<port>].cache.enabled`、
+（JWTOption 带模块依赖，平台零模块 import 守护挡直挂）、门控 `[server.<port>].cache.enabled`、
 经 `registry.RegisterPortMiddleware` 注册、端口 setup closure 取挂（先于 Runner
 的 Routes 挂载循环——根除字母序丢缓存）。开放面限流/请求缓存为零模块依赖形态：
 实现在 `internal/server/openapiport/middleware.go`、随端口 setupEngine 装配

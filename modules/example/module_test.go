@@ -15,8 +15,7 @@ import (
 	"server-api/modules/example"
 )
 
-// TestCommandsRegisteredViaManifest 验证清单装配的命令链路（终审 Important #2：
-// 计划 Task 15 Step 3 的测试）。example-simple 经 registry 执行、
+// TestCommandsRegisteredViaManifest 验证清单装配的命令链路。example-simple 经 registry 执行、
 // lang:reload 在 shared 注册；重复 RegisterAll 幂等（重名 warn 跳过）。
 func TestCommandsRegisteredViaManifest(t *testing.T) {
 	modules.RegisterAll()

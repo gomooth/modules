@@ -11,7 +11,7 @@ import (
 	"server-api/internal/global"
 )
 
-// CORS 端口跨域中间件（spec 裁定 #1）：
+// CORS 端口跨域中间件：
 //   - 非 prod：全放行
 //   - prod 且 origin 为空（无 Origin 头，非 CORS 请求）：放行，不受白名单影响
 //   - prod 且 origins 未配置：fail-secure 拒绝所有跨域（构造时 warn 一条）

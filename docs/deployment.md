@@ -38,27 +38,24 @@ ExecStart=/opt/server-api/main -mode=openapi  # 三方开放面实例
 
 ## Docker 部署
 
-```dockerfile
-FROM alpine:latest
-RUN apk add --no-cache ca-certificates tzdata
-WORKDIR /app
-COPY .dist/main .
-COPY storage/config/config.toml ./storage/config/
-RUN mkdir -p storage/logs && \
-    addgroup -g 1000 app && adduser -u 1000 -G app -s /bin/sh -D app
-USER app
-EXPOSE 8000 8001 8002
-CMD ["./main", "-mode=all"]
-```
+主形态：仓库根自带 `Dockerfile`（多阶段构建——builder 装 gcc/musl-dev 以 CGO 构建，默认 sqlite 可用；内置 GOPROXY 镜像加速国内拉取；产物 upx 压缩）：
 
 ```bash
 docker build -t server-api:latest .
+
 docker run -d --name server-api \
   -p 8000:8000 -p 8001:8001 -p 8002:8002 \
-  -v ./storage/config:/app/storage/config \
-  -v ./storage/logs:/app/storage/logs \
+  -v $(pwd)/storage/config:/app/config \
+  -v $(pwd)/storage/logs:/app/storage/logs \
   server-api:latest
 ```
+
+- **首次运行前先 `cp storage/config/config.example.toml storage/config/config.toml`**——容器内 `-conf` 为显式路径，不触发缺省时的自动复制
+- 配置文件挂载点为 `/app/config`（容器内 `ENV CONF=config/config.toml`；`ENV MODE` 可覆盖运行形态，如 `-e MODE=user`）
+- 容器以非 root 用户（uid 65530）运行：挂载目录需对该用户可读；写 sqlite/日志的目录需可写
+- 默认 sqlite 落容器内 `/app/storage/db`——需持久化则挂卷，或生产切 MySQL/PostgreSQL
+
+**简变体警告**：若使用「`COPY .dist/main`」形态的自写 Dockerfile（复制 `make build:linux` 产物），该产物为 **CGO_ENABLED=0** 构建——默认 sqlite 配置运行期报错（mattn 驱动 !cgo stub），仅在生产已切 MySQL/PostgreSQL 时可用；详见 `docs/notes.md`「make build:linux 产物 sqlite 不可用」。
 
 ## 健康检查
 
@@ -77,7 +74,7 @@ URL 形态 = `[<端口段>/]<模块段>/<资源>`：**模块段恒存在**（模
 | 模式 | 取值 | URL 形态 | 部署拓扑 |
 |------|------|---------|---------|
 | 目录隔离 | `path`（admin/user 缺省） | `/admin/account/auth/tokens` | 同域名，反向代理按首段路由三端口 |
-| 域名隔离 | `domain`（openapi 缺省） | `account/systems`（无端口段） | 每端口独立域名（如 `open.example.com`），按 Host 路由 |
+| 域名隔离 | `domain`（openapi 缺省） | `system/times/current`（无端口段） | 每端口独立域名（如 `open.example.com`），按 Host 路由 |
 
 目录隔离的反向代理示例（同域名按前缀分流）：
 
@@ -95,6 +92,54 @@ location /openapi/  { proxy_pass http://127.0.0.1:8002; }   # 三方开放面（
 - 网关/反向代理的路由规则（前缀分流 ↔ Host 分流）
 - 前端调用方的路径常量
 
+## 读写分离部署（分实例组分流）
+
+当登录/管理流量与读流量需要**独立扩容**时（读写分离），无需改任何代码——上文分进程能力加上负载均衡层的路径分流即可组成读写分离拓扑。这是向微服务演进的中间形态：写操作集中到「写实例组」、读流量由「读实例组」承载，两组共用同一数据库与 Redis，功能语义与单进程完全一致。
+
+### 实例编成
+
+| 实例组 | 进程 | 承载流量 |
+|---|---|---|
+| 写实例组 | `-mode=user` 实例（LB 仅放行登录路径） | 用户端登录（`/user/account/auth/*`） |
+| | `-mode=admin` 实例（仅内网暴露） | 管理端全量（:8001） |
+| 读实例组 | `-mode=user` 实例 | 用户端业务流量 |
+| | `-mode=openapi` 实例 | 三方开放面 |
+| 异步 | `-mode=cronjob`、`-mode=consumer` 各一份 | 定时任务 / 消息消费 |
+
+### 跨实例机制（为什么成立）
+
+- **无状态会话（默认）**：access token 自包含（JWT），任一实例可独立验签；刷新与登出经共享 Redis 全局生效
+- **有状态会话**（`app.session_mode = "stateful"`）：会话存共享 Redis（按端口隔离键空间 user=DB10 / admin=DB11）——登录实例签发的凭证在其他实例同样可用，登出后所有实例立即可见
+- **种子与迁移**：每个实例启动都会执行，幂等设计允许多实例双跑
+
+### 配置注意点
+
+- 两组实例的配置各自独立文件（`-conf` 指定），数据库连接指向同一库；会话/缓存共享的 Redis 地址必须一致
+- `app.watch_config` 热重载在两组各自独立生效——共享段（如 Redis 连接）改动需两组同步后各自重载
+- 会话键空间按端口隔离与实例编成无关，读写分离不改变该约定
+
+### 负载均衡分流示例
+
+nginx 在用户端端口按路径分实例组（登录路径指写组、其余指读组）：
+
+```nginx
+upstream write_user { server 10.0.0.11:8000; }   # 写实例组（user 登录）
+upstream read_user  { server 10.0.0.21:8000; }   # 读实例组（user 业务）
+server {
+    listen 8000;
+    location /user/account/auth/ { proxy_pass http://write_user; }
+    location /                    { proxy_pass http://read_user; }
+}
+```
+
+### 残余风险与防护
+
+读实例上的写端点（登录等）依然存活——路由失误或绕过 LB 直连时，写流量会落到读实例（功能仍正确：所有实例共用库与会话；被打破的是容量与流量治理预期）。防护纪律：
+
+- LB 健康检查限定探针端点（`/healthz`），不探测业务写端点
+- 写实例组独立网络段/安全组；管理端 :8001 仅内网（生产清单既有条目）
+- 需要彻底从读实例裁掉写端点时属代码级拆分（模块装配变体），另行立项，不在部署形态范畴
+
 ## 生产环境清单
 
 - [ ] 修改 `app.secret` 为强随机字符串
@@ -102,6 +147,7 @@ location /openapi/  { proxy_pass http://127.0.0.1:8002; }   # 三方开放面（
 - [ ] 设置 `app.clear_example_file=true`
 - [ ] 日志级别设为 `info`
 - [ ] 通过反向代理配置 HTTPS
+- [ ] 数据库：sqlite 仅开发联调；生产使用 MySQL/PostgreSQL（或 CGO=1 自建镜像）
 - [ ] 只开放必要端口（8000/8001/8002；管理端仅内网）
 - [ ] 使用非 root 用户运行应用
 

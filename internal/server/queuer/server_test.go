@@ -17,7 +17,7 @@ import (
 // TestMain 统一初始化测试环境（失败闭环命令测试需 DB：SetupTestWithDB 超集形态）。
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
 
-// TestRedisEngineWired redis 引擎默认接线（A2 收敛锚：默认形态唯一引擎）。
+// TestRedisEngineWired redis 引擎默认接线（默认形态唯一引擎）。
 // 构造不拨号，addr 仅 NewEngine 入参——空配置下给哨兵地址再查表构造。
 func TestRedisEngineWired(t *testing.T) {
 	saved := config.Current().Consumer.Redis.Addr
@@ -29,7 +29,7 @@ func TestRedisEngineWired(t *testing.T) {
 	require.NotNil(t, svr)
 }
 
-// TestNonRedisEnginesNotWiredByDefault 默认引擎面收敛锚（A2）：非 redis 引擎
+// TestNonRedisEnginesNotWiredByDefault 默认引擎面收敛守护：非 redis 引擎
 // 默认不接线。断言错误语义为「not registered」而非配置校验失败——注册与否
 // 即 wiring 面，与引擎地址配置无关（防空 addrs/URL 下因构造校验报错而
 // 假绿）。

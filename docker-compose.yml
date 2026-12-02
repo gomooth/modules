@@ -1,0 +1,11 @@
+# 开发起跑伴生 Redis（登录会话与刷新令牌所需；用法见 README「登录与 Redis」）
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+volumes:
+  redis-data:

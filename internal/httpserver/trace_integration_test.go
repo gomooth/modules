@@ -32,14 +32,14 @@ import (
 	"server-api/testhelper"
 )
 
-// 集成冒烟（Task 10）：trace 开启后一条请求贯穿 Setup 链——handler 经
+// 集成冒烟：trace 开启后一条请求贯穿 Setup 链——handler 经
 // slog 默认 logger 打的日志行带 trace_id/span_id（pkg filelog handler 链内
 // Injector 注入）、客户端实际收到的响应头含 traceparent；trace 关闭则双双
 // 零副作用。另含 MQ 生产传播冒烟（redis JSON payload 注入，两条：引擎直连
 // 与平台 mqhelper 装配路径）。
 
 // enableTraceInMemory 内存态开 trace（SampleRatio=1 全采样）并 Init：
-// provider 复位挂 t.Cleanup（Task 6 教训：helper 内 defer 会随 helper 返回
+// provider 复位挂 t.Cleanup（教训：helper 内 defer 会随 helper 返回
 // 提前触发，把 provider 复位回 noop，链路断在测试收尾前）。
 func enableTraceInMemory(t *testing.T) {
 	t.Helper()
@@ -60,7 +60,7 @@ func enableTraceInMemory(t *testing.T) {
 //
 // 返回日志目录与写入前日期：写入发生在 helper 返回之后的请求处理期，
 // 跨午夜窗口下（写入跨过 0 点）当日文件是 d1、探针落盘在 d0——调用侧在
-// 请求完成后经 logFileCandidates 拼两个候选依次试读（T6 flake 修复）。
+// 请求完成后经 logFileCandidates 拼两个候选依次试读。
 func replaceDefaultLogger(t *testing.T) (dir, dateBefore string) {
 	t.Helper()
 
@@ -243,7 +243,7 @@ func TestTraceMQRedisProducerMessageCarriesTraceparent(t *testing.T) {
 
 // TestTraceMQRedisProduceSmoke MQ 传播冒烟（redis，经平台装配路径）：生产侧带
 // span ctx 经 mqhelper.GetProducer 生产（本测试二进制不链接 queuer 的
-// engines.go init，I-4 先例：自注册 "redis" 生产工厂，形态参照 mqhelper 的
+// engines.go init，故自注册 "redis" 生产工厂，形态参照 mqhelper 的
 // TestRedisProduceSmoke）——LPush 原文 JSON payload 内嵌非空 traceparent
 // （mq-redis 生产 envelope 的 trace 标识字段：W3C TraceContext 注入，非
 // trace_id/span_id 平铺键），且与生产侧同链（同 TraceID）。miniredis 真链路，

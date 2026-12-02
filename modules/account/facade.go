@@ -14,12 +14,12 @@ import (
 )
 
 // IFacade 跨模块契约（模块唯一对外出口， 红线：model 不跨模块）。
-// 契约语义 = 只读查询 + 组合件工厂（spec D5 条目：组合件无业务状态、
+// 契约语义 = 只读查询 + 组合件工厂（组合件无业务状态、
 // 错误就地 abort、禁止内联业务逻辑、返回类型不含 gorm model）。
 type IFacade interface {
 	fwmod.IFacade // 家族封印基座
 
-	// —— 鉴权组合件工厂（跨模块受保护路由开箱即用，spec D1）——
+	// —— 鉴权组合件工厂（跨模块受保护路由开箱即用）——
 	UserGuard() []gin.HandlerFunc                           // 用户端链：RESTFul+JWT(单端,DB10)+RoleUser+审计身份
 	AdminGuard() []gin.HandlerFunc                          // 管理端链：RESTFul+JWT(多地,DB11)+角色段(默认 RoleSuper，可经 registry 注入反转)+审计身份
 	OpenapiAuth() []gin.HandlerFunc                         // 开放面完整链：SignDebug+AppID+时间窗+状态+签名
@@ -119,7 +119,7 @@ func (f *facade) RoleName(genre uint8) string {
 // OpenAPPBrief 三方应用简要信息（AppSecret 永不出模块——红线同源）。
 type OpenAPPBrief struct {
 	AppID string
-	State int8 // attr.OpenAPPState 值域（含负值态 Forbidden/Stopped——终审 Minor #1）
+	State int8 // attr.OpenAPPState 值域（含负值态 Forbidden/Stopped）
 }
 
 // UserGuard 用户端受保护组中间件链（组合单点在 helper——单实现双出口）。

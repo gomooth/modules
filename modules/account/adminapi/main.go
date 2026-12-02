@@ -11,7 +11,7 @@ import (
 )
 
 // Register 挂载管理端路由（面壳：域 Register 组合 + 受保护组）。
-// 端口 HTTP 缓存已归位端口装配（经 registry 注册面级件，B 波 spec D4）；
+// 端口 HTTP 缓存已归位端口装配（经 registry 注册面级件）；
 // 前缀经 facepath（端口隔离模式运行时决定，与 mooth 生成形态前缀同构）。
 func Register(router *gin.Engine) {
 	auth.Register(router) // 认证域：公开+受保护组域内自建

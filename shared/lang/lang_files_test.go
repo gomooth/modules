@@ -10,7 +10,7 @@ import (
 )
 
 // TestLangFilesUnder 验证模块语言文件发现：只匹配 <base>/<模块>/langs/*.json
-// （终审 Important #5：模块 i18n 文案随模块走）。
+// （模块 i18n 文案随模块走）。
 func TestLangFilesUnder(t *testing.T) {
 	base := t.TempDir()
 

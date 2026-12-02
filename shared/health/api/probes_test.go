@@ -1,4 +1,4 @@
-package openapi
+package api
 
 import (
 	"encoding/json"
@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gomooth/pkg/http/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,20 +15,17 @@ import (
 )
 
 // TestMain 重档初始化：Readiness 聚合检查真实基础设施（DB ping / Redis ping /
-// 系统资源，未启用组件 skip 不算 fail）——轻档不连 DB，就绪探针无法全绿。
+// 系统资源，未启用组件 skip 不算 fail）——就绪探针要全绿必须连 DB。
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
 
-// TestOpenAPIHealthProbes 开放面健康探针（K8s/负载均衡就绪探测，spec item 7）：
-// 面壳内联 health 子集挂 /healthz /readyz（复用 shared/health Controller，
-// 不带 /storage 静态）。真实 HTTP 断言：存活恒 200；就绪聚合通过非 503。
-// （面级限流/缓存件已归 openapiport 端口装配——B 波 spec D4，本测试
-// 不再覆盖该链；探针行为不变。）
-func TestOpenAPIHealthProbes(t *testing.T) {
+// TestRegisterProbes 探针子集挂载（RegisterProbes 供端口装配层注册，
+// 与 Register 的差异：不带 /storage 静态资源）。
+// 真实 HTTP 断言：四条探针全 200（存活恒 200、就绪聚合通过）；
+// 路由表断言：探针子集不挂 /storage 静态路由。
+func TestRegisterProbes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	// 面路由的前提：端口基础链的协议级中间件（RESTful 响应依赖 HttpContext 注入的上下文）
-	router.Use(middleware.HttpContext())
-	Register(router)
+	RegisterProbes(router)
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 
@@ -50,4 +46,20 @@ func TestOpenAPIHealthProbes(t *testing.T) {
 	var ready health.ReadinessResponse
 	require.NoError(t, json.NewDecoder(respReady.Body).Decode(&ready))
 	assert.Equal(t, health.OK, ready.Status, "就绪聚合状态应为 ok")
+
+	// 兼容 ping 与数据接收端点
+	respPing, err := http.Get(srv.URL + "/ping")
+	require.NoError(t, err)
+	defer respPing.Body.Close()
+	assert.Equal(t, http.StatusOK, respPing.StatusCode, "GET /ping 应 200")
+
+	respEP, err := http.Get(srv.URL + "/endpoint")
+	require.NoError(t, err)
+	defer respEP.Body.Close()
+	assert.Equal(t, http.StatusOK, respEP.StatusCode, "GET /endpoint 应 200")
+
+	// 探针子集不挂静态资源路由（Register 才带 /storage）
+	for _, r := range router.Routes() {
+		assert.NotEqual(t, "/storage/*filepath", r.Path, "RegisterProbes 不应挂 /storage 静态路由")
+	}
 }

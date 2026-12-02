@@ -1,4 +1,4 @@
-// commands.go 失败闭环平台命令（production-ready item 4，经本包登记——
+// commands.go 失败闭环平台命令（经本包登记——
 // 依赖已聚（registry/mqhelper/failedstore/global），语义归消费运行器域）：
 //
 //	./main -mode=cmd -cmd.name=failed:list   [-cmd.args=target:listeners,page:1,size:20]

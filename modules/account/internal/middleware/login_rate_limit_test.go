@@ -16,7 +16,7 @@ import (
 	"server-api/internal/config"
 )
 
-// 登录限流（防爆破）行为测试（production-ready item 6）。纯单测：内存态改
+// 登录限流（防爆破）行为测试。纯单测：内存态改
 // config.Current() 的 user 端口 rate_limit 段（零值配置即构造，不读配置文件），
 // 指针字段 Enabled 保存/恢复原指针值防泄漏污染（testing-standard 全局态清理）。
 // 429/响应头断言一律走 httptest.NewServer 真实请求（Recorder 不冻结头图）。

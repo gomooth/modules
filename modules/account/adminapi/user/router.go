@@ -4,8 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Register 管理端用户域路由分组（收面壳传入的受保护组；
-// spec 见 .ai-docs/superpowers/specs/2026-11-28-face-router-cohesion-design.md）。
+// Register 管理端用户域路由分组（收面壳传入的受保护组）。
 func Register(router gin.IRouter) {
 	api := Controller{}
 

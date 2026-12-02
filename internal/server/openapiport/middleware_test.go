@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFaceMiddlewarePassthroughWhenRedisDisabled 面级件降级直通（Review
-// Focus #5）：Redis 全局未启用（纯单测档零装配，_redisClient 为 nil）→
+// TestFaceMiddlewarePassthroughWhenRedisDisabled 面级件降级直通：
+// Redis 全局未启用（纯单测档零装配，_redisClient 为 nil）→
 // ipRateLimit/httpCache 返回直通 handler，调用不 panic——clone 开箱
-// 零外部依赖语义搬家保持（spec D4）。
+// 零外部依赖语义搬家保持。
 func TestFaceMiddlewarePassthroughWhenRedisDisabled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

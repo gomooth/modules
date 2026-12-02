@@ -62,3 +62,18 @@ func TestGetConfigFilenameEmptyCopiesExample(t *testing.T) {
 	require.NoError(t, rerr)
 	assert.Equal(t, "# example marker\n", string(bs), "空路径应复制 example 模板内容")
 }
+
+// TestGetConfigFilenameExplicitMissingNoCopy 显式路径不存在时仍原样返回：
+// 不替用户复制 example、不建目录（防「手滑路径名被静默替换成默认配置」的惊讶面）。
+func TestGetConfigFilenameExplicitMissingNoCopy(t *testing.T) {
+	tmp := chdirTmp(t)
+
+	missing := filepath.Join(tmp, "nope.toml")
+
+	got, err := config.GetConfigFilename(missing)
+
+	assert.NoError(t, err)
+	assert.Equal(t, missing, got, "显式缺失路径应原样返回")
+	_, statErr := os.Stat(missing)
+	assert.True(t, os.IsNotExist(statErr), "不得替用户落盘该路径")
+}

@@ -12,8 +12,7 @@ import (
 	"server-api/internal/registry"
 )
 
-// TestMountPortMiddlewaresCoversLateRoutes 面级件挂载顺序回归（Review
-// Focus #3 / B 波 spec D4）：挂载先于路由注册——后注册的路由也被覆盖。
+// TestMountPortMiddlewaresCoversLateRoutes 面级件挂载顺序回归：挂载先于路由注册——后注册的路由也被覆盖。
 // gin Use 只对后续路由生效、面挂载序 = modules.go 清单序（mooth 字母序）
 // 不可依赖——字母序先于 account 的模块面曾静默丢端口缓存。
 func TestMountPortMiddlewaresCoversLateRoutes(t *testing.T) {

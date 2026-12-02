@@ -32,7 +32,7 @@ import (
 // TestMain 统一初始化测试环境（失败落库需 platform DB）。
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
 
-// TestFailedSaverForBindsJobName jobName 前置修复（production-ready item 4）：
+// TestFailedSaverForBindsJobName jobName 前置修复：
 // failedSaverFor(name) 闭包覆盖 pkg %T 常量缺陷——failed_jobs 落库 JobName
 // 为绑定的真名而非 "crontab.funcJob"。
 func TestFailedSaverForBindsJobName(t *testing.T) {
@@ -57,7 +57,7 @@ func TestFailedSaverForBindsJobName(t *testing.T) {
 }
 
 // TestFailedSaverPersistsUnderJobSpan 失败落库 db span 挂轮次链路（插件级重写：
-// sqlite 内存库直挂 gormPlugin——原全局库形态受 TestMain 环境约束受阻，I-5 恢复
+// sqlite 内存库直挂 gormPlugin——原全局库形态受 TestMain 环境约束受阻，
 // 改为锚定插件 span 父子语义本身，failedSaver 落库面由 JobName 测试覆盖）。
 func TestFailedSaverPersistsUnderJobSpan(t *testing.T) {
 	recorder := setupRecorder(t)
@@ -161,16 +161,16 @@ func setupRecorder(t *testing.T) *tracetest.SpanRecorder {
 	return recorder
 }
 
-// TestFailedSaverSpanThroughGlobalDB I-2 补：failedSaver 生产链路（闭包→
+// TestFailedSaverSpanThroughGlobalDB failedSaver 生产链路（闭包→
 // WithoutCancel→全局库落库）的 db span 挂轮次——重建全局库挂 DbSpan 插件
-// （TestMain 默认 trace off 建库，插件未挂是 P2 受阻真因）。
+// （TestMain 默认 trace off 建库，插件未挂是此前受阻真因）。
 func TestFailedSaverSpanThroughGlobalDB(t *testing.T) {
 	recorder := setupRecorder(t)
 
 	savedTrace := config.Current().App.Trace
 	config.Current().App.Trace = config.Trace{Enabled: true, DbSpan: true, SampleRatio: 1.0}
 	// dbutil 连接 holder 按 DSN 缓存：必须先 CloseAll 清缓存，否则重建
-	// 「命中」TestMain 建的无插件旧连接（I-2 病因链）
+	// 「命中」TestMain 建的无插件旧连接（此前受阻病因链）
 	_ = database.CloseAll() // 关连接+清注册+清 holder 缓存
 	if err := global.InitDataBase(); err != nil {
 		t.Fatalf("InitDataBase 失败: %v", err)

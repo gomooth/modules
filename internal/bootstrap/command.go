@@ -22,6 +22,11 @@ func Command(cnf Param) error {
 	conf := cnf.CMDParam
 	ctx := context.Background()
 
+	// runErr：命令执行失败上抛（一次性命令是批任务语义——失败必须 exit
+	// 非零，CI/脚本消费方不得拿到假成功）；先记录、待 Release 后返回，
+	// 失败路径同样释放资源（不因命令失败泄漏连接）。
+	var runErr error
+
 	if cmd, ok := registry.CommandByName(conf.Name); ok {
 		// cmd.timeout 接线（>0 秒时包裹执行超时）
 		if conf.Timeout > 0 {
@@ -38,6 +43,7 @@ func Command(cnf Param) error {
 
 		if err := cmd.Run(cmdCtx, parseCMDArgs(conf.Args)); nil != err {
 			slog.ErrorContext(cmdCtx, "command failed", "task", conf.Name, "args", conf.Args, "err", err)
+			runErr = fmt.Errorf("command %s failed: %w", conf.Name, err)
 		}
 
 		// 根 span 显式 End：须先于下方 global.Release（LIFO 末位是
@@ -46,8 +52,10 @@ func Command(cnf Param) error {
 		// 保留作提前返回等错误路径兜底。
 		span.End()
 	} else {
-		// 沿用现状语义：未知名 warn 不致命
+		// 未知名同样失败上抛（fail loud）：-cmd.name 拼错若 exit 0，CI/脚本
+		// 消费方拿到假成功，故障转移到运行期别处以 fail-secure 拒绝的形态爆发
 		slog.Warn("command not found", "task", conf.Name)
+		runErr = fmt.Errorf("unknown command: %s", conf.Name)
 	}
 
 	slog.Info("command done", "name", conf.Name)
@@ -59,7 +67,7 @@ func Command(cnf Param) error {
 		slog.Error("global release failed", "err", err)
 	}
 
-	return nil
+	return runErr
 }
 
 // parseCMDArgs 将 "k:v" 形态的参数解析为 map（沿用 helper.NewCMDArgs 的约定）。

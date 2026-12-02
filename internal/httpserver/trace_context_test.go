@@ -51,7 +51,7 @@ func setupTraceEngine(t *testing.T) (*gin.Engine, *string) {
 // doRealRequest 起 httptest.NewServer 发真实 HTTP 请求：响应头经 net/http
 // 的 WriteHeader 快照——httptest.NewRecorder 不冻结头图、事后改 Header()
 // 仍会出现在 Result() 里，验证不了「客户端实际拿到 traceparent」的可达性
-// （Task 10 追加修复即修此缺陷）。返回已收到的响应。
+// （此缺陷即由 doRealRequest 修复）。返回已收到的响应。
 func doRealRequest(t *testing.T, r *gin.Engine, req *http.Request) *http.Response {
 	t.Helper()
 

@@ -1,4 +1,4 @@
-// Package lang 内部测试：验证 langHandle 的链路传播（trace 延后清理 T2）。
+// Package lang 内部测试：验证 langHandle 的链路传播（trace 挂链路清理后）。
 // v0.4.0 契约下 langHandle 收请求 ctx——语言缓存查询（redis get）的 span
 // 以请求 span 为父，错误翻译挂请求链路。
 package lang

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gomooth/xerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
@@ -30,8 +31,8 @@ func TestMain(m *testing.M) {
 
 	// 测试配置内存态开 trace（SampleRatio=1 全采样）：initialize 会重解析
 	// 配置文件（无 [app.trace] 段，Enabled=false），而 Init 遇关闭配置不拆
-	// 既有 provider（Task 4 契约），故此处装配的 provider 贯穿整个测试进程
-	// （Task 4 契约）。provider 的进程生命周期 = TestMain 装配 + 各用例
+	// 既有 provider（Init 契约），故此处装配的 provider 贯穿整个测试进程。
+	// provider 的进程生命周期 = TestMain 装配 + 各用例
 	// Release 链关闭 + 用例 cleanup 重建（TestCommandRegistryAndRelease
 	// 先例）——不再恒活。
 	config.Current().App.Trace = config.Trace{Enabled: true, SampleRatio: 1}
@@ -44,10 +45,13 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestCommandRegistryAndRelease 单次 Command 调用验证两个契约
+// TestCommandRegistryAndRelease 单次 Command 调用验证四个契约
 // （global.Release 为进程终态，单进程内 Command 只能调用一次，故合并）：
-// 1. 命令经 registry 发现并执行，args 以 map 形态透传；
-// 2. 执行完成后调用 global.Release 释放资源（原实现从不释放）。
+//  1. 命令经 registry 发现并执行，args 以 map 形态透传；
+//  2. 命令执行失败 → Command 返回错误（一次性命令是批任务语义，失败必须
+//     上抛 exit 非零——原实现只记日志吞掉，CI/脚本消费方拿到假成功）；
+//  3. 执行后调用 global.Release 释放资源（含失败路径——资源不因命令失败泄漏）；
+//  4. cmd 根 span 契约（执行 ctx 挂 recording span）。
 func TestCommandRegistryAndRelease(t *testing.T) {
 	// 复位全局态：global.Release 为进程终态语义（第二迭代 RegisterRelease
 	// 撞生命周期倒置 panic）；registry 查重 skip 会让第二迭代执行第一迭代
@@ -74,7 +78,7 @@ func TestCommandRegistryAndRelease(t *testing.T) {
 			assert.True(t, trace.SpanFromContext(ctx).IsRecording(),
 				"cmd 执行 ctx 应含 recording 根 span")
 			called <- struct{}{}
-			return nil
+			return xerror.New("boom: command body failure")
 		},
 	})
 
@@ -87,13 +91,13 @@ func TestCommandRegistryAndRelease(t *testing.T) {
 	confPath, err := testhelper.ConfigPathOrExample()
 	require.NoError(t, err)
 
-	require.NoError(t, Command(Param{
+	assert.Error(t, Command(Param{
 		ConfigFilename: confPath,
 		CMDParam: &CMDBootParam{
 			Name: "test-registry-cmd",
 			Args: []string{"k1:v1"},
 		},
-	}))
+	}), "命令执行失败必须上抛（一次性命令失败 → exit 非零）")
 
 	select {
 	case <-called:
@@ -103,4 +107,29 @@ func TestCommandRegistryAndRelease(t *testing.T) {
 	}
 
 	assert.True(t, released, "Command 返回前应执行 global.Release")
+}
+
+// TestCommandUnknownNameFails 未知名命令必须失败上抛（fail loud）：
+// -cmd.name 拼错（如 rbac:sync-permssions）若 exit 0，CI/脚本消费方拿到
+// 假成功，故障转移到运行期别处以 fail-secure 拒绝的形态爆发。
+func TestCommandUnknownNameFails(t *testing.T) {
+	t.Cleanup(func() {
+		global.ResetForTest()
+		registry.ResetForTest()
+		config.Current().App.Trace = config.Trace{Enabled: true, SampleRatio: 1}
+		if err := telemetry.Init(); err != nil {
+			t.Errorf("复跑迭代间重建 trace provider 失败: %v", err)
+		}
+	})
+
+	confPath, err := testhelper.ConfigPathOrExample()
+	require.NoError(t, err)
+
+	err = Command(Param{
+		ConfigFilename: confPath,
+		CMDParam:       &CMDBootParam{Name: "no-such-command"},
+	})
+
+	assert.Error(t, err, "未知名命令必须报错（拼错名 exit 0 = 假成功）")
+	assert.Contains(t, err.Error(), "no-such-command", "错误信息应点名未知名命令")
 }

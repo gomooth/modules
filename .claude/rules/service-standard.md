@@ -98,7 +98,7 @@ return nil, xerror.WithXCode(ecode.ErrorAuthParams)
 return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
 ```
 
-新增错误码在 `shared/ecode/error_code.go`（通用码）与 `modules/<模块>/internal/ecode`（模块码）按分类插 `// NOTE:` 锚上方递增（NOTE 恒在登记区尾部，与 module.go 锚方向一致；编号规则见 [coding-standard.md](coding-standard.md)）。
+新增错误码在 `shared/ecode/error_code.go`（通用码）与 `modules/<模块>/internal/ecode`（模块码）按分类插 `// NOTE:` 锚上方递增（NOTE 恒在登记区尾部，与 module.go 锚方向一致；编号规则见 [ecode-lang-standard.md](ecode-lang-standard.md)）。
 
 ## 禁止在循环内调用 DAO
 

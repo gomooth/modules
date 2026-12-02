@@ -30,7 +30,7 @@ func New(_ context.Context) app.IApp {
 			func(r *gin.Engine) {
 				httpserver.Setup(r, "user")
 				// 面级件（HTTP 缓存）经 registry 注册、端口装配取挂——必须先于
-				// Runner 的 Routes 挂载循环（B 波 spec D4，gin Use 顺序即覆盖面）
+				// Runner 的 Routes 挂载循环（gin Use 顺序即覆盖面）
 				httpserver.MountPortMiddlewares(r, registry.PortUser)
 			},
 		),

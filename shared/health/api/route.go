@@ -12,6 +12,12 @@ func Register(router *gin.Engine) {
 	// 静态文件
 	router.Static("/storage", "storage/public")
 
+	RegisterProbes(router)
+}
+
+// RegisterProbes 挂载健康探针子集（四条端口级探针，无 /storage 静态）。
+// 供端口装配层按需注册（先例：openapi 机器面不挂静态资源）。
+func RegisterProbes(router *gin.Engine) {
 	// 健康检查
 	healthCtrl := new(Controller)
 	router.GET("/ping", healthCtrl.Ping)

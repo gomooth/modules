@@ -1,6 +1,6 @@
 // Package testhelper_test 验证 setup 的 CWD 锚定契约：集成档初始化把进程
 // CWD 切到项目根，所有相对路径（共享包 storageRoot、框架 logger 默认路径、
-// 重解析后的相对 log.dir）统一解析到根（spec 2026-11-28 §方案 1）。
+// 重解析后的相对 log.dir）统一解析到根。
 package testhelper_test
 
 import (

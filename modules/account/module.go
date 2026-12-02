@@ -17,7 +17,6 @@ import (
 	accountmw "server-api/modules/account/internal/middleware"
 	"server-api/modules/account/openapi"
 	"server-api/modules/account/userapi"
-	healthapi "server-api/shared/health/api"
 )
 
 // module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。
@@ -25,19 +24,17 @@ type module struct{}
 
 // Register 装配入口：登记三面路由、面级件、启动钩子（由 modules/modules.go 清单调用）。
 func (m *module) Register() {
-	// 面级件注册（B 波 spec D4）：HTTPCache 实现带模块依赖（JWTOption→
-	// attr.NewRole，R1 挡平台层直挂），经 registry 注册、端口装配取挂——
+	// 面级件注册：HTTPCache 实现带模块依赖（JWTOption→
+	// attr.NewRole，平台零模块 import 守护挡直挂），经 registry 注册、端口装配取挂——
 	// 先于一切面路由注册，根除 gin Use 顺序脆弱性（挂载原在面壳，字母序
 	// 先于本模块的面会静默丢缓存）
 	registry.RegisterPortMiddleware(registry.PortUser, registry.OrderFeature, userFaceMiddleware)
 	registry.RegisterPortMiddleware(registry.PortAdmin, registry.OrderFeature, adminFaceMiddleware)
 
-	// 用户端端口：健康检查 + 用户端路由
-	registry.RegisterRoutes(registry.PortUser, healthapi.Register)
+	// 用户端端口路由（端口探针归装配层注册，cmd/server 统一登记三端口）
 	registry.RegisterRoutes(registry.PortUser, userapi.Register)
 
-	// 管理端端口：健康检查 + 管理端路由（两端口为独立引擎，各自挂载健康检查）
-	registry.RegisterRoutes(registry.PortAdmin, healthapi.Register)
+	// 管理端端口路由
 	registry.RegisterRoutes(registry.PortAdmin, adminapi.Register)
 
 	// 三方开放面

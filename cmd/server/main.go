@@ -8,8 +8,10 @@ import (
 
 	"server-api/internal/bootstrap"
 	"server-api/internal/global"
+	"server-api/internal/registry"
 	"server-api/internal/server/queuer"
 	"server-api/modules"
+	healthapi "server-api/shared/health/api"
 )
 
 var (
@@ -31,7 +33,7 @@ var (
 func step() {
 	flag.BoolVar(&flagVersion, "version", false, "show version")
 
-	flag.StringVar(&flagConf, "conf", "storage/config/config.toml", "config path, support remote url")
+	flag.StringVar(&flagConf, "conf", "", "config path, support remote url; empty = default storage/config/config.toml, auto-copy from example when missing")
 	flag.StringVar(&flagMode, "mode", "all", "server mode: all, user, admin, openapi, cronjob/cron/job, consumer, cmd/command")
 
 	// cmd 参数解析
@@ -78,6 +80,13 @@ func main() {
 
 	// 装配清单：登记各模块的面/任务/命令/消费者（含 cmd 模式的命令注册）
 	modules.RegisterAll()
+
+	// 端口探针（三端口统一在装配层登记，不进 modules 清单——清单归 mooth 独占
+	// 生成；user/admin 用全量 Register（探针 + /storage 静态），openapi 机器面
+	// 用 RegisterProbes 子集（无静态））
+	registry.RegisterRoutes(registry.PortUser, healthapi.Register)
+	registry.RegisterRoutes(registry.PortAdmin, healthapi.Register)
+	registry.RegisterRoutes(registry.PortOpenAPI, healthapi.RegisterProbes)
 
 	// 平台级命令（失败闭环 failed:list/replay/mark：消费运行器域自带；
 	// 不进 modules 清单——模块清单归 mooth 独占生成）

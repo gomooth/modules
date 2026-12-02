@@ -93,12 +93,13 @@ type ProjectConfig struct {
 		ClearExampleFile   bool   `toml:"clear_example_file"`   // 是否自动删除样例文件
 		ClearConfigFile    bool   `toml:"clear_config_file"`    // 启动后是否自动删除配置文件
 		WatchConfigEnabled bool   `toml:"watch_config_enabled"` // 监听配置文件变更，自动更新配置
-		Secret             string `toml:"secret"`               // 密钥：jwt 认证等
 
 		// 会话形态（改后需重启）：stateless=无状态 access+refresh token 双轨
 		// （access 短寿命，过期后凭 refresh token 调刷新端点换新，默认）；
 		// stateful=有状态滑动过期（受保护路由命中顺延空闲窗口）
 		SessionMode string `toml:"session_mode"`
+		// 密钥：jwt 认证等
+		Secret string `toml:"secret"`
 
 		// pprof 调试服务（默认关闭；启用后仅本机可达，goroutineleak 等运行期诊断）
 		PProfEnabled bool   `toml:"pprof_enabled"`

@@ -74,7 +74,7 @@ func SetupTestWithDB() error {
 
 // SetupTestWithOptions 使用自定义选项初始化测试环境
 func SetupTestWithOptions(opts SetupOptions) error {
-	// -short 单测档短路（spec 2026-11-29 CI 门禁）：TestMain 阶段 flag
+	// -short 单测档短路（CI 门禁约定）：TestMain 阶段 flag
 	// 未解析、testing.Short() 恒 false——先幂等解析再判。命中即走 RunMain
 	// 既有「setup 失败 → 可见 skip + 绿」通道（bootstrap 手写口同理）。
 	if !flag.Parsed() {
@@ -86,8 +86,7 @@ func SetupTestWithOptions(opts SetupOptions) error {
 
 	// 0. CWD 锚定：切到项目根，所有相对路径（共享包 storageRoot、框架
 	// logger 默认路径、重解析后的相对 log.dir）统一解析到根——游离
-	// storage 目录的根源即 CWD 相对路径落在测试包目录（spec 2026-11-28
-	// §方案 1）。必须在 findConfigFile 之前：goModConfigFinder 依赖
+	// storage 目录的根源即 CWD 相对路径落在测试包目录。必须在 findConfigFile 之前：goModConfigFinder 依赖
 	// os.Getwd 向上找 go.mod。幂等：重复 setup chdir 同一路径无副作用。
 	if root, err := FindProjectRoot(); err != nil {
 		return err

@@ -57,7 +57,7 @@ func TestAdminGuardInjectedSection(t *testing.T) {
 	assert.False(t, hit, "复位后角色段回出厂 WithRole（非注入件）")
 }
 
-// TestFacadeGuardFactories facade 鉴权组合件工厂出口（spec D1）：
+// TestFacadeGuardFactories facade 鉴权组合件工厂出口：
 // 四个出口经 facade 转发模块内组合单点，返回非空中间件链。
 func TestFacadeGuardFactories(t *testing.T) {
 	assert.NotEmpty(t, Facade.UserGuard())
@@ -66,7 +66,7 @@ func TestFacadeGuardFactories(t *testing.T) {
 	assert.NotEmpty(t, Facade.OpenapiAuthWithoutSign())
 }
 
-// TestFacadeParseOpenAPP 三方应用上下文解析剥密钥（spec D1：AppSecret
+// TestFacadeParseOpenAPP 三方应用上下文解析剥密钥（AppSecret
 // 永不出模块——OpenAPPBrief 无 Secret 字段即编译期保证）。
 func TestFacadeParseOpenAPP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -81,7 +81,7 @@ func TestFacadeParseOpenAPP(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "app-1", brief.AppID)
 	// int8 值域（attr.OpenAPPState 含负值态 Forbidden=-2/Stopped=-1——
-	// 终审 Minor #1：uint8 会把负半域回绕 254/255）
+	// uint8 会把负半域回绕 254/255）
 	assert.Equal(t, int8(attr.OpenAPPStateNormal), brief.State)
 }
 

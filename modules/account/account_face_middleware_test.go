@@ -8,9 +8,9 @@ import (
 	"server-api/internal/config"
 )
 
-// TestFaceMiddlewareConfigGate 面级件工厂配置门控（终审 Minor #2 补自动化）：
+// TestFaceMiddlewareConfigGate 面级件工厂配置门控（补自动化）：
 // [server.<port>].cache.enabled=false → 工厂返回 nil（不挂载）；true → 返回
-// 非空链（挂载归位端口装配后门控语义原样——B 波 spec D4）。
+// 非空链（挂载归位端口装配后门控语义原样）。
 func TestFaceMiddlewareConfigGate(t *testing.T) {
 	t.Run("user", func(t *testing.T) {
 		enabled := &config.Current().Server.User.Cache.Enabled

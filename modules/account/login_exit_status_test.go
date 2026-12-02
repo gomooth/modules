@@ -22,8 +22,8 @@ import (
 	"server-api/modules/account/userapi"
 )
 
-// TestLoginAuthErrorExitStatus 登录认证失败的 HTTP 出口语义（mq-metrics
-// 收敛线 Task 11 出口冒烟）：错误密码 → service 返回 ecode.ErrorAuthParams
+// TestLoginAuthErrorExitStatus 登录认证失败的 HTTP 出口语义（出口冒烟）：
+// 错误密码 → service 返回 ecode.ErrorAuthParams
 // （4000）→ restful 出口按 e.HttpStatus() 渲染 401，客户端语义错误不再
 // 污染 5xx 监控。真实 HTTP 形态对照 guard_flow/login_rate_limit 先例
 // （NewServer + HttpContext 前提链）。

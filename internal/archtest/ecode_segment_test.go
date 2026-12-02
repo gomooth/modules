@@ -1,11 +1,13 @@
-// 号段结构守护：模块码五位制纪律——全模块码落 10001–99999，且码值
-// 前两位（模序号）与所在模块 README 首部 `ecode: Nxxxx` 声明段对拍。
-// 漏迁旧制式（六位/四位混入）、新码越段、声明漂移（缺声明/多声明/
-// 格式错/段越界）即红。无 internal/ecode 目录的模块不在守护面
-// （与词条守护同口径——持码模块才受段纪律约束）。
+// 号段结构守护：模块码位数分区纪律——5 位=自建模块（模序 10-99），
+// 6 位=市场安装模块（前 3 位模序 100-999，.mooth-module 安装标记为凭）。
+// 模序=码/1000 两种位数统一，且与所在模块 README 首部 `ecode: Nxxxx`
+// 声明段对拍。位数混入（自建用六位/市场用五位）、新码越段、声明漂移
+// （缺声明/多声明/格式错/段越界）即红。无 internal/ecode 目录的模块
+// 不在守护面（与词条守护同口径——持码模块才受段纪律约束）。
 package archtest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,19 +18,38 @@ import (
 	"server-api/testhelper"
 )
 
-// ecodeSegLineRe 模块 README 首部的号段声明行（五位制两位段，如 `ecode: 10xxx`）。
+// ecodeSegLineRe 模块 README 首部的号段声明行（模序段，如 `ecode: 10xxx`）。
 var ecodeSegLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*(\d+)xxx\s*$`)
+
+// moothModuleMarker 市场安装模块的安装前置声明文件（安装器与守护共同
+// 的市场模块凭据——存在即市场形态）。
+const moothModuleMarker = ".mooth-module"
 
 func TestModuleEcodeSegmentConsistency(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()
 	if err != nil {
 		t.Fatalf("find project root failed: %v", err)
 	}
+	violations, scanned := checkEcodeSegments(root)
+	for _, v := range violations {
+		t.Error(v)
+	}
+	if scanned < 3 {
+		t.Fatalf("仅扫到 %d 个持码模块（应 ≥3：example/account/audit——fixture 失效防线）", scanned)
+	}
+}
+
+// checkEcodeSegments 号段纪律检查体（真实仓与合成树共用）：位数按
+// .mooth-module 存在性强分——无标记（自建）仅容 5 位（模序 10-99），
+// 有标记（市场安装）仅容 6 位（模序 100-999）；码前缀恒与 README
+// 声明段对拍。
+func checkEcodeSegments(root string) ([]string, int) {
 	mods, err := filepath.Glob(filepath.Join(root, "modules", "*"))
 	if err != nil {
-		t.Fatalf("glob modules failed: %v", err)
+		return []string{fmt.Sprintf("glob modules failed: %v", err)}, 0
 	}
 
+	var vs []string
 	scanned := 0
 	for _, mod := range mods {
 		info, err := os.Stat(mod)
@@ -40,72 +61,136 @@ func TestModuleEcodeSegmentConsistency(t *testing.T) {
 		if err != nil || len(files) == 0 {
 			continue // 守护面 = 持码模块
 		}
-		codes := scanEcodeFiles(t, files)
+		codes, dups, err := scanCodeCounts(files)
+		if err != nil {
+			vs = append(vs, err.Error())
+			continue
+		}
+		for _, d := range dups {
+			vs = append(vs, "码表重复: "+d)
+		}
 		if len(codes) == 0 {
-			t.Errorf("模块 %s 有 internal/ecode 但未扫到字面量码（码表失效或非字面量形态）", name)
+			vs = append(vs, fmt.Sprintf("模块 %s 有 internal/ecode 但未扫到字面量码（码表失效或非字面量形态）", name))
 			continue
 		}
 		scanned++
 
-		seg := declaredSegment(t, root, name)
+		market := isMarketModule(root, name)
+		seg, segErrs := declaredSegmentOf(root, name, market)
+		vs = append(vs, segErrs...)
 		for code := range codes {
-			// 位数分区：5 位=自建模块（模序 10-99）；6 位=市场模块
-			//（前 3 位模序 100-999）。模序=码/1000 恒成立（两种位数统一）。
 			digits := len(strconv.Itoa(code))
-			switch digits {
-			case 5:
-				if code/1000 < 10 || code/1000 > 99 {
-					t.Errorf("模块 %s 码 %d 越自建模序区间（5 位应模序 10-99）", name, code)
-					continue
-				}
-			case 6:
-				if code/1000 < 100 || code/1000 > 999 {
-					t.Errorf("模块 %s 码 %d 越市场模序区间（6 位应前 3 位模序 100-999）", name, code)
-					continue
-				}
-			default:
-				t.Errorf("模块 %s 码 %d 非法位数（模块码 5 位自建/6 位市场）", name, code)
+			if !market && digits != 5 {
+				vs = append(vs, fmt.Sprintf("模块 %s 码 %d 非法位数（自建模块码恒五位；六位仅限市场安装模块）", name, code))
+				continue
+			}
+			if market && digits != 6 {
+				vs = append(vs, fmt.Sprintf("模块 %s 码 %d 非法位数（市场模块码恒六位；五位属自建段）", name, code))
 				continue
 			}
 			if code/1000 != seg {
-				t.Errorf("模块 %s 码 %d 前缀与 README 声明段 %d 不符（模序=码/1000 应与声明段一致）", name, code, seg)
+				vs = append(vs, fmt.Sprintf("模块 %s 码 %d 前缀与 README 声明段 %d 不符（模序=码/1000 应与声明段一致）", name, code, seg))
 			}
 		}
 	}
-	if scanned < 3 {
-		t.Fatalf("仅扫到 %d 个持码模块（应 ≥3：example/account/audit——fixture 失效防线）", scanned)
-	}
+	return vs, scanned
 }
 
-// declaredSegment 解析模块 README 的号段声明段；缺 README、缺声明行、
-// 声明不唯一、段越 10–99 均报错并返回 0（fail loud——段纪律唯一权威是声明行）。
-func declaredSegment(t *testing.T, root, module string) int {
-	t.Helper()
+// isMarketModule 市场安装模块判定（模块根存在 .mooth-module 安装前置声明）。
+func isMarketModule(root, module string) bool {
+	_, err := os.Stat(filepath.Join(root, "modules", module, moothModuleMarker))
+	return err == nil
+}
+
+// declaredSegmentOf 解析模块 README 的号段声明段（纯函数，返回声明段与
+// 违例集）；缺 README、缺声明行、声明不唯一、格式错、段越界（自建
+// 10-99 / 市场 100-999）均入违例并返回 0（fail loud——段纪律唯一权威
+// 是声明行）。
+func declaredSegmentOf(root, module string, market bool) (int, []string) {
 	data, err := os.ReadFile(filepath.Join(root, "modules", module, "README.md"))
 	if err != nil {
-		t.Errorf("模块 %s 缺 README（号段声明载体）: %v", module, err)
-		return 0
+		return 0, []string{fmt.Sprintf("模块 %s 缺 README（号段声明载体）: %v", module, err)}
 	}
 	matches := ecodeSegLineRe.FindAllStringSubmatch(string(data), -1)
 	if len(matches) == 0 {
-		t.Errorf("模块 %s README 缺号段声明行（首部 `ecode: Nxxxx`）", module)
-		return 0
+		return 0, []string{fmt.Sprintf("模块 %s README 缺号段声明行（首部 `ecode: Nxxxx`）", module)}
 	}
 	if len(matches) > 1 {
-		t.Errorf("模块 %s README 号段声明行不唯一（%d 处）", module, len(matches))
-		return 0
+		return 0, []string{fmt.Sprintf("模块 %s README 号段声明行不唯一（%d 处）", module, len(matches))}
 	}
 	seg, err := strconv.Atoi(matches[0][1])
 	if err != nil {
-		t.Errorf("模块 %s 声明段解析失败: %v", module, err)
-		return 0
+		return 0, []string{fmt.Sprintf("模块 %s 声明段解析失败: %v", module, err)}
 	}
-	// 声明段=模序（5 位码模序 10-99=自建；6 位码前 3 位模序 100-999=市场）
-	if seg < 10 || seg > 999 {
-		t.Errorf("模块 %s 声明段 %d 越模序区间（10-99 自建 / 100-999 市场）", module, seg)
-		return 0
+	// 声明段=模序：自建 10-99（5 位码）；市场 100-999（6 位码）
+	lo, hi := 10, 99
+	if market {
+		lo, hi = 100, 999
 	}
-	return seg
+	if seg < lo || seg > hi {
+		return 0, []string{fmt.Sprintf("模块 %s 声明段 %d 越模序区间（自建 10-99 / 市场 100-999）", module, seg)}
+	}
+	return seg, nil
+}
+
+// —— 合成树单测：位数与 .mooth-module 标记的绑定是强形态核心——自建
+// 模块（无标记）用六位市场码、市场模块（带标记）用五位自建码都必须红；
+// 反向两组对照防守护空转过严。合成树走与真实仓完全相同的
+// checkEcodeSegments 路径。——
+
+func TestEcodeSegmentSynthetic(t *testing.T) {
+	cases := []struct {
+		name       string
+		segLine    string // README 声明行
+		code       int    // ecode 字面量码
+		withMarker bool   // 是否放 .mooth-module 安装标记
+		want       int    // 期望违例数
+	}{
+		{name: "自建模块五位码即合法", segLine: "ecode: 10xxx", code: 10001, want: 0},
+		{name: "自建模块（无标记）六位市场码即红（声明段+位数双违例）", segLine: "ecode: 101xxx", code: 101001, want: 2},
+		{name: "市场模块（带标记）六位码即合法", segLine: "ecode: 101xxx", code: 101001, withMarker: true, want: 0},
+		{name: "市场模块（带标记）五位自建码即红（声明段+位数双违例）", segLine: "ecode: 10xxx", code: 10001, withMarker: true, want: 2},
+		{name: "自建模块声明市场段（101xxx）即红", segLine: "ecode: 101xxx", code: 10001, want: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			buildEcodeModule(t, root, "demo", tc.segLine, tc.code, tc.withMarker)
+
+			vs, scanned := checkEcodeSegments(root)
+			if scanned != 1 {
+				t.Fatalf("持码模块数 = %d, want 1（合成树 fixture 失效）", scanned)
+			}
+			if len(vs) != tc.want {
+				t.Fatalf("违例数 = %d, want %d：%v", len(vs), tc.want, vs)
+			}
+		})
+	}
+}
+
+// buildEcodeModule 构造持码模块的最小合成树：README 声明行 +
+// internal/ecode 码表文件 +（可选）.mooth-module 安装标记。
+func buildEcodeModule(t *testing.T, root, module, segLine string, code int, withMarker bool) {
+	t.Helper()
+
+	dir := filepath.Join(root, "modules", module, "internal", "ecode")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir 合成模块树失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "modules", module, "README.md"),
+		[]byte("# demo\n\n"+segLine+"\n"), 0o644); err != nil {
+		t.Fatalf("写合成 README 失败: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "vars.go"),
+		[]byte(fmt.Sprintf("package ecode\n\nvar ErrorDemo = xcode.NewWithMessage(%d, \"demo\")\n", code)), 0o644); err != nil {
+		t.Fatalf("写合成码表失败: %v", err)
+	}
+	if withMarker {
+		if err := os.WriteFile(filepath.Join(root, "modules", module, moothModuleMarker),
+			[]byte("name = \"demo\"\n"), 0o644); err != nil {
+			t.Fatalf("写合成安装标记失败: %v", err)
+		}
+	}
 }
 
 // TestForTestHooksNotInProduction 复位钩子红线守护：ResetForTest/

@@ -616,12 +616,12 @@ func TestCheckFacadeAssignOutsideTestsSynthetic(t *testing.T) {
 	}
 }
 
-// R9（B 波 spec D4/D5.5）：模块面壳禁挂面级中间件（零 router.Use）——
+// R9：模块面壳禁挂面级中间件（零 router.Use）——
 // 面级件归端口装配（openapi 面住 internal/server/openapiport；user/admin
 // 经 registry.RegisterPortMiddleware 注册、端口 setup 取挂），面壳只组合
 // 域 Register 与受保护组。gin Use 只覆盖后续注册的路由、面挂载序 =
 // modules.go 清单序（mooth 字母序）不可依赖——字母序先于 account 的面
-// 曾静默丢端口缓存（B 波根除的语义分叉，守护防回潮）。
+// 曾静默丢端口缓存（根除的语义分叉，守护防回潮）。
 func TestFaceShellNoPortMiddlewareUse(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()
 	if err != nil {
@@ -653,7 +653,7 @@ func TestFaceShellNoPortMiddlewareUse(t *testing.T) {
 					continue
 				}
 				if strings.Contains(line, "router.Use(") {
-					t.Errorf("面壳 %s 非注释行含 router.Use（面级件归端口装配，面壳禁挂——B 波 spec D4）:\n%s", f, line)
+					t.Errorf("面壳 %s 非注释行含 router.Use（面级件归端口装配，面壳禁挂）:\n%s", f, line)
 				}
 			}
 		}

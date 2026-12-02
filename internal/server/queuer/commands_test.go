@@ -51,7 +51,7 @@ func (p *replayProducer) ProduceBatch(ctx context.Context, dest string, messages
 	return nil
 }
 
-// TestReplayListenerUsesConsumerEngine Review Focus 2 锚：replay 的生产者按
+// TestReplayListenerUsesConsumerEngine replay 的生产者按
 // [consumer].engine 构造（消费方在哪条总线就投回哪条），与 [producer].engine 独立。
 func TestReplayListenerUsesConsumerEngine(t *testing.T) {
 	// fresh-clone sqlite 开箱形态 locker 未启用：replay 走分布式锁

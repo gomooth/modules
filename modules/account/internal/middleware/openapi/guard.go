@@ -7,7 +7,7 @@ import (
 // Guard 开放面完整鉴权链（组合单点：SignDebug 在前、AppID+时间窗+状态+签名
 // 在后——与重构前 system 域路由分组内联组合形态一致，零语义变化）。
 // 供 facade 出口转发（跨模块消费）与 account 自有 openapi 面共用——
-// 改开放面安全策略只动这里（spec D1「单实现双出口」）。
+// 改开放面安全策略只动这里（单实现双出口）。
 func Guard() []gin.HandlerFunc {
 	return []gin.HandlerFunc{SignDebug(), Auth()}
 }

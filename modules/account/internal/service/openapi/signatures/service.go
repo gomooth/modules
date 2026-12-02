@@ -1,8 +1,7 @@
-package system
+package signatures
 
 import (
 	"context"
-	"time"
 
 	"github.com/gomooth/xerror"
 
@@ -12,15 +11,6 @@ import (
 )
 
 type Service struct{}
-
-func (s *Service) CurrentTime(ctx context.Context) (*CurrentTimeEntity, error) {
-	now := time.Now()
-	return &CurrentTimeEntity{
-		Zone:      now.In(time.Local).Location().String(),
-		Time:      now.Format("2006-01-02 15:04:05.999"),
-		Timestamp: now.UnixMilli(),
-	}, nil
-}
 
 func (s *Service) Sign(ctx context.Context, h *helper.Header) (*helper.SignResult, error) {
 	app, err := cache.NewOpenAPP().FirstByAppID(ctx, h.AppID)

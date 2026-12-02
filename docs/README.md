@@ -10,3 +10,5 @@
 | [notes.md](notes.md) | 安全警告、常见陷阱、性能提醒、扩展点 | 写业务代码前过一遍 |
 
 模块内部约定（面/能力包/facade/ecode 号段）见各模块 README 与 `.claude/rules/`。
+
+- [成品模块安装](module-market.md) —— 市场仓 rbac 等成品模块的安装/配置/接入范式
