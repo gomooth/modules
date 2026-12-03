@@ -17,8 +17,8 @@ type DeptNode struct {
 type entity struct {
 	httpmodel.ResponseModel
 
-	ParentID uint   `json:"parentId" copy:"ParentID"`
-	Title    string `json:"title" copy:"Title"`
-	Sort     int    `json:"sort" copy:"Sort"`
-	State    int8   `json:"state" copy:"State"`
+	ParentID uint   `json:"parentId"`
+	Title    string `json:"title"`
+	Sort     int    `json:"sort"`
+	State    int8   `json:"state"`
 }

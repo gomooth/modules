@@ -15,8 +15,8 @@ type bindService struct{}
 type userDepartmentEntity struct {
 	httpmodel.ResponseModel
 
-	DepartmentID uint `json:"departmentId" copy:"DepartmentID"`
-	IsPrimary    bool `json:"isPrimary" copy:"IsPrimary"`
+	DepartmentID uint `json:"departmentId"`
+	IsPrimary    bool `json:"isPrimary"`
 }
 
 func (s *bindService) userDepartments(ctx context.Context, userID uint) ([]userDepartmentEntity, error) {

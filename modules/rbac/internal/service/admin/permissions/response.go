@@ -8,9 +8,9 @@ import (
 type entity struct {
 	httpmodel.ResponseModel
 
-	Type   uint8  `json:"type" copy:"Type"`
-	Title  string `json:"title" copy:"Title"`
-	Method string `json:"method" copy:"Method"`
-	Path   string `json:"path" copy:"Path"`
-	State  int8   `json:"state" copy:"State"`
+	Type   uint8  `json:"type"`
+	Title  string `json:"title"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	State  int8   `json:"state"`
 }
