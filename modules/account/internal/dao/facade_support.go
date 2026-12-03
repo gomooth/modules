@@ -31,7 +31,8 @@ func UserHasGenre(ctx context.Context, userID uint, genres []uint8) (bool, error
 
 	var cnt int64
 	if err := db.WithContext(ctx).Model(&model.UserRole{}).
-		Where("user_id = ? AND genre IN ?", userID, genres).
+		Where("user_id = ?", userID).
+		Where("genre IN (?)", genres).
 		Count(&cnt).Error; err != nil {
 		return false, err
 	}

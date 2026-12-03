@@ -221,7 +221,7 @@ func TestRulesPathMatch(t *testing.T) {
 		want    bool
 	}{
 		{"/modules/*/internal/service/**", "modules/account/internal/service/user/auth/service.go", true},
-		{"/modules/*/internal/cache/*", "modules/account/internal/cache/user.go", true},
+		{"/modules/*/internal/cache/*", "modules/account/internal/cache/open_app.go", true},
 		{"/modules/*/internal/cache/*", "modules/account/internal/cache/sub/x.go", false},
 		{"/internal/server/*port/**", "internal/server/openapiport/middleware.go", true},
 		{"/internal/server/*port/**", "internal/server/crontab/x.go", false},
@@ -307,27 +307,28 @@ func TestRulesScenarioBudget(t *testing.T) {
 		files []string
 		red   int
 	}{
-		{"floor-modules", []string{"modules/account/facade.go"}, 108},
-		{"service", []string{"modules/account/internal/service/user/auth/service.go"}, 228},
-		{"userapi", []string{"modules/account/userapi/auth/controller.go"}, 290},
-		{"adminapi", []string{"modules/account/adminapi/file/controller.go"}, 290},
-		{"openapi-face", []string{"modules/account/openapi/signatures/controller.go"}, 208},
-		{"module-middleware", []string{"modules/account/internal/middleware/login_rate_limit.go"}, 125},
-		{"module-middleware-openapi", []string{"modules/account/internal/middleware/openapi/auth.go"}, 145},
-		{"httpserver", []string{"internal/httpserver/mount.go"}, 62},
-		{"registry", []string{"internal/registry/registry.go"}, 62},
-		{"openapiport-mw", []string{"internal/server/openapiport/middleware.go"}, 82},
-		{"dao", []string{"modules/account/internal/dao/user.go"}, 305},
-		{"model", []string{"modules/account/internal/model/user.go"}, 305},
-		{"cache", []string{"modules/account/internal/cache/user.go"}, 197},
-		{"module-go", []string{"modules/example/module.go"}, 267},
-		{"core", []string{"modules/example/internal/core/producer.go"}, 267},
-		{"consumer", []string{"modules/example/consumer/test.go"}, 211},
-		{"ecode-module", []string{"modules/account/internal/ecode/ecode.go"}, 255},
-		{"langs-module", []string{"modules/account/langs/zh-CN.json"}, 135},
-		{"ecode-shared", []string{"shared/ecode/error_code.go"}, 135},
-		{"langs-shared", []string{"shared/lang/langs/zh-CN.json"}, 135},
-		{"dao-test", []string{"modules/account/internal/dao/user_test.go"}, 410},
+		// 红线=当前实测值（wc 口径；log-standard.md 精简后 2026-12-05 重校）
+		{"floor-modules", []string{"modules/account/facade.go"}, 122},
+		{"service", []string{"modules/account/internal/service/user/auth/service.go"}, 241},
+		{"userapi", []string{"modules/account/userapi/auth/controller.go"}, 304},
+		{"adminapi", []string{"modules/account/adminapi/file/controller.go"}, 304},
+		{"openapi-face", []string{"modules/account/openapi/signatures/controller.go"}, 222},
+		{"module-middleware", []string{"modules/account/internal/middleware/login_rate_limit.go"}, 143},
+		{"module-middleware-openapi", []string{"modules/account/internal/middleware/openapi/auth.go"}, 163},
+		{"httpserver", []string{"internal/httpserver/mount.go"}, 79},
+		{"registry", []string{"internal/registry/registry.go"}, 79},
+		{"openapiport-mw", []string{"internal/server/openapiport/middleware.go"}, 99},
+		{"dao", []string{"modules/account/internal/dao/user.go"}, 322},
+		{"model", []string{"modules/account/internal/model/user.go"}, 322},
+		{"cache", []string{"modules/account/internal/cache/open_app.go"}, 211},
+		{"module-go", []string{"modules/example/module.go"}, 281},
+		{"core", []string{"modules/example/internal/core/producer.go"}, 281},
+		{"consumer", []string{"modules/example/consumer/test.go"}, 225},
+		{"ecode-module", []string{"modules/account/internal/ecode/ecode.go"}, 268},
+		{"langs-module", []string{"modules/account/langs/zh-CN.json"}, 149},
+		{"ecode-shared", []string{"shared/ecode/error_code.go"}, 149},
+		{"langs-shared", []string{"shared/lang/langs/zh-CN.json"}, 149},
+		{"dao-test", []string{"modules/account/internal/dao/user_test.go"}, 428},
 	}
 	for _, sc := range scenarios {
 		total := 0

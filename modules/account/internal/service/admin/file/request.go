@@ -1,6 +1,8 @@
 package file
 
 import (
+	"encoding/base64"
+
 	"mime/multipart"
 	"path"
 	"strings"
@@ -57,6 +59,10 @@ type Base64Request struct {
 	Data     string         `json:"data"`     // Base64 内容
 }
 
+// base64MaxDecodedBytes base64 通道解码尺寸上限（10MiB）：无上限时一张
+// 解压炸弹图即可打满内存（AdminGuard 保护面内的风险收敛）。
+const base64MaxDecodedBytes = 10 << 20
+
 func (in *Base64Request) Validate() error {
 	if len(in.Filename) == 0 {
 		return xerror.New("文件名 不能为空")
@@ -66,6 +72,12 @@ func (in *Base64Request) Validate() error {
 	}
 	if len(in.Data) == 0 {
 		return xerror.New("base64 内容不能为空")
+	}
+	// 解码后尺寸上限（零解码预判，拒绝先于内存分配）：DecodedLen 按满组
+	// 估算，实际字节数 = DecodedLen - 尾部 padding 数（d%3==1/2 形态高估
+	// 1~2 字节）——扣 padding 后恰为实际值，边界内合法载荷不误拒
+	if n := len(in.Data); base64.StdEncoding.DecodedLen(n)-base64TailPadding(in.Data) > base64MaxDecodedBytes {
+		return xerror.New("base64 内容超出尺寸上限（10MiB）")
 	}
 
 	switch in.Genre {
@@ -103,4 +115,21 @@ func (in *ChunkRequest) Validate() error {
 	}
 
 	return nil
+}
+
+// base64TailPadding 尾部 padding 字符数（合法 StdEncoding 为 0~2；畸形
+// 输入的估值偏差由下游 DecodeString 校验兜底——尺寸闸只求不误拒边界）。
+func base64TailPadding(data string) int {
+	n := len(data)
+	if n == 0 || n%4 != 0 {
+		return 0
+	}
+	pad := 0
+	if data[n-1] == '=' {
+		pad++
+	}
+	if pad == 1 && n >= 4 && data[n-2] == '=' {
+		pad++
+	}
+	return pad
 }

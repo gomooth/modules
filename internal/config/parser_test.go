@@ -202,3 +202,73 @@ func TestValidate_SessionMode(t *testing.T) {
 		}
 	}
 }
+
+// TestParseLegacyRetiredKeysTolerated 存量配置兼容钉子：已退役键
+// （redis 池参数 idle/active/wait/connect_timeout、[server.openapi.cache] 段）
+// 在旧配置文件中存在时解析不报错（未知键静默忽略——移除字段不得使
+// 存量配置启动失败）。
+func TestParseLegacyRetiredKeysTolerated(t *testing.T) {
+	toml := `
+[data.redis]
+enabled = true
+addr = "127.0.0.1:6379"
+auth = ""
+db = 0
+idle = 100
+active = 10
+wait = true
+connect_timeout = 3000
+
+[server.openapi]
+addr = "0.0.0.0:8002"
+
+	[server.openapi.cache]
+	enabled = false
+	addr = "127.0.0.1:6379"
+	auth = ""
+	db = 4
+`
+	cnf, err := ParseConfig([]byte(toml))
+	if err != nil {
+		t.Fatalf("存量配置带已退役键解析不应报错: %v", err)
+	}
+	if !cnf.Data.Redis.Enabled {
+		t.Fatal("主键应照常解析生效")
+	}
+}
+
+// TestValidate_DefaultSecretRejectedInProd 生产环境出厂默认 secret 拦截
+// （fail-secure 防呆：默认值随 example 出厂公开，prod 不改即可伪造 JWT）；
+// 非 prod 环境不拦（开箱即用形态）。
+func TestValidate_DefaultSecretRejectedInProd(t *testing.T) {
+	prod := &ProjectConfig{}
+	prod.App.Env = "prod"
+	prod.App.Secret = DefaultExampleSecret
+
+	err := prod.validate()
+	if err == nil {
+		t.Fatal("prod 环境携带出厂默认 secret 应报错")
+	}
+	if !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("错误应指明 secret 项, got: %v", err)
+	}
+
+	local := &ProjectConfig{}
+	local.App.Env = "local"
+	local.App.Secret = DefaultExampleSecret
+	if err := local.validate(); err != nil {
+		t.Fatalf("非 prod 环境默认 secret 不拦（开箱即用）, got: %v", err)
+	}
+}
+
+// TestValidate_DefaultSecretCaseInsensitiveProd prod 判定与 global/env.go
+// 同源（大小写不敏感）：env="Prod" 绕过弱凭据闸是哑火路径。
+func TestValidate_DefaultSecretCaseInsensitiveProd(t *testing.T) {
+	cfg := &ProjectConfig{}
+	cfg.App.Env = "Prod"
+	cfg.App.Secret = DefaultExampleSecret
+
+	if err := cfg.validate(); err == nil {
+		t.Fatal("env=Prod（大小写变体）携带默认 secret 同样应被拦截")
+	}
+}

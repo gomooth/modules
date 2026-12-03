@@ -17,8 +17,18 @@ import (
 	"strings"
 	"testing"
 
+	xc "github.com/gomooth/xerror/xcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	// 家族域码源装载（blank import 触发 init xc.Register——家族段词条的
+	// 运行时存在性对拍依赖）：102xx jwt / 103xx mq / 104xx framework cache /
+	// 105xx pkg storage / 106xx pkg middleware 幂等
+	_ "github.com/gomooth/framework/cache"
+	_ "github.com/gomooth/mq"
+	_ "github.com/gomooth/pkg/http/jwt"
+	_ "github.com/gomooth/pkg/http/middleware"
+	_ "github.com/gomooth/pkg/storage"
 
 	"server-api/testhelper"
 )
@@ -216,14 +226,59 @@ func TestSharedLangEcodeConsistency(t *testing.T) {
 	if len(codes) == 0 {
 		t.Fatal("未扫到 shared 码表——守护失效（fixture 级问题，检查扫描逻辑）")
 	}
-	if _, ok := codes[3001]; !ok {
-		t.Fatal("未扫到 shared/ecode 语义码——扩源失效（码源不含 3xxx/4xxx）")
+	if _, ok := codes[10001]; !ok {
+		t.Fatal("未扫到 shared/ecode 语义码——扩源失效（码源不含 100xx/101xx）")
+	}
+	// shared 语义码恒属族平台 10 段（10000-10999）：<10000 已归还中立
+	// 库、≥11000 属模块段——越界即段域漂移。
+	for code := range codes {
+		if code < 10000 || code >= 11000 {
+			t.Errorf("shared/ecode 码 %d 越族平台 10 段（10000-10999）", code)
+		}
 	}
 	langs := scanModuleLangs(t, filepath.Join(root, "shared", "lang"))
+	// 家族域段豁免（孤儿方向）：102xx-106xx 等段码定义在家族仓（pkg/
+	// framework/mq，经 xc.Register 登记），模板本地扫描不可见——
+	// shared/lang/langs 中该段词条只豁免「词条无本地码源」方向（先例：
+	// pkg http/jwt 102xx 零词条、pkg middleware 幂等 106xx 有词条——两种
+	// 形态同盲区）；100xx/101xx（shared 自有）仍全量双向对拍。新家族段
+	// 入表同步扩展。
+	// 豁免方向的真防线：familySegmentGuardErrors（运行时码表存在性 +
+	// 跨语言键集一致）。
+	if famErrs := familySegmentGuardErrors(langs); len(famErrs) > 0 {
+		t.Errorf("家族段词条对拍失败:\n  %s", strings.Join(famErrs, "\n  "))
+	}
+	langs = filterFamilySegmentKeys(langs)
 	errs := consistencyErrors("shared/lang+ecode", codes, langs)
 	if len(errs) > 0 {
 		t.Errorf("shared 码表与词条不一致:\n  %s", strings.Join(errs, "\n  "))
 	}
+}
+
+// familyCodeSegments 家族域码段表（段=码/100）：码源在家族仓，模板侧
+// 只登记词条不定义码。
+var familyCodeSegments = map[int]string{
+	102: "gomooth/pkg http/jwt",
+	103: "gomooth/mq",
+	104: "gomooth/framework cache",
+	105: "gomooth/pkg storage",
+	106: "gomooth/pkg http/middleware 幂等",
+}
+
+// filterFamilySegmentKeys 过滤家族域段词条键（孤儿方向豁免，见调用处注释）。
+func filterFamilySegmentKeys(langs map[string]map[int]bool) map[string]map[int]bool {
+	filtered := make(map[string]map[int]bool, len(langs))
+	for lang, set := range langs {
+		f := make(map[int]bool, len(set))
+		for code := range set {
+			if _, ok := familyCodeSegments[code/100]; ok {
+				continue
+			}
+			f[code] = true
+		}
+		filtered[lang] = f
+	}
+	return filtered
 }
 
 // TestConsistencyLogicDetects 守护逻辑自测：漏词条与孤儿
@@ -486,4 +541,93 @@ func TestModuleLangsCoverSharedLanguages(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("未扫到任何含 langs/ 的模块——守护失效（fixture 级问题，检查扫描逻辑）")
 	}
+}
+
+// TestFamilySegmentGuardDetects 家族段守护自测：跨语言缺漏与未注册键
+// 两方向都必须能红（守护逻辑自测先例 TestConsistencyLogicDetects）。
+func TestFamilySegmentGuardDetects(t *testing.T) {
+	// 跨语言不一致：zh-CN 有 10601、zh-HK 缺
+	langs := map[string]map[int]bool{
+		"zh-CN": {10601: true},
+		"zh-HK": {},
+		"en-US": {10601: true},
+	}
+	errs := familySegmentGuardErrors(langs)
+	require.NotEmpty(t, errs)
+	assert.Contains(t, strings.Join(errs, "\n"), "zh-HK", "缺漏语言应点名")
+
+	// 未注册键：三语言同键 typo（10610 无码源）应被运行时注册表对拍抓出
+	langs2 := map[string]map[int]bool{
+		"zh-CN": {10610: true},
+		"zh-HK": {10610: true},
+		"en-US": {10610: true},
+	}
+	assert.NotEmpty(t, familySegmentGuardErrors(langs2), "全语言同键 typo 不应静默通过")
+
+	// 健康：已注册且三语言一致（10601-10603 经家族包 init 注册）
+	langs3 := map[string]map[int]bool{
+		"zh-CN": {10601: true, 10602: true, 10603: true},
+		"zh-HK": {10601: true, 10602: true, 10603: true},
+		"en-US": {10601: true, 10602: true, 10603: true},
+	}
+	assert.Empty(t, familySegmentGuardErrors(langs3))
+}
+
+// familySegmentGuardErrors 家族域段词条的运行时对拍（豁免方向的真防线）：
+//  1. 码存在性：家族段词条键必须在 xc 运行时注册表（家族仓包 init 注册，
+//     本测试文件 blank import 触发装载）——全语言同键 typo 不再静默通过
+//  2. 跨语言一致：各语言文件家族段键集合必须一致——漏译降级可红
+func familySegmentGuardErrors(langs map[string]map[int]bool) []string {
+	registered := map[int]bool{}
+	for _, c := range xc.AllCodes() {
+		registered[c.Code()] = true
+	}
+
+	var errs []string
+	for lang, set := range langs {
+		for code := range set {
+			if _, fam := familyCodeSegments[code/100]; !fam {
+				continue
+			}
+			if !registered[code] {
+				errs = append(errs, fmt.Sprintf("%s: 家族段词条键 %d 未在运行时码表注册（家族仓码源对拍失败）", lang, code))
+			}
+		}
+	}
+
+	// 跨语言键集一致（语言名排序保证报告确定性）
+	names := make([]string, 0, len(langs))
+	for lang := range langs {
+		names = append(names, lang)
+	}
+	sort.Strings(names)
+
+	familySet := func(set map[int]bool) map[int]bool {
+		fam := map[int]bool{}
+		for code := range set {
+			if _, ok := familyCodeSegments[code/100]; ok {
+				fam[code] = true
+			}
+		}
+		return fam
+	}
+
+	if len(names) == 0 {
+		return errs
+	}
+	ref := familySet(langs[names[0]])
+	for _, lang := range names[1:] {
+		cur := familySet(langs[lang])
+		for code := range ref {
+			if !cur[code] {
+				errs = append(errs, fmt.Sprintf("%s: 家族段词条键 %d 缺漏（其他语言在册）", lang, code))
+			}
+		}
+		for code := range cur {
+			if !ref[code] {
+				errs = append(errs, fmt.Sprintf("%s: 家族段词条键 %d 多出（基准语言缺此键）", lang, code))
+			}
+		}
+	}
+	return errs
 }

@@ -21,6 +21,7 @@ import (
 // 先压低至 3/2 再注册；同账号连发前 2 次到达 handler（账号不存在 → 认证
 // 失败，非 429），第 3 次在 handler 之前即 429（限流先于认证）。
 func TestLoginRateLimitMounted(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	for _, tc := range []struct {
 		name     string
 		path     string

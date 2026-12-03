@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/gomooth/framework/app"
 	"github.com/gomooth/mq"
@@ -26,6 +27,10 @@ type server struct {
 	ctx    context.Context
 	engine string
 	svr    mq.IConsumeServer
+
+	// flagKeep 续期停机控制（kafka 在线标记：TTL 60s + 周期续期——
+	// 活进程不假阴、crash 不残留）
+	flagKeep chan struct{}
 }
 
 func New(ctx context.Context) app.IApp {
@@ -56,9 +61,10 @@ func filterConsumers(engine string) []registry.Consumer {
 func (s *server) Start(ctx context.Context) error {
 	s.engine = normalizeEngine(config.Current().Consumer.Engine)
 
-	// 引擎合法性先行校验：非法值启动报错，不静默空转
-	if _, err := mqhelper.BuildEngine(s.engine); err != nil {
-		return err
+	// 引擎合法性先行校验：非法值启动报错，不静默空转（查表零构造——
+	// 构造校验会双重建连并弃置首例）
+	if !mqhelper.HasEngine(s.engine) {
+		return xerror.Errorf("consumer engine not registered: %s", s.engine)
 	}
 
 	entries := filterConsumers(s.engine)
@@ -95,9 +101,18 @@ func (s *server) Start(ctx context.Context) error {
 		return err
 	}
 
-	// kafka 引擎标记在线状态
+	// kafka 引擎标记在线状态：TTL 60s + 每 20s 续期（活进程不假阴；
+	// crash 残留由 TTL 自然过期——TTL 是兜底、续期是主径）
 	if s.engine == "kafka" {
-		slog.Info("queuer server started", "online", s.setRunStateFlag(ctx) == nil)
+		online := false
+		if err := s.setRunStateFlag(ctx); err != nil {
+			slog.Warn("queuer online flag set failed", "err", err)
+		} else {
+			online = true
+			s.flagKeep = make(chan struct{})
+			go s.keepRunStateFlag()
+		}
+		slog.Info("queuer server started", "online", online)
 	} else {
 		slog.Info("queuer server started")
 	}
@@ -120,8 +135,11 @@ func (s *server) Shutdown(ctx context.Context) error {
 		slog.Error("queuer release producer failed", "err", err)
 	}
 
-	// kafka 引擎清除在线标记
+	// kafka 引擎清除在线标记（停续期+显删）
 	if s.engine == "kafka" && s.svr != nil {
+		if s.flagKeep != nil {
+			close(s.flagKeep)
+		}
 		s.clearRunStateFlag(ctx)
 	}
 
@@ -154,13 +172,39 @@ func msgKafkaGroup(msg mq.Message) string {
 	return group
 }
 
+// consumerFlagTTL kafka 在线标记 TTL：进程 crash 后标记自然过期（无 TTL
+// 则永久残留——在线态假阳）；正常停机由 Shutdown 显删（TTL 是兜底非主径）。
+const consumerFlagTTL = 60 * time.Second
+
+// consumerFlagKeepStep 在线标记续期间隔（TTL/3：任一周期丢失仍有两周期
+// 余量，不假阴）。
+const consumerFlagKeepStep = 20 * time.Second
+
+// keepRunStateFlag 周期续期在线标记（挂到 flagKeep 关闭或 ctx 结束）。
+func (s *server) keepRunStateFlag() {
+	tk := time.NewTicker(consumerFlagKeepStep)
+	defer tk.Stop()
+	for {
+		select {
+		case <-s.flagKeep:
+			return
+		case <-s.ctx.Done():
+			return
+		case <-tk.C:
+			if err := s.setRunStateFlag(s.ctx); err != nil {
+				slog.Warn("queuer online flag keep failed", "err", err)
+			}
+		}
+	}
+}
+
 func (s *server) setRunStateFlag(ctx context.Context) error {
 	client, err := global.RedisClient()
 	if err != nil {
 		return err
 	}
 	key := global.GetServerRunningFlagKey("consumer", "queuer")
-	return client.Set(ctx, key, 1, 0).Err()
+	return client.Set(ctx, key, 1, consumerFlagTTL).Err()
 }
 
 func (s *server) clearRunStateFlag(ctx context.Context) error {

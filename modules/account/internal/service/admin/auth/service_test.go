@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"log"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -19,7 +21,19 @@ import (
 	"server-api/testhelper"
 )
 
-func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+// TestMain 手写形态（先例：含建表前置——RunMain 无 init 钩子）。进程
+// 隔离派生库为空库，表存在假设不再成立——包级统一自建（helper 收敛
+// 三处清单）。无数据库时跳过整包。
+func TestMain(m *testing.M) {
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		log.Printf("skip %s tests: setup failed: %v", "auth", err)
+		os.Exit(0)
+	}
+	dao.SetupAccountTablesForTest()
+	code := m.Run()
+	testhelper.Cleanup()
+	os.Exit(code)
+}
 
 // TestAdminLoginGateInjection 管理端登录资格闸反转（注入位契约）：
 // 未注入=出厂 genre 超管判定（行为与反转前逐字节等价）；注入后 gate 是
@@ -68,7 +82,7 @@ func TestAdminLoginGateInjection(t *testing.T) {
 		w := httptest.NewRecorder()
 		gtx, _ := gin.CreateTestContext(w)
 		gtx.Request = httptest.NewRequest("POST", "/admin/account/auth/tokens", nil)
-		gtx.Request.Header.Set("X-Language", "zh-CN")
+		gtx.Request.Header.Set("Accept-Language", "zh-CN")
 		return gtx
 	}
 	login := func(account string) (*TokenEntity, error) {

@@ -19,6 +19,11 @@ func (m Param) LogCategory() string {
 		return "command"
 	}
 
+	if len(m.RegisterServers) == 0 {
+		// 无运行形态（纯命令入口等）：类别缺省归 command（日志子目录隔离）
+		return "command"
+	}
+
 	switch m.RegisterServers[0] {
 	case InitServerTypeUser:
 		return "user"

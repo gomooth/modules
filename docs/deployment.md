@@ -152,6 +152,16 @@ server {
 - [ ] 数据库：sqlite 仅开发联调；生产使用 MySQL/PostgreSQL（或 CGO=1 自建镜像）
 - [ ] 只开放必要端口（8000/8001/8002；管理端仅内网）
 - [ ] 使用非 root 用户运行应用
+- [ ] 日志采集兜底：容器/systemd 部署时同时采集 stderr（`docker logs` / journald）——配置加载之前的启动 panic 仅落 stderr（详见下节）
+
+## 日志采集兜底
+
+服务 panic 与运行期错误按 `docs/notes.md`「panic 日志采集与错误感知」落文件日志（`storage/logs/`），文件日志是采集主通道。**stderr 仍需兜底采集**，覆盖两类仅 stderr 可见的场景：
+
+- **配置加载之前的启动失败**：panic 与致命错误发生在日志器初始化前，结构上无法落文件（`main` 顶层兜底会尝试经 slog 落一条，但仅对日志器就绪后的 panic 生效）。
+- **进程裸崩溃**：业务自建 goroutine 的 panic、Go 运行时致命错误（如并发 map 写）直接终止进程，输出只有 stderr 与非零退出码。
+
+Docker 部署 `docker logs` 默认合并 stdout/stderr，无需额外配置；systemd 部署 `StandardError=journal`（或 `inherit`）后经 journald 采集。容器重启策略（`restart: unless-stopped` / `Restart=on-failure`）配合非零退出码可对裸崩溃形态自愈重启。
 
 ## CI 接入
 
@@ -160,9 +170,9 @@ CI 只依赖 Makefile 这一可移植命令层（任一平台 runner 直调）�
 | 用途 | 命令 | CGO 口径 |
 |------|------|----------|
 | 测试 | `make test`（或 `go vet ./...` + `go test ./... -count=1`） | `CGO_ENABLED=1`（gorm sqlite(mattn) 行为测试需 CGO） |
-| 构建 | `make build`（镜像产物走 `make build:linux`） | `CGO_ENABLED=0`（镜像 make build:linux 的 CGO=0 路径） |
+| 构建 | 本地 `make build`（CGO 随宿主）；CI build job 裸 `go build ./cmd/server`；镜像产物走 `make build:linux` | CI build 与 make build:linux 均 `CGO_ENABLED=0` |
 
-模板自带 `.gitlab-ci.yml`（GitLab 克隆即用），三段门禁：gate（fmt/import 双空 + vet + `go test -short` 单测档，零设施；与 `.githooks/pre-commit` 本地闸逐一同款）→ test（redis service + `cp config.ci.toml config.toml` + `make test` 全量）→ golangci-lint（分诊期 `allow_failure` 报告不阻断）。GitLab services 经服务主机名 `redis:6379` 可达（127.0.0.1 不通），test job 拷 CI 配置后统一改写地址。其他平台（GitHub/CODING/Gitee/Gitea/Jenkins 等）照上表自建薄壳。
+模板自带 `.gitlab-ci.yml`（GitLab 克隆即用），四 job：gate（fmt/import 双空 + vet + `go test -short` 单测档，零设施；与 `.githooks/pre-commit` 本地闸逐一同款）→ test（redis service + `cp config.ci.toml config.toml` + `make test` 全量）→ golangci-lint（分诊期 `allow_failure` 报告不阻断）→ build（裸 `go build ./cmd/server`，`CGO_ENABLED=0`——版本变量注入待接 CI 侧传参，`docker build --build-arg VERSION=vX.Y` 可带版本）。GitLab services 经服务主机名 `redis:6379` 可达（127.0.0.1 不通），test job 拷 CI 配置后统一改写地址。其他平台（GitHub/CODING/Gitee/Gitea/Jenkins 等）照上表自建薄壳。
 
 ## 版本管理
 

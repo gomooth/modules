@@ -1,6 +1,8 @@
 package helper
 
 import (
+	pkgmw "github.com/gomooth/pkg/http/middleware"
+
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,6 +41,10 @@ func TestAuditIdentitySetterStrongestRole(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(tokenStr))
 		c.Request = req
+		// 真实链序前置（生产链：HttpContext 注入 → JWT 验签写用户 → setter
+		// 复用已解析身份——零二次验签）
+		pkgmw.HttpContext()(c)
+		pkgmw.JWTWith([]byte(global.Config().App.Secret), attr.NewRole)(c)
 		auditIdentitySetter()(c)
 		if v, ok := c.Get(sharedaudit.IdentityKey); ok {
 			if id, ok := v.(sharedaudit.Identity); ok {

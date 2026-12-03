@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -9,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -249,4 +252,79 @@ func TestLoginRateLimitOversizeBody(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode,
 		"第 3 个不同账号的超长 body 请求应被回退纯 IP 键限流（1MB 上限使超长 body 不参与账号维度）")
 	assert.Equal(t, "2", resp.Header.Get("X-RateLimit-Limit"), "拒响应来自账号级回退键（限额 2）")
+}
+
+// --- Redis 全局精确计数（多实例共享）分节 ---
+
+// TestLoginRateLimitSharedAcrossInstances Redis store 共享计数：两组限流件
+// （模拟两实例）共享同一 Redis 客户端——IP 维度合计计数，两实例合计第 11
+// 次即 429（2×10 ≠ 20，多实例各自计数的缺口核心断言）。账号维度逐请求
+// 各异（不触发 5/min 账号级），仅观察 IP 级共享。
+func TestLoginRateLimitSharedAcrossInstances(t *testing.T) {
+	avoidMinuteBoundary(t)
+	setLoginRateLimitConfig(t, nil, 10, 5)
+
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+
+	srvA := newLoginRateTestServer(loginLimiters("user", client))
+	t.Cleanup(srvA.Close)
+	srvB := newLoginRateTestServer(loginLimiters("user", client))
+	t.Cleanup(srvB.Close)
+
+	for i := 0; i < 10; i++ {
+		resp := doLoginRateRequest(t, srvA, fmt.Sprintf(`{"account":"a%d","password":"x"}`, i))
+		require.Equal(t, http.StatusOK, resp.StatusCode, "实例 A 第 %d 次应放行", i+1)
+	}
+
+	resp := doLoginRateRequest(t, srvB, `{"account":"aB","password":"x"}`)
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode,
+		"两实例合计第 11 次应 429（Redis 共享计数）")
+}
+
+// TestLoginRateLimitRedisPortIsolation 端口前缀隔离：user 与 admin 共享同一
+// Redis 客户端，各自 10 次同 IP 请求均放行（前缀分端口，互不掺水）。
+func TestLoginRateLimitRedisPortIsolation(t *testing.T) {
+	avoidMinuteBoundary(t)
+	setLoginRateLimitConfig(t, nil, 10, 5)
+
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+
+	srvUser := newLoginRateTestServer(loginLimiters("user", client))
+	t.Cleanup(srvUser.Close)
+	srvAdmin := newLoginRateTestServer(loginLimiters("admin", client))
+	t.Cleanup(srvAdmin.Close)
+
+	for i := 0; i < 10; i++ {
+		resp := doLoginRateRequest(t, srvUser, fmt.Sprintf(`{"account":"u%d","password":"x"}`, i))
+		require.Equal(t, http.StatusOK, resp.StatusCode, "user 端口第 %d 次应放行", i+1)
+	}
+	for i := 0; i < 10; i++ {
+		resp := doLoginRateRequest(t, srvAdmin, fmt.Sprintf(`{"account":"m%d","password":"x"}`, i))
+		require.Equal(t, http.StatusOK, resp.StatusCode, "admin 端口共享 Redis 下第 %d 次仍应放行（前缀隔离）", i+1)
+	}
+}
+
+// TestLoginRateLimitStoreErrFailOpen Redis 运行期故障：放行不 500
+// （WithRateLimitFailOpen 生效——限流是软保护，不连坐登录可用性）。
+func TestLoginRateLimitStoreErrFailOpen(t *testing.T) {
+	setLoginRateLimitConfig(t, nil, 10, 5)
+
+	mr := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+
+	srv := newLoginRateTestServer(loginLimiters("user", client))
+	t.Cleanup(srv.Close)
+
+	resp := doLoginRateRequest(t, srv, `{"account":"a1","password":"x"}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	mr.Close()
+
+	resp2 := doLoginRateRequest(t, srv, `{"account":"a2","password":"x"}`)
+	assert.Equal(t, http.StatusOK, resp2.StatusCode, "Redis 故障期应放行（fail-open）而非 500")
 }

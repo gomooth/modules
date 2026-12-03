@@ -14,7 +14,7 @@ import (
 )
 
 // 分页缺省与上限：page_size 越界收敛；page 必填 1-based，缺省（form
-// 绑定零值 0）与越界一律报 3001（深翻页防护——offset=(page-1)×page_size，
+// 绑定零值 0）与越界一律报 10001（深翻页防护——offset=(page-1)×page_size，
 // 界限内 10000×100<2^31 乘法自然安全，越界形态含溢出字面量均被界限拦截）。
 const (
 	auditListDefaultPageSize = 20

@@ -3,12 +3,14 @@ package queuer
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/gomooth/mq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/config"
+	"server-api/internal/global"
 	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
 	"server-api/testhelper"
@@ -231,3 +233,25 @@ func (f *fakeShutdownRecorder) HealthCheck(ctx context.Context) error {
 	return nil
 }
 func (f *fakeShutdownRecorder) Count() uint { return 1 }
+
+// TestKafkaRunStateFlagTTLAndClear kafka 在线标记生命周期：TTL 存在
+// （60s——crash 残留自然过期）+ Shutdown 显删（TTL 兜底+续期主径）。
+func TestKafkaRunStateFlagTTLAndClear(t *testing.T) {
+	s := &server{engine: "kafka", ctx: context.Background()}
+	require.True(t, config.Current().Data.Redis.Enabled, "前置：redis 启用")
+
+	ctx := context.Background()
+	require.NoError(t, s.setRunStateFlag(ctx))
+	client, err := global.RedisClient()
+	require.NoError(t, err)
+	key := global.GetServerRunningFlagKey("consumer", "queuer")
+	ttl, err := client.TTL(ctx, key).Result()
+	require.NoError(t, err)
+	assert.Greater(t, ttl, 30*time.Second, "在线标记应带 TTL（crash 自然过期）")
+
+	s.flagKeep = make(chan struct{})
+	require.NoError(t, s.clearRunStateFlag(ctx))
+	exists, err := client.Exists(ctx, key).Result()
+	require.NoError(t, err)
+	assert.Zero(t, exists, "停机应显删在线标记")
+}

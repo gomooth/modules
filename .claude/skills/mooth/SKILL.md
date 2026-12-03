@@ -1,6 +1,6 @@
 ---
 name: mooth
-description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd，--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）与装配清单重生成（regen-manifest）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、删模块、删掉重来、模块退役、修清单、清单损坏、mooth、体检、doctor、版本漂移、mooth 报错。
+description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd，--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、市场模块、mooth、体检、doctor、版本漂移、mooth 报错。
 ---
 
 # mooth 脚手架使用
@@ -33,6 +33,8 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 | 面内加业务域（增删改查 API） | `mooth gen-api -c user -m <m> -d <d> -e all` |
 | 有表结构 SQL，要 model/dao/filter/attr/cache | `mooth gen-repo -m <m> -d platform -s <f> -t <t>` |
 | 复合任务（有表结构要 API） | **先 `gen-repo` 后 `gen-api`**（数据先行——service 实现时 model/dao 已在位） |
+| 装市场成品模块（如 rbac） | `mooth add-module <name>`（特征闸防装出编译红的工程；详见 docs/module-market.md） |
+| 升级已装市场模块 | `mooth upgrade-module <name>`（树干净才动；脏树出路 `--merge`/`--force`；破坏性变更拒绝；详见 docs/module-market.md） |
 | 删掉模块（试错重来/退役） | `mooth remove-module <m>`（先跑 `--dry-run` 看预演更稳） |
 | 清单损坏/漂移，修复 modules/modules.go | `mooth regen-manifest`（幂等，可安全重跑） |
 | 改既有业务逻辑 | **不用 mooth**——直接编辑模块代码 |

@@ -11,15 +11,19 @@ import (
 // 明确 error 而非 nil 实例——调用方未检查错误即用会 panic，这是 notes.md
 // 「Cache 禁用但代码使用」陷阱的机制面。
 func TestAccessorsDisabledReturnError(t *testing.T) {
-	savedRedis, savedLocker, savedCache := _redisClient, _locker, _cacheManager
-	_redisClient, _locker, _cacheManager = nil, nil, nil
+	savedRedis, savedCacheRedis, savedLocker, savedCache := _redisClient, _cacheRedisClient, _locker, _cacheManager
+	_redisClient, _cacheRedisClient, _locker, _cacheManager = nil, nil, nil, nil
 	t.Cleanup(func() {
-		_redisClient, _locker, _cacheManager = savedRedis, savedLocker, savedCache
+		_redisClient, _cacheRedisClient, _locker, _cacheManager = savedRedis, savedCacheRedis, savedLocker, savedCache
 	})
 
 	client, err := RedisClient()
 	assert.Nil(t, client)
 	assert.Error(t, err, "Redis 禁用时 RedisClient 应返回明确错误")
+
+	cacheRedis, err := CacheRedisClient()
+	assert.Nil(t, cacheRedis)
+	assert.Error(t, err, "缓存存储 Redis 禁用时 CacheRedisClient 应返回明确错误")
 
 	l, err := Locker()
 	assert.Nil(t, l)

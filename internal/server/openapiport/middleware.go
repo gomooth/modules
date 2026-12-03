@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/middleware"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/ulule/limiter/v3"
 	"github.com/ulule/limiter/v3/drivers/store/redis"
 
@@ -28,6 +29,13 @@ func ipRateLimit() gin.HandlerFunc {
 		slog.Warn("openapi rate limiter disabled: redis unavailable", "err", err)
 		return func(c *gin.Context) {}
 	}
+	return ipRateLimitWith(client)
+}
+
+// ipRateLimitWith 构造开放面 IP 限流件（客户端注入缝：测试用 miniredis）。
+// 带 WithRateLimitFailOpen：store 运行期故障放行 + Warn（限流是软保护，
+// 不连坐开放面可用性）。
+func ipRateLimitWith(client *goredis.Client) gin.HandlerFunc {
 	store, err := redis.NewStoreWithOptions(client, limiter.StoreOptions{
 		Prefix: "openapi:limiter:byIp",
 	})
@@ -42,10 +50,10 @@ func ipRateLimit() gin.HandlerFunc {
 
 	limit := limiter.New(store, rate)
 
-	return middleware.IPRateLimit(limit)
+	return middleware.IPRateLimit(limit, middleware.WithRateLimitFailOpen())
 }
 
-// httpCache 开放面请求缓存（面级件，X-App-Id 维度）。Redis 未启用时
+// httpCache 开放面请求缓存（面级件，App-Id 维度）。Redis 未启用时
 // 降级为直通（语义同 ipRateLimit）。
 func httpCache() gin.HandlerFunc {
 	client, err := global.RedisClient()
@@ -58,7 +66,7 @@ func httpCache() gin.HandlerFunc {
 		middleware.WithHttpCacheDebug(!global.Env().IsProd()),
 		middleware.WithHttpCacheLogger(global.Log),
 		middleware.WithHttpCacheGlobalDuration(15*time.Minute),
-		middleware.WithHttpCacheGlobalHeaderKey("X-App-Id"),
+		middleware.WithHttpCacheGlobalHeaderKey("App-Id"),
 		middleware.WithHttpCacheRedisStore(client),
 		middleware.WithHttpCacheGlobalSkipFields("v"),
 	)

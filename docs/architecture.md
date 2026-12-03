@@ -49,7 +49,7 @@
 ├── shared/                  # 跨领域横切（零 gorm：持久化归平台 store / 模块）
 │   ├── lang/                # i18n 纯逻辑（加载器+lang:reload 命令，表经 langstore；词条 lang/langs/）
 │   ├── health/              # 健康检查领域 + api/（每端口挂载）
-│   └── ecode/               # 通用码 3xxx/4xxx
+│   └── ecode/               # 通用语义码 100xx/101xx（族平台 10 段）
 └── storage/                 # 配置/日志/静态资源
 ```
 
@@ -176,9 +176,9 @@ cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.t
 - **新增模块**：`mooth new-module <name> --faces user,admin,job`（独立仓 gomooth/mooth）；
   生成整棵子树 + 重生成 `modules/modules.go` 清单——不改任何手写文件（未守护——mooth 仓域行为）。
 - **新增面**：`mooth add-face <module> --face <f>`（未守护——mooth 仓域行为）。
-- **ecode 号段**：通用 3xxx/4xxx（4 位语义码）在 `shared/ecode`；模块码五位制
-  10001–99999（模块序号×1000，如 account 11xxx、example 10xxx），声明在各模块 README 首行；
-  新模块由 mooth 扫描递增 13+ 起（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`、`TestScanCodeCountsDetectsDuplicate`、`TestSystemReadmeDeclaresEcodeSegment`）。
+- **ecode 号段**：通用语义码在 `shared/ecode`（族平台 10 段 10000-10999，如 100xx/101xx）；模块码五位制
+  11001–99999（模块序号×1000，模序 11-99，如 account 11xxx、example 14xxx），声明在各模块 README 首行；
+  新模块由 mooth 扫描自最低空段递增（当前下一空段 15）（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`、`TestScanCodeCountsDetectsDuplicate`、`TestSystemReadmeDeclaresEcodeSegment`）。
 - **会话隔离**：[server.user].session.db（默认 10）与 [server.admin].session.db（默认 11）——
   同一用户两端登录互不顶号、注销不连坐（守护测试：`TestSessionStorePortIsolation`、`TestServerPortSplit`）。
 
@@ -193,5 +193,6 @@ cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.t
 | Redis | `global.RedisClient()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 分布式锁 | `global.Locker()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 缓存 | `global.StringCacheManager()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
+| 缓存存储 Redis | `global.CacheRedisClient()`（缓存库专用连接，键空间对齐 `[data.cache].redis`，与主 Redis 可分库——需与缓存键空间对齐的消费者用此而非 `RedisClient()`） | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 会话客户端 | `global.SessionStoreClient`（user DB10）/ `global.AdminSessionStoreClient`（DB11） | nil——stateful 链对 nil 的明确错误见 `docs/notes.md`（守护测试：`TestStatefulStoresRedisDisabled`） |
 | 释放钩子 | `global.RegisterRelease(fn)` / `global.Release(ctx)`（幂等，LIFO） | Release 后注册 panic（守护测试：`TestRelease_Idempotent`、`TestRelease_LIFOOrder`、`TestRegisterRelease_AfterReleasePanics`） |

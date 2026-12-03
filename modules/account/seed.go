@@ -1,6 +1,8 @@
 package account
 
 import (
+	"log/slog"
+
 	"github.com/gomooth/utils/userutil"
 	"github.com/gomooth/xerror"
 
@@ -40,6 +42,12 @@ func SeedAdmin(account, password string) error {
 	admin.ID = 1
 	if err := db.FirstOrCreate(admin).Error; err != nil {
 		return xerror.Wrap(err, "seed admin user failed")
+	}
+	// ID=1 被其他账号占用：FirstOrCreate 按主键命中即视为已存在，配置的
+	// 管理员从未创建——显式告警（静默无操作会吞掉配置漂移，仅日志可循）
+	if admin.Account != account {
+		slog.Warn("seed admin: id=1 occupied by other account, configured admin not created",
+			"configured", account, "occupied_by", admin.Account)
 	}
 
 	// 管理员角色

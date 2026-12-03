@@ -247,7 +247,7 @@ func CommandByName(name string) (Command, bool) {
 	return c, ok
 }
 
-// Consumer 消费者登记项：Engine ∈ {redis, kafka, httpsqs}，
+// Consumer 消费者登记项：Engine ∈ {redis, kafka, httpsqs, rabbitmq}，
 // Handle 为归一化消息处理签名（引擎适配由 queuer 运行器完成）。
 type Consumer struct {
 	Engine string

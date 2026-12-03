@@ -83,6 +83,11 @@ func (u *user) Update(ctx context.Context, record *model.User, genres []int8) er
 	if record.ID == 0 {
 		return xerror.NewXCode(xcode.DBRecordNotFound)
 	}
+	// 空角色列表拒绝：Update 事务是「全删 + 插新集」，空切片直通即
+	// 静默清空该用户全部角色——与 Create 同口径
+	if len(genres) == 0 {
+		return xerror.NewXCode(xcode.DBRequestParamError)
+	}
 
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(record).Error; err != nil {

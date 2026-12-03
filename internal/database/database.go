@@ -84,7 +84,8 @@ func CloseAll() error {
 		delete(dbs, name)
 	}
 	if len(errs) > 0 {
-		return errs[0]
+		// 聚合全部连接关闭错误（只回首条会静默丢弃其余失败连接的排障线索）
+		return errors.Join(errs...)
 	}
 	return nil
 }

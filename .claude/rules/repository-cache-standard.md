@@ -51,9 +51,9 @@ return cacher.First(ctx, id, func(ctx context.Context) (*model.VWUser, error) {
 })
 ```
 
-### 自定义键（推荐 RememberOf）
+### 自定义键（RememberOf——可选形态）
 
-免手动序列化，类型安全：
+免手动序列化，类型安全（范本仓现未使用——custom key 均走 Remember 形态，用前先对拍 open_app 缓存先例）：
 
 ```go
 return dbcache.RememberOf[*model.OpenAPP](ctx, cacher, key, func(ctx context.Context) (*model.OpenAPP, error) {

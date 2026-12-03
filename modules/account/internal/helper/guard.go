@@ -1,10 +1,14 @@
 package helper
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/jwt"
 	"github.com/gomooth/pkg/http/jwt/jwtstore"
 	"github.com/gomooth/pkg/http/middleware"
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 
 	"server-api/internal/global"
 	"server-api/internal/registry"
@@ -32,6 +36,7 @@ func AdminGuard() []gin.HandlerFunc {
 			attr.NewRole,
 		),
 	}
+	chain = append(chain, faceGuard("admin"))
 	chain = appendRoleSegment(chain)
 	return append(chain, auditIdentitySetter())
 }
@@ -46,6 +51,7 @@ func statefulAdminGuard() []gin.HandlerFunc {
 			jwt.WithIdleTTL(SessionIdleTTL),                             // 滑动过期：Check 命中顺延空闲窗口
 		),
 	}
+	chain = append(chain, faceGuard("admin"))
 	chain = appendRoleSegment(chain)
 	return append(chain, auditIdentitySetter())
 }
@@ -70,6 +76,7 @@ func UserGuard() []gin.HandlerFunc {
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
 		),
+		faceGuard("user"),
 		middleware.WithRole(attr.RoleUser),
 		auditIdentitySetter(),
 	}
@@ -84,21 +91,38 @@ func statefulUserGuard() []gin.HandlerFunc {
 			jwtstore.NewSingleRedisStore(global.SessionStoreClient), // 单端登录
 			jwt.WithIdleTTL(SessionIdleTTL),                         // 滑动过期：Check 命中顺延空闲窗口
 		),
+		faceGuard("user"),
 		middleware.WithRole(attr.RoleUser),
 		auditIdentitySetter(),
 	}
 }
 
-// auditIdentitySetter guard 链尾身份注入：复析 JWT（调用形态对照
-// internal/middleware/http_cache.go 的 ParseJWTUser）成功 → 写 sharedaudit.IdentityKey；
-// 失败不写（JWT 中间件已 abort 401，setter 不会执行；防御性兜底不 set）。
-// 审计中间件在后置采集阶段读取该键取操作者身份。Role 取最强角色（genre
-// 最大）：管理员常持 roles=[user,super]，取首个会把管理操作记成 user。
-func auditIdentitySetter() gin.HandlerFunc {
-	jwtOpt := JWTOption()
+// faceGuard 面绑定校验（guard 链内、JWT 解析之后零二次验签）：token 携带
+// 签发面 face claim（issueToken 写入），与端口面不匹配即 401——Roles()
+// 恒含 RoleUser 使角色段对跨面 access 天然放行（admin 端签发的 token 可过
+// 用户端口 guard），面绑定是该越权面的唯一防线。面绑定引入前签发的存量
+// token 无 face claim，同样拒绝（一次性失效，重登即得新形态）。
+func faceGuard(face string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := jwt.ParseJWTUser(c, jwtOpt)
-		if err != nil || user == nil {
+		user := UserFromContext(c)
+		if user == nil || user.GetID() == 0 || user.Extend["face"] != face {
+			_ = c.AbortWithError(http.StatusUnauthorized,
+				xerror.NewXCode(xcode.Unauthorized, "token face mismatch"))
+			return
+		}
+		c.Next()
+	}
+}
+
+// auditIdentitySetter guard 链尾身份注入：复用 HttpContext 已解析用户
+// （JWT 中间件写入——零二次验签；UserFromContext 失败返回零值 ID=0 即不写，
+// 与复析失败同语义）。审计中间件在后置采集阶段读取该键取操作者身份。
+// Role 取最强角色（genre 最大）：管理员常持 roles=[user,super]，取首个
+// 会把管理操作记成 user。
+func auditIdentitySetter() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := UserFromContext(c)
+		if user == nil || user.GetID() == 0 {
 			return
 		}
 		role := ""

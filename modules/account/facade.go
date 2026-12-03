@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/gin-gonic/gin"
 	fwmod "github.com/gomooth/framework/module"
@@ -91,14 +92,19 @@ func (f *facade) UserBriefs(ctx context.Context, ids ...int64) ([]UserBrief, err
 }
 
 // HasAnyRole 判断用户是否持有任一角色（角色名为 "user"/"super"）。
+// 未知角色名按无匹配处理（fail-secure：不折叠为 user——曾把任意名字折叠
+// 成 RoleUser，调用方问「有无 editor 角色」实答「有无 user 角色」的
+// fail-open 陷阱；跨模块消费方传自定义角色名时语义反转，行为变更）。
 func (f *facade) HasAnyRole(ctx context.Context, userID int64, roles ...string) (bool, error) {
 	genres := make([]uint8, 0, len(roles))
 	for _, r := range roles {
 		switch r {
 		case "super":
 			genres = append(genres, uint8(attr.RoleSuper))
-		default:
+		case "user":
 			genres = append(genres, uint8(attr.RoleUser))
+		default:
+			slog.WarnContext(ctx, "HasAnyRole: unknown role name treated as no-match", "role", r)
 		}
 	}
 	if len(genres) == 0 {

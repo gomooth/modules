@@ -30,7 +30,6 @@ func New(_ context.Context) app.IApp {
 			"openapi-port",
 			registry.PortOpenAPI,
 			cnf.Addr,
-			cnf.Host,
 			setupEngine,
 		),
 	}
@@ -39,10 +38,11 @@ func New(_ context.Context) app.IApp {
 // setupEngine 开放面基础中间件链（机器面：无 CORS/XSS，有 TraceContext/Metrics；
 // 顺序不要随意调整，形状锁见 setup_test.go）：
 // Recovery → TraceContext → Metrics → HttpContext → [HttpLogger] →
-// ipRateLimit → httpCache（面级件——先于一切面路由注册挂载，gin Use
-// 只覆盖后续路由，归位端口装配根除顺序脆弱性）。
+// ipRateLimit → httpCache → registry 面级件（幂等键等带模块依赖件——
+// 先于一切面路由注册挂载，gin Use 只覆盖后续路由，归位端口装配根除顺序脆弱性）。
+// Recovery 为 httpserver 自研件（panic 落文件日志+trace_id，替代 gin.Recovery）。
 func setupEngine(r *gin.Engine) {
-	r.Use(gin.Recovery())
+	r.Use(httpserver.Recovery())
 	r.Use(httpserver.TraceContext())
 	r.Use(httpserver.Metrics("openapi"))
 	r.Use(middleware.HttpContext())
@@ -59,6 +59,10 @@ func setupEngine(r *gin.Engine) {
 	// 零外部依赖），见 middleware.go
 	r.Use(ipRateLimit())
 	r.Use(httpCache())
+
+	// 面级件（registry 注册的带模块依赖件——消费先例 userport/adminport；
+	// openapi 面属 account：幂等键，词条渲染需 shared/lang 故走本通道）
+	httpserver.MountPortMiddlewares(r, registry.PortOpenAPI)
 
 	// 非调试模式下，启用发布模式（判定与 httpserver.Setup 统一）
 	if global.Env().IsProd() && config.Current().App.Log.Level != "debug" {

@@ -55,7 +55,7 @@ func setupAuditAPITest(t *testing.T) {
 }
 
 // TestControllerListParamErrors controller 层（真实 HTTP）：page 非法形态 →
-// 携带 3001 错误码的错误响应（X-Error-Code 头），不再是无码裸 500
+// 携带 10001 错误码的错误响应（X-Error-Code 头），不再是无码裸 500
 // （page=abc 绑定错）或静默 200 收敛（越界形态）。响应头可达性断言
 // 须走 httptest.NewServer 真实请求（测试约定）。
 func TestControllerListParamErrors(t *testing.T) {
@@ -77,10 +77,10 @@ func TestControllerListParamErrors(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	for _, q := range []string{
-		"page=abc",        // 绑定错（非数字）→ 3001 而非裸 500
-		"page=0",          // 越界 → 3001 而非静默 200
-		"page=10001",      // 界限+1 → 3001
-		"page=2147483648", // 溢出字面量 → 3001（绑定或界限任一路径）
+		"page=abc",        // 绑定错（非数字）→ 10001 而非裸 500
+		"page=0",          // 越界 → 10001 而非静默 200
+		"page=10001",      // 界限+1 → 10001
+		"page=2147483648", // 溢出字面量 → 10001（绑定或界限任一路径）
 	} {
 		t.Run(q, func(t *testing.T) {
 			resp, err := http.Get(srv.URL + facepath.Prefix("admin", "audit") + "/audits?" + q)
@@ -95,8 +95,8 @@ func TestControllerListParamErrors(t *testing.T) {
 			}
 
 			assert.NotEqual(t, http.StatusOK, resp.StatusCode, "非法 page 应报错")
-			assert.Equal(t, "3001", resp.Header.Get(restful.ErrorCodeHeaderKey),
-				"应携带 3001 错误码头")
+			assert.Equal(t, "10001", resp.Header.Get(restful.ErrorCodeHeaderKey),
+				"应携带 10001 错误码头")
 			assert.NotContains(t, string(body), "Internal Server Error",
 				"不应是无错误码的裸 500 响应")
 		})

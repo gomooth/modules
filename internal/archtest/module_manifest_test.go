@@ -126,3 +126,16 @@ func TestModuleManifestLogicDetects(t *testing.T) {
 	require.Contains(t, joined, "aliased", "缺清单模块未被检出（装配蒸发方向）")
 	require.Contains(t, joined, "ghost", "幽灵引用未被检出（手滑错名方向）")
 }
+
+// TestModuleManifestUsesModuleLevelRelease 装配清单生成形态守护：模块
+// 释放须经 RegisterModuleRelease（模块级先于设施级执行）。旧版 mooth 跑
+// regen-manifest 会生成 RegisterRelease 行（编译兼容但静默回退到倒挂形
+// 态）——红灯即提示升级 mooth ≥ 配套版本。
+func TestModuleManifestUsesModuleLevelRelease(t *testing.T) {
+	root, err := testhelper.FindProjectRoot()
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(root, "modules", "modules.go"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "RegisterModuleRelease",
+		"modules.go 应使用 RegisterModuleRelease（旧 mooth regen 回退=倒挂形态，升级 mooth）")
+}

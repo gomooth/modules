@@ -56,6 +56,19 @@ func SaveEntry(ctx context.Context, db *gorm.DB, e Entry) error {
 	}).Error
 }
 
+// DistinctLangs 单列去重查询支持语言全集（轻量预扫：不拉词条内容），
+// 供词条缓存清空前的点名集合发现。软删行与 LoadAll 同口径排除。
+func DistinctLangs(ctx context.Context, db *gorm.DB) ([]string, error) {
+	var langs []string
+	if err := db.WithContext(ctx).
+		Model(&lang{}).
+		Distinct().
+		Pluck("lang", &langs).Error; err != nil {
+		return nil, err
+	}
+	return langs, nil
+}
+
 // LoadAll 分页读取全量语言包（页 100 条，内部翻页直至取尽）。
 func LoadAll(ctx context.Context, db *gorm.DB) ([]Entry, error) {
 	const limit = 100

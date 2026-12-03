@@ -27,8 +27,8 @@
         # CORS 跨域白名单（prod 未配置=拒绝跨域并告警；local 全放行）
         [server.user.cors]
         origins = []
-        # 登录限流（防爆破；enabled 缺省=开，显式 false 才关；内存令牌桶零 Redis 依赖，
-        # 多实例各自计数；精确全局限流需 Redis 后续扩展）
+        # 登录限流（防爆破；enabled 缺省=开，显式 false 才关；Redis 启用→多实例
+        # 共享精确计数（键前缀分端口），未启用→内存令牌桶单实例计数）
         [server.user.rate_limit]
         ip_per_minute = 10
         account_per_minute = 5
@@ -74,12 +74,14 @@
     sign_debug_app_id = "sign-debugger"
     # 调试用 AppSecret，仅在 sign_debug_enabled=true 时生效
     sign_debug_secret = "sign-debugger-secret"
-        # OpenAPI HTTP 缓存
-        [server.openapi.cache]
+        # 开放面幂等键（三方重复投递/网络重试防护：同键同指纹窗口内回放首个
+        # 响应，异指纹 409；仅 POST/PUT/DELETE；需 Redis）
+        # enabled 缺省关、显式开（每请求读，热更）；window 为判重窗口（秒，
+        # 挂载期定值，<=0 取 86400）；Redis 未启用不挂载
+        [server.openapi.idempotency]
         enabled = false
-        addr    = "127.0.0.1:6379"
-        auth    = ""
-        db      = 4
+        window_seconds = 86400
+        # 请求缓存走主 [data.redis]（历史 [server.openapi.cache] 段已退役，配置不生效）
 
 [app]
 # 服务标识
@@ -97,6 +99,9 @@ watch_config_enabled = false
 # pprof 调试服务（默认关闭；开启后 127.0.0.1:6060 提供 /debug/pprof/ 与 goroutineleak 诊断）
 pprof_enabled = false
 pprof_addr = "127.0.0.1:6060"
+# 分布式 ID 生成器机器 ID（0-1023；单进程形态缺省 0 即合法；多实例部署须各配
+# 不同值——同 ID 双实例序列独立必撞 ID；越界启动报错）
+# idgen_worker_id = 0
 # 会话形态（改后需重启）：stateless=无状态 access+refresh token 双轨（默认）；stateful=有状态滑动过期（redis 会话键顺延）
 session_mode = "stateless"
 # 密钥：jwt 认证等
@@ -186,24 +191,13 @@ secret = "go-quick-server-template"
         # log_mode    = false
         # max_life_time = 3600
 
-    # 内存数据库 Redis
+    # 内存数据库 Redis（池行为由客户端缺省管理；历史 idle/active/wait/
+    # connect_timeout 四键已退役，配置不生效）
     [data.redis]
     enabled = false
     addr    = "127.0.0.1:6379"
     auth    = ""
     db      = 0
-    idle    = 100
-    active  = 10
-    wait    = true
-    connect_timeout = 3000
-
-    [data.elasticsearch]
-    enabled = false
-    urls = ["http://127.0.0.1:9200"]
-    sniff_enabled = false
-    debug_enabled = true
-        [data.elasticsearch.index]
-        key = ""
 
     # 缓存
     [data.cache]

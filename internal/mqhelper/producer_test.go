@@ -190,7 +190,7 @@ func TestRedisProduceSmoke(t *testing.T) {
 	t.Cleanup(func() { unregisterProducerForTest("redis") })
 	RegisterProducer("redis", func() (mq.IProducer, error) {
 		pc := global.Config().Producer.Redis
-		return mqredis.NewProducer(mqredis.ProducerConfig{Addr: pc.Addr, Password: pc.Password, DB: pc.DB}), nil
+		return mqredis.NewProducer(mqredis.ProducerConfig{Addr: pc.Addr, Password: pc.Password, DB: pc.DB})
 	})
 
 	savedEngine := global.Config().Producer.Engine

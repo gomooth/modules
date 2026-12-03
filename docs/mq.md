@@ -20,7 +20,7 @@ retry/metrics/trace 等公开内核包——公共契约，变更需根仓发版
   kafka 部署静默切引擎）（守护测试：`TestGetProducerNoEngine`、`TestGetProducerWithoutAddrs`）；
 - 引擎 wiring 全仓唯一集中地：`internal/server/queuer/engines.go`（消费与生产
   的注册表都在此）；
-- 失败落库（failed_listener）四引擎统一注入（平台 failedstore），模块消费
+- 失败落库（failed_listeners/failed_jobs 表）四引擎统一注入（平台 failedstore），模块消费
   失败可查可重放（见下「失败闭环」）（守护测试：`TestFailedSaverForBindsJobName`、`TestSaveListenerFailureRoundtrip`、`TestSaveJobFailureRoundtrip`）。
 
 ### 引擎启用主路径：mooth 连带启用
@@ -33,7 +33,7 @@ mooth add-producer order --topic order.created --engine kafka
 ```
 
 `--engine` 非 redis 且模板仓未接线该引擎时，mooth 自动完成（以 kafka 为例）：
-`go get github.com/gomooth/mq-kafka@v0.2.0`（require 驱动仓）+ engines.go 消费/生产两个
+`go get github.com/gomooth/mq-kafka@latest`（require 驱动仓，取最新发版；需要复现性时自行钉 tag）+ engines.go 消费/生产两个
 注册块（锚点前插入）+ `go mod tidy` + `storage/config/config.toml` 与
 `config.example.toml` 追加 `[consumer.kafka]`/`[producer.kafka]` 配置段。完成后
 固定闭环：`go build ./... && go test ./...`。
@@ -52,7 +52,7 @@ go.mod 消失。
 四步（以 kafka 为例，其余引擎同构、字段见 `internal/config` 的
 consumerConfig/producerConfig）：
 
-1. `go get github.com/gomooth/mq-kafka@v0.2.0`；
+1. `go get github.com/gomooth/mq-kafka@latest`（取最新发版）；
 2. engines.go 消费注册块插在「新消费引擎注册块」NOTE 锚之前
    （import 行 `mqkafka "github.com/gomooth/mq-kafka"`）：
 
@@ -70,7 +70,7 @@ consumerConfig/producerConfig）：
    ```go
    mqhelper.RegisterProducer("kafka", func() (mq.IProducer, error) {
        kc := config.Current().Producer.Kafka
-       return mqkafka.NewProducer(mqkafka.ProducerConfig{Addrs: kc.Addrs}), nil
+       return mqkafka.NewProducer(mqkafka.ProducerConfig{Addrs: kc.Addrs})
    })
    ```
 

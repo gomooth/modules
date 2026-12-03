@@ -135,16 +135,16 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 		}
 	}
 
-	// seed 两个词条 key（zh:3001 / zh:3002）——幂等
+	// seed 两个词条 key（zh:10001 / zh:10002）——幂等
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
-	_ = cacheManager.Set(context.Background(), "lang:zh-CN:3001", "msg-a")
-	_ = cacheManager.Set(context.Background(), "lang:zh-CN:3002", "msg-b")
+	_ = cacheManager.Set(context.Background(), "lang:zh-CN:10001", "msg-a")
+	_ = cacheManager.Set(context.Background(), "lang:zh-CN:10002", "msg-b")
 	// 种的键测试后清理：共享 Redis 里永不过期的残留键会误导排查
 	// （生产请求经 Matcher 归一查 zh-CN 键，lang:zh:* 残留查不到但脏）
 	t.Cleanup(func() {
-		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:3001")
-		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:3002")
+		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:10001")
+		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:10002")
 	})
 
 	fn := langHandle()
@@ -157,18 +157,18 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		gotA = fn(context.Background(), 3001, language.MustParse("zh-CN"))
+		gotA = fn(context.Background(), 10001, language.MustParse("zh-CN"))
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
-		gotB = fn(context.Background(), 3002, language.MustParse("zh-CN"))
+		gotB = fn(context.Background(), 10002, language.MustParse("zh-CN"))
 	}()
 	close(start)
 	wg.Wait()
 
-	assert.Equal(t, "msg-a", gotA, "code 3001 应取回自己的文案")
-	assert.Equal(t, "msg-b", gotB, "code 3002 应取回自己的文案（不串号）")
+	assert.Equal(t, "msg-a", gotA, "code 10001 应取回自己的文案")
+	assert.Equal(t, "msg-b", gotB, "code 10002 应取回自己的文案（不串号）")
 }
 
 // probeRedisClient 构造只读 TTL 探针 client（与 cache 同库同实例参数，
@@ -207,7 +207,7 @@ func TestLangInitSetsTTL(t *testing.T) {
 	require.NoError(t, Init(context.Background()))
 
 	probe := probeRedisClient(t)
-	ttl := probe.TTL(context.Background(), "lang:zh-CN:3001").Val()
+	ttl := probe.TTL(context.Background(), "lang:zh-CN:10001").Val()
 	assert.Greater(t, ttl, time.Hour, "预热写入的词条键应带长 TTL（30 天档），不得永不过期")
 }
 
@@ -330,7 +330,7 @@ func TestNormalizeTagCanonicalForm(t *testing.T) {
 
 // TestLangNewResponseTranslates i18n 响应装配（lang.NewResponse 共享权威，
 // account helper 薄壳与跨模块消费方共用）：错误消息经 langHandle 翻译，
-// X-Language 的 region-variant 形态（zh-TW）经归一命中干净键。
+// Accept-Language 的 region-variant 形态（zh-TW）经归一命中干净键。
 func TestLangNewResponseTranslates(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
@@ -364,12 +364,12 @@ func TestLangNewResponseTranslates(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("X-Language", "zh-TW")
+	req.Header.Set("Accept-Language", "zh-TW")
 	c.Request = req
 
 	NewResponse(c, true).WithError(xerror.NewXCode(xcode.NewWithMessage(998001, "内建文案")))
 
-	var body map[string]string
+	var body map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	assert.Equal(t, "翻譯驗證", body["message"],
 		"i18n 响应错误应经归一翻译命中词条（zh-TW → zh-CN 干净键）")
@@ -379,7 +379,7 @@ func TestLangNewResponseTranslates(t *testing.T) {
 // shared/lang/langs 与各模块 langs 文件入缓存，langHandle 按码取值——
 // 「JSON 值拼写是否正确进缓存」此前只有手工冒烟背书（静态守护保证
 // 键在、机制测试用直种冷码，均不触及真实文件值）。断言覆盖语义码
-// 三语言与模块码（zh-HK 模块词条）。
+// 两语言与回退路由（zh-HK→zh-CN）。
 func TestLangEntriesEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
@@ -410,12 +410,14 @@ func TestLangEntriesEndToEnd(t *testing.T) {
 
 	fn := langHandle()
 	assert.Equal(t, "Incorrect account or password",
-		fn(context.Background(), 4000, language.MustParse("en-US")),
-		"en-US 语义码 4000 应取真实词条值")
+		fn(context.Background(), 10100, language.MustParse("en-US")),
+		"en-US 语义码 10100 应取真实词条值")
 	assert.Equal(t, "请求数据错误或不存在",
-		fn(context.Background(), 3001, language.MustParse("zh-CN")),
-		"zh-CN 语义码 3001 应取真实词条值")
-	assert.Equal(t, "必填參數未設置",
+		fn(context.Background(), 10001, language.MustParse("zh-CN")),
+		"zh-CN 语义码 10001 应取真实词条值")
+	// zh-HK 请求（无词条文件——两语言收敛后 zh-HK 数据清退）：matcher
+	// 路由到最近支持语言 zh-CN，取 zh-CN 词条值
+	assert.Equal(t, "必填参数未设置",
 		fn(context.Background(), 11006, language.MustParse("zh-HK")),
-		"zh-HK 模块码 11006 应取真实词条值（account 模块词条）")
+		"zh-HK 请求应回退到 zh-CN 最近匹配词条（两语言收敛语义）")
 }

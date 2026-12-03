@@ -2,7 +2,17 @@ package dao
 
 import (
 	"context"
+
+	"github.com/gomooth/framework/dbquery"
+	"github.com/gomooth/utils/userutil"
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
+
+	"log"
+	"os"
 	"testing"
+
+	"server-api/modules/account/internal/filter"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,8 +23,19 @@ import (
 	"server-api/testhelper"
 )
 
-// TestMain 统一初始化集成测试环境。无数据库时跳过整个包，而非视为失败。
-func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+// TestMain 手写形态（先例：含建表前置——RunMain 无 init 钩子）。进程
+// 隔离派生库为空库，表存在假设不再成立——包级统一自建（helper 收敛
+// 三处清单）。无数据库时跳过整包。
+func TestMain(m *testing.M) {
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		log.Printf("skip %s tests: setup failed: %v", "dao", err)
+		os.Exit(0)
+	}
+	SetupAccountTablesForTest()
+	code := m.Run()
+	testhelper.Cleanup()
+	os.Exit(code)
+}
 
 // TestCreateAndBindThirdUser_ReviveSoftDeletedUser 验证核心修复：
 // 当 account 已存在但被软删除时，CreateAndBindThirdUser 应复活原记录（更新字段并清空 deleted_at），
@@ -116,4 +137,65 @@ func TestCreateAndBindThirdUser_CreateNewWhenAbsent(t *testing.T) {
 	require.NoError(t, db.Unscoped().First(&got, record.ID).Error)
 	assert.Equal(t, account, got.Account)
 	assert.False(t, got.DeletedAt.Valid)
+}
+
+// TestVWUserPaginateAccountLike filter 查询构造（风险位补位）：零值
+// 不筛选、AccountLike 模糊命中（buildFilter 拼接路径的真实行为断言）。
+func TestVWUserPaginateAccountLike(t *testing.T) {
+	ctx := context.Background()
+	acc1, acc2 := "filter-like-a@t.com", "filter-like-b@t.com"
+	for _, acc := range []string{acc1, acc2} {
+		db, _ := global.Database().Get("platform")
+		db.Unscoped().Where("account = ?", acc).Delete(&model.User{})
+	}
+	t.Cleanup(func() {
+		db, _ := global.Database().Get("platform")
+		db.Unscoped().Where("account IN ?", []string{acc1, acc2}).Delete(&model.User{})
+	})
+	pwd, err := userutil.Sum("filter-pass-123")
+	require.NoError(t, err)
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)},
+		&model.User{Account: acc1, Nickname: "过滤A", Password: pwd, State: 1}, &model.UserStat{}))
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)},
+		&model.User{Account: acc2, Nickname: "过滤B", Password: pwd, State: 1}, &model.UserStat{}))
+
+	// 零值 filter：全量（两条都见）
+	recs, total, err := NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{}))
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, int(total), 2, "零值 filter 不筛选")
+
+	// AccountLike 模糊：只命中 like-a
+	recs, _, err = NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{AccountLike: "filter-like-a"}))
+	require.NoError(t, err)
+	assert.Len(t, recs, 1, "AccountLike 模糊命中唯一")
+	if len(recs) == 1 {
+		assert.Equal(t, acc1, recs[0].Account)
+	}
+}
+
+// TestUpdateRejectsEmptyGenres Update 空角色列表拒绝（DAO 层防线）：
+// Update 事务是「全删角色 + 插入新集」，空切片直通即提交成功余 0 行
+// （角色静默清空）——与 Create 同口径在入口拒绝。
+func TestUpdateRejectsEmptyGenres(t *testing.T) {
+	ctx := context.Background()
+	account := "update-empty-genres"
+	db, err := global.Database().Get(DBName())
+	require.NoError(t, err)
+	db.Unscoped().Where("account = ?", account).Delete(&model.User{})
+
+	u := &model.User{Account: account, Nickname: "空角色拒绝", Password: "x", State: 1}
+	require.NoError(t, db.Create(u).Error)
+	require.NoError(t, db.Create(&model.UserRole{Genre: uint8(attr.RoleUser), UserID: u.ID}).Error)
+	t.Cleanup(func() {
+		db.Unscoped().Where("user_id = ?", u.ID).Delete(&model.UserRole{})
+		db.Unscoped().Where("account = ?", account).Delete(&model.User{})
+	})
+
+	err = NewUser().Update(ctx, u, []int8{})
+	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError),
+		"空角色列表应在 DAO 层拒绝（DBRequestParamError），实际: %v", err)
+
+	var n int64
+	require.NoError(t, db.Model(&model.UserRole{}).Where("user_id = ?", u.ID).Count(&n).Error)
+	assert.EqualValues(t, 1, n, "拒绝后既有角色不得被清空")
 }

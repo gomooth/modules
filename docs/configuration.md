@@ -41,9 +41,48 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 | `account_per_minute` | `5` | IP+账号维度每分钟限额（<=0 取默认） |
 
 - 两级限流：IP 级总量兜底 + 账号级精限（默认 10/5，见键表）；body 无 `account` 字段/解析失败回退纯 IP 键（fail-safe，缺字段不构成限流旁路）（守护测试：`TestLoginRateLimitFallbackToIP`、`TestLoginRateLimitBoundary`）。
-- 内存令牌桶（ulule limiter）零 Redis 依赖——**多实例各自计数**，精确全局限流需 Redis 后续扩展（未守护）。
+- 双 store：Redis 启用 → 多实例共享精确计数（键前缀分端口隔离）（守护测试：`TestLoginRateLimitSharedAcrossInstances`、`TestLoginRateLimitRedisPortIsolation`）；未启用 → 内存令牌桶（ulule）单实例计数，clone 开箱零依赖。Redis 运行期故障 → 放行+告警（fail-open：限流为软保护，不连坐登录可用性，守护测试：`TestLoginRateLimitStoreErrFailOpen`）。
 - 超限响应 429：`{"error","retry_after"}` + `X-RateLimit-*` 头（守护测试：`TestLoginRateLimitDefaultLimits`）。
 - 限额为挂载期定值（limiter 随实例构造）——**改限额需重启**；仅 `enabled` 开关热更生效（未守护）。
+
+## 开放面签名与重放防护
+
+开放面签名规范串自本版本起新增 `nonce` 必填参数（**破坏性变更**）：请求头
+`Nonce` 必填、参与规范串字典排序拼接，验签通过后查重（Redis `SET NX`，
+键 `openapi:nonce:{appId}:{nonce}`，TTL 11 分钟=2×±5min 窗+余量）——同一
+签名请求在时间窗内原样重放将被拒绝（401，码 11013）；缺 `Nonce` 请求
+401，码 11012。**存量签名调用方须同步改造**（规范串加入 nonce 后签名输出
+变化）。`apiVersion`/`signType` 不变。
+
+- Redis 未启用：退进程内 seen-set（单实例窗口内仍防重放）
+- Redis 运行期故障：放行+告警（fail-open；故障窗内重放保护归零）
+- 轻链（无签名端点）不使用 nonce；`Header.Validate` 不校验本字段
+
+## 开放面幂等键
+
+`[server.openapi].idempotency`（三方重复投递/网络重试防护；面级件，仅
+POST/PUT/DELETE 生效，请求带 `Idempotency-Key` 头即参与）：
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `enabled` | `false` | 显式开；每请求读取，开关热更生效 |
+| `window_seconds` | `86400` | 判重窗口（秒）；挂载期定值，改后需重启 |
+
+行为：同键同指纹（method+path+query+body 的 SHA-256，查询串属请求内容）
+窗口内**回放首个响应**；同键异指纹 409（码 10601）；同键在途 409
+（码 10602，在途键 30 秒完成即删——业务 handler 超时需显式调大；
+码 10603 为响应超限不可回放）。401 与瞬时 5xx（500/502/503/504）不入
+缓存——鉴权失败与瞬时故障不锁死同键重试。幂等键须由调用方随机生成（UUID 级熵——键可猜则防护失效）。
+请求体预读上限 1MB（同响应回放上限）：已知长度超限跳过幂等直通；未知
+长度（chunked）读到上限 413。Redis 未启用不挂载；运行期故障放行+告警
+（fail-open：故障窗内重复副作用可能发生，重试节奏由调用方自担）。
+
+## 分布式 ID 生成器
+
+`[app].idgen_worker_id`（雪花算法 64 位：41bit 毫秒｜10bit 机器｜12bit
+序列）：单进程形态缺省 `0` 合法；**多实例部署必须各配不同值**（同 ID 双
+实例序列独立必撞 ID）；越界（<0 或 >1023）启动报错。时钟回拨自动借上次
+时间戳续发（单调不阻塞，告警一条）。
 
 ## 管理端操作审计
 
@@ -116,6 +155,16 @@ db_connect = "platform"
 - 双出口独立门控：OTLP 看 `otlp_endpoint` 非空、Prometheus 看 `prom_addr` 非空（总开关 `enabled=false` 时两者皆无）（守护测试：`TestMetricsPromBuildsProvider`、`TestMetricsOTLPOnlyBuildsWithoutProm`、`TestMetricsDisabledKeepsNoop`）。
 - **本段不支持热重载，改动需重启**：MeterProvider 装配期固化（与 `[app.trace]` 同口径）（未守护）。
 - 指标族并存：平台打点（HTTP `http.server.requests`/`http.server.request.duration`，route 标签按路由模板取值（守护测试：`TestMetricsRouteLabel`））与外部仓打点（`job.run.total{job_name,result}`（pkg，result 值域 success/error/panic）、`job.run.duration`/`job.run.retry`（pkg）、`<prefix>.consumer.messages{topic,group,outcome}` / `<prefix>.consumer.retries` / `<prefix>.consumer.dead_letters`（mq 仓，prefix=引擎名））经同一 otel 全局 MeterProvider 导出——Prometheus `/metrics` 同时渲染各族，OTLP 同理齐报（未守护——外部仓打点族与同渲染语义归驱动仓域）。
+
+## 热重载边界
+
+`watch_config_enabled` 的重载是原子整体替换：**可热段**（CORS 白名单、限流/幂等/审计开关、静态资源段——每请求读当前配置的件消费）改后即时生效；**不可热段**（构造期/装配期定型）改后须重启，重载时日志告警「fields requiring restart」列出变更字段（守护测试：`TestConfigReloadEnvChangeWarns`）。新配置段漏登记两表即红（守护测试：`TestHotReloadBoundaryCoversAllSections`）：
+
+- `[app.log]` **整段**（日志级别在 logger 构造期烤进 handler——热改不生效，须重启）
+- `app.env`、`app.id`、`app.secret`、`app.session_mode`、`app.idgen_worker_id`、`app.pprof_*`、`[app.trace]`、`[app.metrics]`、`[app.admin]`
+- `server.<port>.addr` / `isolation` / `[server.<port>].session` / `[server.<port>].cache`（连接挂载期构造）/ 限流限额 / 幂等窗口
+- `[data.persistent]`、`[data.redis]`、`[data.locker]`、`[data.cache]`（连接构造期）
+- `[consumer]` / `[producer]` 的 engine 与各引擎段（运行器接线期）
 
 ## 多源配置
 

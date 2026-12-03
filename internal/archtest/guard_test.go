@@ -111,16 +111,80 @@ func TestCrossModuleOnlyFacade(t *testing.T) {
 }
 
 // R3：能力包互不依赖（同模块内 internal/service/* 各面隔离）。
-func TestServicePackagesIsolated(t *testing.T) {
-	for pkg, ds := range loadDeps(t) {
-		if serviceRe.FindStringSubmatch(pkg) == nil {
+// 面无关提升位例外：面段包（internal/service/<面段>/<域>）依赖面无关包
+// （internal/service/<域>）单向合法——rules「多面共用的 service 逻辑提升到
+// 面无关位置」；面无关包反向依赖任何 service 包仍违例（提升位无下游）。
+func checkServicePackagesIsolated(deps map[string][]string) []string {
+	var violations []string
+	for pkg, ds := range deps {
+		pDepth := serviceDepth(pkg)
+		if pDepth == 0 {
 			continue
 		}
 		for _, d := range ds {
-			if d != pkg && serviceRe.FindStringSubmatch(d) != nil {
-				t.Errorf("能力包 %s 依赖了兄弟能力包 %s（internal/service/* 互不依赖）", pkg, d)
+			if d == pkg {
+				continue
 			}
+			dDepth := serviceDepth(d)
+			if dDepth == 0 {
+				continue
+			}
+			if pDepth == 2 && dDepth == 1 {
+				continue // 面段 → 面无关：合法提升方向
+			}
+			violations = append(violations,
+				fmt.Sprintf("能力包 %s 依赖了兄弟能力包 %s（internal/service/* 互不依赖；仅面段→面无关提升方向合法）", pkg, d))
 		}
+	}
+	return violations
+}
+
+// serviceDepth 返回包在 internal/service/ 之下的段数（1=面无关域包、
+// 2=面段域包、0=不在 service 子树）。
+func serviceDepth(pkg string) int {
+	m := serviceRe.FindStringSubmatch(pkg)
+	if m == nil {
+		return 0
+	}
+	rest := strings.TrimPrefix(pkg, m[0])
+	if rest == "" {
+		return 0
+	}
+	return strings.Count(rest, "/") + 1
+}
+
+func TestServicePackagesIsolated(t *testing.T) {
+	if vs := checkServicePackagesIsolated(loadDeps(t)); len(vs) > 0 {
+		for _, v := range vs {
+			t.Error(v)
+		}
+	}
+}
+
+// 合成图单测：钉死提升方向豁免与双向违例（防守护回退到全量互斥漏归一、
+// 或放宽到无向豁免漏反向依赖）。
+func TestCheckServicePackagesIsolatedSynthetic(t *testing.T) {
+	deps := map[string][]string{
+		// 面段 → 面无关：合法提升（归一消费方向）
+		"server-api/modules/account/internal/service/user/auth": {
+			"server-api/modules/account/internal/service/auth",
+		},
+		// 面段 → 面段（跨域）：违例
+		"server-api/modules/account/internal/service/admin/user": {
+			"server-api/modules/account/internal/service/admin/file",
+		},
+		// 面无关 → 面段：反向依赖违例（提升位不得有下游）
+		"server-api/modules/example/internal/service/auth": {
+			"server-api/modules/example/internal/service/user/auth",
+		},
+		// 非 service 包不参与
+		"server-api/modules/example/internal/dao": {
+			"server-api/modules/example/internal/service/auth",
+		},
+	}
+	vs := checkServicePackagesIsolated(deps)
+	if len(vs) != 2 {
+		t.Fatalf("应恰有 2 处违例（面段→面段、面无关→面段），实际 %d：%v", len(vs), vs)
 	}
 }
 

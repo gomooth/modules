@@ -4,7 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
+	"runtime/debug"
 
 	"server-api/internal/bootstrap"
 	"server-api/internal/global"
@@ -55,6 +57,17 @@ func step() {
 // @description 接口文档.
 
 func main() {
+	// 启动期 panic 兜底（best-effort）：装配/迁移/启动钩子等 panic 时尽量
+	// 经 slog 落一条文件日志（InitLogger 之后的 panic 可达——slog default
+	// 已被指向文件日志；更早的仍仅 stderr——部署侧收 stderr 兜底）再以
+	// 非零码退出，替代裸 panic 的纯 stderr 形态
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("boot panic", "panic", r, "stack", string(debug.Stack()))
+			os.Exit(1)
+		}
+	}()
+
 	step()
 
 	global.BuildParam = global.AppBuildParam{
@@ -100,7 +113,7 @@ func main() {
 			Args:    flagCMDArgs,
 		}
 		if err := bootstrap.Command(cnf); err != nil {
-			log.Fatalf("boot command cmd failed: %+v\n", err.Error())
+			log.Fatalf("boot command cmd failed: %v\n", err)
 		}
 		return
 	}
@@ -126,10 +139,10 @@ func main() {
 	case "consumer":
 		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeConsumer)
 	default:
-		log.Fatalf("boot failed: mode err. is %+v\n", flagMode)
+		log.Fatalf("boot failed: mode err. is %s\n", flagMode)
 	}
 
 	if err := bootstrap.Boot(cnf); err != nil {
-		log.Fatalf("boot failed: %+v\n", err.Error())
+		log.Fatalf("boot failed: %v\n", err)
 	}
 }

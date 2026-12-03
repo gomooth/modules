@@ -1,15 +1,19 @@
 package openapiport
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"server-api/internal/registry"
 	"server-api/testhelper"
 )
 
@@ -25,6 +29,13 @@ func funcName(h gin.HandlerFunc) string {
 // account 面壳，归位后在一切面路由注册前挂载，克隆者单文件看全端口栈）。
 func TestOpenAPIMiddlewareChainShape(t *testing.T) {
 	require.NoError(t, testhelper.SetupTest(), "测试配置装载失败")
+
+	// MountPortMiddlewares 空注册=装配异常（启动期 panic 语义）——形状测试
+	// 自挂 no-op 工厂满足前置（返回 nil 即零件挂载，链形状不受污染）；
+	// 注册态清理防同包泄漏（消费测试的真实工厂）
+	registry.RegisterPortMiddleware(registry.PortOpenAPI, registry.OrderFeature,
+		func() []gin.HandlerFunc { return nil })
+	t.Cleanup(registry.ResetForTest)
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -55,4 +66,31 @@ func TestOpenAPIMiddlewareChainShape(t *testing.T) {
 		assert.NotContains(t, n, "cors", "机器面无 CORS: %s", n)
 		assert.NotContains(t, n, "xss", "机器面无 XSSFilter: %s", n)
 	}
+}
+
+// TestOpenAPIFaceMiddlewareConsumed registry 面级件消费验证：注册的工厂
+// 件随端口 setupEngine 挂载且先于路由生效（带模块依赖面级件的挂载通道，
+// 消费先例 userport/adminport）。
+func TestOpenAPIFaceMiddlewareConsumed(t *testing.T) {
+	require.NoError(t, testhelper.SetupTest(), "测试配置装载失败")
+	t.Cleanup(registry.ResetForTest)
+
+	var hit int32
+	registry.RegisterPortMiddleware(registry.PortOpenAPI, registry.OrderFeature,
+		func() []gin.HandlerFunc {
+			return []gin.HandlerFunc{func(c *gin.Context) {
+				atomic.AddInt32(&hit, 1)
+				c.Next()
+			}}
+		})
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	setupEngine(r)
+	r.GET("/probe", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/probe", nil))
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&hit), "registry 注册的面级件应被端口装配消费")
 }

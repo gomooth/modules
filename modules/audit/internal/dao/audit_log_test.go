@@ -96,7 +96,7 @@ func TestSaveAndListAudits(t *testing.T) {
 
 // TestUnreachableDBSemantics 连接不可达语义分工：Save 静默 nil（异步 writer
 // 丢批路径依赖——运维证据由 writer.persist 的取连接预检日志承担）；List
-// 返回错误（查询面把连接故障包装为 3002 上报，不以 200 空列表掩盖）。
+// 返回错误（查询面把连接故障包装为 ecode.ErrorHandleFailed 上报，不以 200 空列表掩盖）。
 func TestUnreachableDBSemantics(t *testing.T) {
 	cfg := config.Current()
 	if cfg.Modules == nil { // 测试配置无 [modules] 段：nil map 直写 panic

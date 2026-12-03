@@ -55,4 +55,4 @@ docker:
 
 # 清理构建产物
 clean:
-	rm -rf .dist .qa.dist $(BINARY_NAME) $(BINARY_NAME).exe
+	rm -rf .dist .dist.qa $(BINARY_NAME) $(BINARY_NAME).exe

@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/middleware"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/ulule/limiter/v3"
 	"github.com/ulule/limiter/v3/drivers/store/memory"
+	limitredis "github.com/ulule/limiter/v3/drivers/store/redis"
 
 	"server-api/internal/global"
 )
@@ -32,37 +35,64 @@ const (
 //     account 字段/解析失败回退纯 IP 键——同 IP 共享计数（fail-safe，
 //     缺字段不构成限流旁路）
 //
-// 机制复用 pkg DynamicRateLimit + ulule 内存 store（零 Redis 依赖，多实例
-// 各自计数；构造形态对照 openapi/rate_limiter.go 先例，仅换 store）；超限
-// 429 响应即 pkg 形态（{"error","retry_after"} + X-RateLimit-* 头）。
+// 机制复用 pkg DynamicRateLimit + ulule store 双形态：Redis 启用 → redis
+// store 全局精确计数（多实例共享，键前缀分端口隔离）；未启用 → 内存 store
+// 单实例计数（clone 开箱零依赖形态）。store 形态挂载期固化（Redis 连接为
+// 启动期固化语义）；构造形态对照 openapiport/middleware.go 先例。
+// 两级件均带 WithRateLimitFailOpen：store 运行期故障放行 + Warn（限流是
+// 软保护，不连坐登录可用性）。
 // enabled 每请求读 global.Config()（热更关停即直通）；限额为挂载期定值
 // （ulule limiter 的 rate 随实例构造，改动需重启）。
 func LoginRateLimit(port string) []gin.HandlerFunc {
+	client, err := global.RedisClient()
+	if err != nil {
+		slog.Warn("login rate limiter: redis unavailable, per-instance counting",
+			"port", port, "err", err)
+		return loginLimiters(port, nil)
+	}
+	return loginLimiters(port, client)
+}
+
+// loginLimiters 构造两级登录限流件（store 注入缝：client nil → 内存 store，
+// 供测试注入 miniredis 客户端验证共享计数/端口隔离/故障放行）。
+func loginLimiters(port string, client *goredis.Client) []gin.HandlerFunc {
 	ipLimit, acctLimit := loginRateLimits(port)
 
-	ipLimiter := limiter.New(
-		memory.NewStoreWithOptions(limiter.StoreOptions{
-			Prefix:          "login:limiter:byIp",
-			CleanUpInterval: limiter.DefaultCleanUpInterval,
-		}),
-		limiter.Rate{Period: time.Minute, Limit: ipLimit},
-	)
-	acctLimiter := limiter.New(
-		memory.NewStoreWithOptions(limiter.StoreOptions{
-			Prefix:          "login:limiter:byAccount",
-			CleanUpInterval: limiter.DefaultCleanUpInterval,
-		}),
-		limiter.Rate{Period: time.Minute, Limit: acctLimit},
-	)
+	ipLimiter := newLoginLimiter(client, "login:limiter:"+port+":byIp", ipLimit)
+	acctLimiter := newLoginLimiter(client, "login:limiter:"+port+":byAccount", acctLimit)
 
 	return []gin.HandlerFunc{
 		gateLoginRateLimit(port, middleware.DynamicRateLimit(func(c *gin.Context) string {
 			return "ip:" + c.ClientIP()
-		}, ipLimiter)),
+		}, ipLimiter, middleware.WithRateLimitFailOpen())),
 		gateLoginRateLimit(port, middleware.DynamicRateLimit(func(c *gin.Context) string {
 			return "acct:" + c.ClientIP() + "|" + loginAccount(c)
-		}, acctLimiter)),
+		}, acctLimiter, middleware.WithRateLimitFailOpen())),
 	}
+}
+
+// newLoginLimiter 构造 ulule 限流器：client 非 nil → redis store（前缀按
+// 端口隔离）；nil → 内存 store。redis store 构造失败降级内存（防御分支）。
+func newLoginLimiter(client *goredis.Client, prefix string, limit int64) *limiter.Limiter {
+	rate := limiter.Rate{Period: time.Minute, Limit: limit}
+
+	if client != nil {
+		store, err := limitredis.NewStoreWithOptions(client, limiter.StoreOptions{Prefix: prefix})
+		if err == nil {
+			return limiter.New(store, rate)
+		}
+		// 构造失败降级内存（防御分支）——留痕
+		slog.Warn("login rate limiter: redis store construct failed, fallback to memory",
+			"prefix", prefix, "err", err)
+	}
+
+	return limiter.New(
+		memory.NewStoreWithOptions(limiter.StoreOptions{
+			Prefix:          prefix,
+			CleanUpInterval: limiter.DefaultCleanUpInterval,
+		}),
+		rate,
+	)
 }
 
 // gateLoginRateLimit enabled 配置门（每请求读端口段，热更生效）：关闭时

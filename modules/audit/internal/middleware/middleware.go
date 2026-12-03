@@ -174,9 +174,17 @@ func digestOf(c *gin.Context, rawQuery string, body []byte) string {
 		return sanitizeParams(rawQuery, nil)
 	}
 	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-		return sanitizeParams("", body)
+		// JSON 形态同段并入 query 快照（POST+query 混合参数的 query 部分
+		// 不丢——完整性：混合请求的审计行应含全部参数段）
+		return sanitizeParams(rawQuery, body)
 	}
-	return sanitizeParams(string(body), nil)
+	// k=v body 与 query 串同类同段：混合请求并入真实 rawQuery（query 段
+	// 不丢——与 JSON 分支同一完整性动机）
+	merged := string(body)
+	if rawQuery != "" {
+		merged = rawQuery + "&" + merged
+	}
+	return sanitizeParams(merged, nil)
 }
 
 // routeOf 路由模式优先（FullPath，可聚合）；未匹配路由（404）回退原始路径。
@@ -213,13 +221,20 @@ const auditDigestMaxBytes = 512
 // newPassword，旧+新口令明文落 audit_logs.BodyDigest。apikey 一词补齐
 // api_key/apiKey 归一化形态；monkey/keyboard 等常规键不含该词
 // 子串、不误伤，`key` 精确匹配语义不动。
+// 词族裁定（过掩=安全侧）：pass 覆盖 password/passwd/passphrase 全族
+// （passport 等含 pass 常规词一并掩，边界见 mask_test 表）；private 覆盖
+// privateKey 等私钥族；credential 覆盖单复数；pwd 补齐惯用缩写；
+// accesskey 覆盖 AWS 形态凭证键。
 var sensitiveKeyWords = []string{
-	"password",
-	"passwd",
+	"pass",
+	"pwd",
 	"secret",
 	"token",
 	"authorization",
 	"apikey",
+	"accesskey",
+	"credential",
+	"private",
 }
 
 // normalizeKey 键名归一化：trim 空白 + lower + 去掉 `_`/`-`（形态折叠）。

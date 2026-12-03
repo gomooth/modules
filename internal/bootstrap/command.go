@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	pkgtelemetry "github.com/gomooth/framework/telemetry"
+	"go.opentelemetry.io/otel/codes"
 
 	"server-api/internal/global"
 	"server-api/internal/registry"
@@ -15,7 +17,13 @@ import (
 
 // Command 执行一次性命令（-mode=cmd）：命令经 registry 装配清单登记。
 func Command(cnf Param) error {
-	if err := initialize(cnf); nil != err {
+	// 一次性解析配置落盘路径（远程 URL 仅此下载一次；与 Boot 同构）
+	localname, err := global.GetConfigFilename(cnf.ConfigFilename)
+	if err != nil {
+		return fmt.Errorf("resolve config file failed: %w", err)
+	}
+
+	if err := initialize(cnf, localname); nil != err {
 		return fmt.Errorf("initialize failed: %w", err)
 	}
 
@@ -41,9 +49,28 @@ func Command(cnf Param) error {
 		cmdCtx, span := pkgtelemetry.Tracer("cmd").Start(ctx, "cmd "+conf.Name)
 		defer span.End()
 
-		if err := cmd.Run(cmdCtx, parseCMDArgs(conf.Args)); nil != err {
-			slog.ErrorContext(cmdCtx, "command failed", "task", conf.Name, "args", conf.Args, "err", err)
-			runErr = fmt.Errorf("command %s failed: %w", conf.Name, err)
+		// 命令体 panic 就地捕获（批任务语义：转失败上抛 → main 非零退出，
+		// 进程不得被 panic 裸杀——裸杀只有 stderr、日志采集通道不可达）；
+		// span 标记 Error（recover defer 注册于 span 创建后，先于 End 执行）
+		// + 日志带堆栈（slog default 已由 InitLogger 指向文件日志）
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					perr := fmt.Errorf("command %s panic: %v", conf.Name, r)
+					span.RecordError(perr)
+					span.SetStatus(codes.Error, perr.Error())
+					slog.ErrorContext(cmdCtx, "command panic",
+						"task", conf.Name, "args", conf.Args,
+						"panic", r, "stack", string(debug.Stack()))
+					runErr = perr
+				}
+			}()
+			if err := cmd.Run(cmdCtx, parseCMDArgs(conf.Args)); nil != err {
+				runErr = fmt.Errorf("command %s failed: %w", conf.Name, err)
+			}
+		}()
+		if runErr != nil {
+			slog.ErrorContext(cmdCtx, "command failed", "task", conf.Name, "args", conf.Args, "err", runErr)
 		}
 
 		// 根 span 显式 End：须先于下方 global.Release（LIFO 末位是

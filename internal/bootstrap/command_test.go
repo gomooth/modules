@@ -133,3 +133,38 @@ func TestCommandUnknownNameFails(t *testing.T) {
 	assert.Error(t, err, "未知名命令必须报错（拼错名 exit 0 = 假成功）")
 	assert.Contains(t, err.Error(), "no-such-command", "错误信息应点名未知名命令")
 }
+
+// TestCommand_PanicReturnsError 命令体 panic 必须被捕获并转为失败上抛
+// （批任务语义：非零退出），进程不得崩溃——原实现 panic 直接杀进程，
+// 仅 stderr 可见、日志采集通道不可达。
+func TestCommand_PanicReturnsError(t *testing.T) {
+	t.Cleanup(func() {
+		global.ResetForTest()
+		registry.ResetForTest()
+		config.Current().App.Trace = config.Trace{Enabled: true, SampleRatio: 1}
+		if err := telemetry.Init(); err != nil {
+			t.Errorf("复跑迭代间重建 trace provider 失败: %v", err)
+		}
+	})
+
+	registry.RegisterCommand(registry.Command{
+		Name: "test-panic-cmd",
+		Run: func(context.Context, map[string]string) error {
+			panic("cmd body panic")
+		},
+	})
+
+	confPath, err := testhelper.ConfigPathOrExample()
+	require.NoError(t, err)
+
+	// 进程不崩（本断言可达即证 recover 生效）+ panic 转失败上抛
+	runErr := Command(Param{
+		ConfigFilename: confPath,
+		CMDParam: &CMDBootParam{
+			Name: "test-panic-cmd",
+		},
+	})
+	require.Error(t, runErr, "panic 命令必须转为失败上抛（exit 非零语义）")
+	assert.Contains(t, runErr.Error(), "panic", "失败信息应含 panic 语义")
+	assert.Contains(t, runErr.Error(), "cmd body panic", "失败信息应含 panic 值")
+}

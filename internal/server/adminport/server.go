@@ -26,7 +26,6 @@ func New(_ context.Context) app.IApp {
 			"admin-port",
 			registry.PortAdmin,
 			cnf.Addr,
-			cnf.Host,
 			func(r *gin.Engine) {
 				httpserver.Setup(r, "admin")
 				// 面级件经 registry 注册、端口装配取挂（按（order, 注册序）稳定

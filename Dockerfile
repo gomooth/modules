@@ -8,8 +8,13 @@ RUN set -eux \
 COPY . /src
 WORKDIR /src
 
+# 版本变量注入（与 make build 同口径：镜像内 /healthz 与 -version 不再
+# 恒 unknown）；默认取 git tag（构建参数可覆盖）
+ARG VERSION=dev
 RUN set -ex \
-    && GOPROXY=https://goproxy.cn go build -ldflags="-s -w" -o ./bin/main ./cmd/server \
+    && VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "${VERSION}") \
+    && GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown") \
+    && GOPROXY=https://goproxy.cn go build -ldflags="-s -w -X main.version=$VERSION -X main.gitCommit=$GIT_COMMIT" -o ./bin/main ./cmd/server \
     && upx ./bin/main
 
 

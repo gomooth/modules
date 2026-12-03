@@ -1,7 +1,7 @@
 # 市场仓基线元数据（mooth sync-market 独占维护；baseline 行由同步手术式推进，注释保值）
 # overlay = 市场自有路径——同步永不触碰；新增自有跟踪文件先进此清单
 upstream = "https://github.com/gomooth/quick-server-template.git"
-baseline = "c257fe6d35767e0822bfc366c711058e58b482f0"
+baseline = "b7e0608b656a4b313f6fb7f67106ce326f52b72b"
 overlay = [
     "README.md",
     "CLAUDE.md",

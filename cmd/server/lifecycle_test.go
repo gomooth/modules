@@ -53,8 +53,9 @@ func TestServerLifecycleGracefulShutdown(t *testing.T) {
 }
 
 // TestServerLifecycleStartFailure 端口绑定失败必须非零退出码（部署可用性：
-// systemd/k8s 崩溃探测依赖退出码）。当前已知缺陷形态：绑定失败经运行器上报
-// 触发优雅关闭后静默退出码 0——本用例为该行为的守护（修复后退出码应恒非 0）。
+// systemd/k8s 崩溃探测依赖退出码）。端口运行器同步绑定：绑定失败属启动期
+// 错误，经 app 管理器启动失败路径 fail loud——日志应记录端口监听失败并
+// 以非零码退出（历史形态为异步上报+退出码丢失，已由同步绑定根除）。
 func TestServerLifecycleStartFailure(t *testing.T) {
 	if testing.Short() {
 		t.Skip("全量档专用（子进程端到端）")
@@ -71,10 +72,10 @@ func TestServerLifecycleStartFailure(t *testing.T) {
 	srv := testhelper.SpawnServer(t, conf, "-mode=user")
 	code := srv.WaitExit(t, 30*time.Second)
 	if code == 0 {
-		t.Fatalf("端口绑定失败应以非零退出码退出（当前为 0——故障经优雅关闭后退出码丢失），日志尾部:\n%s", srv.LogTail(t))
+		t.Fatalf("端口绑定失败应以非零退出码退出，日志尾部:\n%s", srv.LogTail(t))
 	}
-	if !srv.LogContains(t, "runtime error") {
-		t.Fatalf("失败日志应含端口运行期错误记录——日志尾部:\n%s", srv.LogTail(t))
+	if !srv.LogContains(t, "user-port listen") {
+		t.Fatalf("失败日志应含端口监听失败的启动期记录——日志尾部:\n%s", srv.LogTail(t))
 	}
 }
 

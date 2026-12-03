@@ -39,6 +39,15 @@ func UnregisterEngineForTest(name string) {
 	delete(engineRegistry, name)
 }
 
+// HasEngine 查询引擎是否已注册（零构造——启动期合法性校验用，避免
+// 「校验即构造」弃置实例）。
+func HasEngine(name string) bool {
+	engineMu.RLock()
+	defer engineMu.RUnlock()
+	_, ok := engineRegistry[name]
+	return ok
+}
+
 // BuildEngine 按引擎名构造消费服务（未注册返回 error，不静默空转）。
 func BuildEngine(name string) (mq.IConsumeServer, error) {
 	engineMu.RLock()

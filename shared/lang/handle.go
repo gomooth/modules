@@ -97,7 +97,7 @@ func langHandle() func(ctx context.Context, code int, lang language.Tag) string 
 }
 
 // Content 获得语言包对应文字
-// 请求头中必须包含 `X-Language` 才可以
+// 请求头中必须包含 `Accept-Language` 才可以
 func Content(ctx context.Context, code xcode.XCode) string {
 	gtx, ok := ctx.(*gin.Context)
 	if !ok {
@@ -120,9 +120,6 @@ func detectLanguage(ctx *gin.Context) language.Tag {
 	}
 
 	lang := ctx.GetHeader(restful.LangHeaderKey)
-	if len(lang) == 0 {
-		lang = ctx.GetHeader("Accept-Language")
-	}
 	if len(lang) == 0 {
 		return language.Chinese
 	}

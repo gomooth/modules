@@ -210,7 +210,10 @@ func TestTraceMQRedisProducerMessageCarriesTraceparent(t *testing.T) {
 	queue := fmt.Sprintf("trace-smoke:%d", time.Now().UnixNano())
 	t.Cleanup(func() { _ = client.Del(context.Background(), "queue:"+queue).Err() })
 
-	producer := mqredis.NewProducer(mqredis.ProducerConfig{Addr: addr})
+	producer, err := mqredis.NewProducer(mqredis.ProducerConfig{Addr: addr})
+	if err != nil {
+		t.Fatalf("构造生产者失败: %v", err)
+	}
 	require.NoError(t, producer.Start(context.Background()), "redis producer 应启动成功")
 	t.Cleanup(func() { _ = producer.Shutdown(context.Background()) })
 
@@ -255,7 +258,7 @@ func TestTraceMQRedisProduceSmoke(t *testing.T) {
 
 	mqhelper.RegisterProducer("redis", func() (mq.IProducer, error) {
 		pc := config.Current().Producer.Redis
-		return mqredis.NewProducer(mqredis.ProducerConfig{Addr: pc.Addr, Password: pc.Password, DB: pc.DB}), nil
+		return mqredis.NewProducer(mqredis.ProducerConfig{Addr: pc.Addr, Password: pc.Password, DB: pc.DB})
 	})
 	t.Cleanup(func() { mqhelper.UnregisterProducerForTest("redis") }) // 复跑重注册即 panic 的防线
 

@@ -13,7 +13,7 @@ import (
 // IAuditLog 审计日志数据访问（连接经 DBName() 每调用获取——异步 writer
 // 攒批落库与查询面共用；连接不可达语义分工：Save 静默 nil——writer 丢批
 // 路径不 panic 不反压，运维证据由其取连接预检日志承担；List 返回错误——
-// 查询面把连接故障包装 3002 上报，不以 200 空列表掩盖）。
+// 查询面把连接故障包装 ecode.ErrorHandleFailed 上报，不以 200 空列表掩盖）。
 type IAuditLog interface {
 	// Save 批量写入审计日志（异步 writer 攒批后调用；连接不可达或空批次静默 nil）。
 	Save(ctx context.Context, entries []model.AuditLog) error
@@ -49,7 +49,7 @@ func (a *auditLog) Save(ctx context.Context, entries []model.AuditLog) error {
 func (a *auditLog) List(ctx context.Context, f filter.AuditLog, offset, limit int) ([]model.AuditLog, int64, error) {
 	db, err := a.conn()
 	if err != nil {
-		return nil, 0, err // 查询面语义：连接故障上报（service 包装 3002）
+		return nil, 0, err // 查询面语义：连接故障上报（service 包装 ecode.ErrorHandleFailed）
 	}
 
 	build := func(q *gorm.DB) *gorm.DB {

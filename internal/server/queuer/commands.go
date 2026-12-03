@@ -14,10 +14,14 @@ package queuer
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"github.com/gomooth/pkg/job"
+	"github.com/gomooth/xerror"
 
 	"server-api/internal/config"
 	"server-api/internal/global"
@@ -80,7 +84,9 @@ func runReplay(ctx context.Context, args map[string]string) error {
 		slog.WarnContext(ctx, "skip, get lock failed", "key", key, "err", err)
 		return nil
 	}
-	defer func() { _ = locker.UnLock(ctx, key) }()
+	// 解锁不得用已取消的命令 ctx（cmd.timeout 包裹后退出路径 ctx 已取消，
+	// 脚本调用失败即锁残留挡后续重放）——同 crontab 轮次教训先例
+	defer func() { _ = locker.UnLock(context.Background(), key) }()
 
 	switch target {
 	case "jobs":
@@ -129,21 +135,97 @@ func replayListener(ctx context.Context, idArg string) error {
 	return nil
 }
 
-// replayJob 按 JobName 从 registry 取当前 Run 闭包重触发一次。
+// replayLockerFn 锁获取注入缝（缺省 global.Locker；测试注入桩——
+// redislock 同实例本地重入，跨实例互斥语义归家族仓，本包只测分支逻辑）。
+var replayLockerFn = global.Locker
+
+// replayJob 按 JobName 从 registry 取当前 Run 闭包重触发一次：经 pkg
+// 包装链（日志/失败落库 failed_jobs/轮次 span）+ 与定时调度同键互斥
+// （jobTask:<name>——锁占用=调度器或另一重放在跑，fail-loud 报错而非
+// 静默，手动操作者须知没跑成）。
 func replayJob(ctx context.Context, name string) error {
 	if name == "" {
 		return fmt.Errorf("replay job needs name arg")
 	}
+
+	lk, err := replayLockerFn()
+	if err != nil {
+		return fmt.Errorf("replay job %q: locker unavailable: %w", name, err)
+	}
+	key := "jobTask:" + name
+	if err := lk.Lock(ctx, key); err != nil {
+		return fmt.Errorf("replay job %q: it is running on another instance (lock %s): %w", name, key, err)
+	}
+	// 解锁不得用已取消的命令 ctx（同上：防退出路径锁残留）
+	defer func() { _ = lk.UnLock(context.Background(), key) }()
+
 	for _, j := range registry.Jobs() {
 		if j.Name == name {
-			if err := j.Run(ctx); err != nil {
+			failed := make(chan error, 1)
+			saver := func(sctx context.Context, jobName string, in []string, err error) {
+				replayFailedSaver(name)(sctx, jobName, in, err)
+				select {
+				case failed <- err:
+				default:
+				}
+			}
+			wrapper := job.NewCronJobWrapper(
+				job.WrapWithLogger(global.Log),
+				job.WrapWithFailedSaver(saver),
+			)
+			wrapper.FromCommandJob(ctx, name, replayFuncJob{name: name, run: j.Run}).Run()
+			select {
+			case err := <-failed:
 				return fmt.Errorf("replay job %q: %w", name, err)
+			default:
 			}
 			slog.InfoContext(ctx, "replayed job", "name", name)
 			return nil
 		}
 	}
 	return fmt.Errorf("job %q not found in registry", name)
+}
+
+// replayFuncJob 将 registry 的 Run 函数适配为 job.ICommandJob（crontab
+// 同款形态；端口包互不 import，两处容忍不抽共享）。panic 本地 recover：
+// pkg 包装链的 failedSaver 在 panic 路径不可达（recover 抢先吞栈）——
+// 此处捕获转错误并补落库，失败闭环在 panic 类上闭合。
+type replayFuncJob struct {
+	name string
+	run  func(context.Context) error
+}
+
+func (f replayFuncJob) Run(ctx context.Context, _ ...string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = xerror.Errorf("replay job %q panic: %v", f.name, r)
+			replayFailedSaver(f.name)(ctx, f.name, nil, err)
+		}
+	}()
+	return f.run(ctx)
+}
+
+// replayFailedSaver 重放失败的落库闭包（JobName 绑真名；与 crontab
+// failedSaver 同语义——端口包互不 import，两处容忍，第三处出现再提取）。
+func replayFailedSaver(name string) func(ctx context.Context, jobName string, in []string, err error) {
+	return func(ctx context.Context, _ string, in []string, err error) {
+		ctx = context.WithoutCancel(ctx)
+		db, derr := global.Database().Get("platform")
+		if derr != nil {
+			slog.ErrorContext(ctx, "replay job failed saver get db failed", "err", derr)
+			return
+		}
+		argsBytes, _ := json.Marshal(in)
+		payloadBytes, _ := json.Marshal(xerror.ParsePayload(err))
+		if serr := failedstore.SaveJobFailure(ctx, db, failedstore.JobFailure{
+			Name:    name,
+			Args:    string(argsBytes),
+			Payload: string(payloadBytes),
+			Errors:  xerror.StackTrace(err),
+		}); serr != nil {
+			slog.ErrorContext(ctx, "replay job failed saver failed", "err", serr)
+		}
+	}
 }
 
 // runMark 标记失败记录已处理（compensated=true 记补偿态；target ∈

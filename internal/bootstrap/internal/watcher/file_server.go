@@ -11,16 +11,14 @@ import (
 )
 
 type server struct {
-	ctx      context.Context
 	filename string
 	f        func(ev fsnotify.Event) error
 
 	watcher *fsnotify.Watcher
 }
 
-func NewFileServer(ctx context.Context, filename string, cb func(ev fsnotify.Event) error) app.IApp {
+func NewFileServer(_ context.Context, filename string, cb func(ev fsnotify.Event) error) app.IApp {
 	return &server{
-		ctx:      ctx,
 		filename: filename,
 		f:        cb,
 	}
@@ -62,6 +60,9 @@ func (s *server) Start(_ context.Context) error {
 	// 监听配置文件所在目录而非文件本身：编辑器原子保存（rename/删除重建）会更换 inode，
 	// 文件级监听随之静默失效；目录监听 + 文件名过滤在所有平台都稳定
 	if err := s.watcher.Add(filepath.Dir(s.filename)); nil != err {
+		// 失败关停：Close 关闭事件通道、事件 goroutine 随之退出（Add
+		// 失败不残留监听资源）
+		_ = s.watcher.Close()
 		return err
 	}
 

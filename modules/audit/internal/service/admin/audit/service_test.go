@@ -78,7 +78,7 @@ func TestServiceList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), res.Total, "date-only 区间应含当日全部")
 
-	// 非法时间参数 → 3001 语义错误
+	// 非法时间参数 → 10001 语义错误
 	_, err = new(auditsvc.Service).List(context.Background(), &auditsvc.ListRequest{Page: 1, Start: "not-a-time"})
 	assert.Error(t, err)
 	_, err = new(auditsvc.Service).List(context.Background(), &auditsvc.ListRequest{Page: 1, End: "31-02-2026 25:00"})
@@ -86,7 +86,7 @@ func TestServiceList(t *testing.T) {
 }
 
 // TestServiceListPageBounds service 层：page 界限校验（深翻页防护）。
-// 越界（0/负/超上限/溢出字面量）→ 3001 语义错误，不再静默收敛首页；
+// 越界（0/负/超上限/溢出字面量）→ 10001 语义错误，不再静默收敛首页；
 // page_size 收敛语义不变（见 auditListMaxPageSize）。界限内（1 与上限值）
 // 合法。上限内偏移量 10000×100<2^31，乘法溢出随界限自然消除。
 func TestServiceListPageBounds(t *testing.T) {
@@ -110,7 +110,7 @@ func TestServiceListPageBounds(t *testing.T) {
 			if c.wantErr {
 				require.Error(t, err)
 				assert.True(t, xerror.IsXCode(err, ecode.ErrorBadRequest),
-					"page 越界应为 3001 语义错误，got %v", err)
+					"page 越界应为 10001 语义错误，got %v", err)
 				assert.Nil(t, res)
 				return
 			}
