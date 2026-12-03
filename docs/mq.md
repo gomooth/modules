@@ -15,17 +15,17 @@ retry/metrics/trace 等公开内核包——公共契约，变更需根仓发版
 ## 装配与裁剪
 
 - **消费引擎**由 `[consumer].engine` 决定（redis 默认），引擎名非法或地址未配置
-  启动报错不静默空转；
+  启动报错不静默空转（守护测试：`TestStartRejectsUnknownEngine`、`TestBuildUnknownEngine`、`TestRedisEngineWired`、`TestNonRedisEnginesNotWiredByDefault`）；
 - **生产引擎**由 `[producer].engine` 显式必填（无缺省——未配置即报错，防存量
-  kafka 部署静默切引擎）；
+  kafka 部署静默切引擎）（守护测试：`TestGetProducerNoEngine`、`TestGetProducerWithoutAddrs`）；
 - 引擎 wiring 全仓唯一集中地：`internal/server/queuer/engines.go`（消费与生产
   的注册表都在此）；
 - 失败落库（failed_listener）四引擎统一注入（平台 failedstore），模块消费
-  失败可查可重放（见下「失败闭环」）。
+  失败可查可重放（见下「失败闭环」）（守护测试：`TestFailedSaverForBindsJobName`、`TestSaveListenerFailureRoundtrip`、`TestSaveJobFailureRoundtrip`）。
 
 ### 引擎启用主路径：mooth 连带启用
 
-模板默认只接线 redis；用其他引擎新增消费者/生产者时经 mooth 脚手架自动连带启用：
+模板默认只接线 redis；用其他引擎新增消费者/生产者时经 mooth 脚手架自动连带启用（未守护——mooth 仓域行为）：
 
 ```bash
 mooth add-consumer order --topic order.created --engine kafka --kafka-group order-recorder
@@ -79,6 +79,8 @@ consumerConfig/producerConfig）：
 
 ## rabbitmq v1 语义
 
+（本节语义属驱动仓域（未守护）——模板侧仅接线与裁剪。）
+
 - 寻址：`dest` = queue 名，经默认交换机（direct 语义，declare 即隐式绑定
   routing key=queue 名）；自定义交换机经 `[consumer].rabbitmq.exchange` /
   `[producer].rabbitmq.exchange`；
@@ -99,10 +101,11 @@ consumerConfig/producerConfig）：
 ```
 
 - replay 的生产者**按 `[consumer].engine` 构造**（消费方在哪条总线就投回哪条，
-  与 `[producer].engine` 独立、两段不一致也不投错）；
+  与 `[producer].engine` 独立、两段不一致也不投错）（守护测试：`TestReplayListenerUsesConsumerEngine`、`TestReplayListenerRealProducer`）；
 - job 重放按 JobName 从 registry 取当前 Run 闭包重触发（**存量** failed_jobs
-  记录的 JobName 为常量 `crontab.funcJob` 的不可按名重放，只保增量）；
+  记录的 JobName 为常量 `crontab.funcJob` 的不可按名重放，只保增量）（守护测试：`TestReplayJobTriggersByName`、`TestFailedSaverForBindsJobName`）；
 - 不做自动重试/自动重放：毒消息防重放风暴，人工确认是前置（反目标）。
+  查询与人工处置命令族（守护测试：`TestListAndMarkListenerFailures`、`TestRunMarkJobs`、`TestRunMarkAndListBasic`）。
 
 ## 生产端使用（业务代码）
 
@@ -112,4 +115,4 @@ if err != nil { ... }
 err = pusher.Produce(ctx, "topic-name", []byte("message"))
 ```
 
-生命周期由 queuer 运行器 Shutdown 统一收口，业务方勿自管。
+懒构造单例与显式必填（守护测试：`TestGetProducerLazySingleton`）；生命周期由 queuer 运行器 Shutdown 统一收口，业务方勿自管（守护测试：`TestQueuerShutdownReleasesProducer`、`TestGetProducerAfterShutdown`）。

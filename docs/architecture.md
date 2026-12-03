@@ -68,7 +68,7 @@
 | 业务包（`modules/*/internal/**`） | 不依赖任何面 |
 | 装配层（cmd、modules 清单） | 各模块 `Module` 实例（`fwmod.IModule`，唯一豁免点） |
 
-以上由 `internal/archtest` 守护测试强制（基于直接 import 图）。
+以上由 `internal/archtest` 守护测试强制（基于直接 import 图）（守护测试：`TestPlatformNoModuleImport`、`TestCrossModuleOnlyFacade`、`TestBusinessNoFaceImport`、`TestFacesDoNotImportFaces`、`TestModuleUsageOnlyInManifest`、`TestServicePackagesIsolated`、`TestModuleRootProtocol`）——合成违例用例防守护空转见各 `TestCheck*Synthetic` 族。
 
 ## 分包与聚合判据
 
@@ -159,37 +159,39 @@ cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Re
     → global.Release（LIFO：模块释放钩子 + cache→redis→locker→db）
 ```
 
+启动链中信号触发与逆序 Shutdown 的运行形态语义（未守护）；`global.Release` 的幂等与 LIFO 顺序（守护测试：`TestRelease_Idempotent`、`TestRelease_LIFOOrder`、`TestRegisterRelease_AfterReleasePanics`）。
+
 **迁移所有权（分布式）**：表的所有者声明自己的 AutoMigrate——模块在
 `modules/<m>/migrate.go` 经 `registry.RegisterMigration` 登记（操作模型即 DDL
 权威，无迁移侧副本）；平台 store（failedstore/langstore）由 bootstrap 统一
 登记。`global.MigrateData` 在 `auto_migrate` 门控下按注册顺序统一执行。
 迁移经 `database.AutoMigrateWithComment` 走统一入口：MySQL 表注释、
 sqlite 跳注释、**禁建外键**（has-many 关联不落 FK 约束，仅存 id 软引用）、
-索引一律 gorm 自动命名（sqlite 索引名为库级全局，显式命名跨表撞名）。
+索引一律 gorm 自动命名（sqlite 索引名为库级全局，显式命名跨表撞名）（守护测试：`TestAccountMigrationRegisteredAndRunnable`、`TestMigrationRegistration`、`TestPlatformMigrateTablesConstant`、`TestAutoMigrateAddsOnUpdateForMySQL`、`TestAutoMigrateOnUpdateSqliteNoop`、`TestAutoMigrateSkipsForeignKey`、`TestModuleManifestMatchesTree`）。
 
-cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.timeout 可包裹超时）→ `global.Release`。
+cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.timeout 可包裹超时）→ `global.Release`（未守护）。
 
 ## 模块解剖与扩展点
 
 - **新增模块**：`mooth new-module <name> --faces user,admin,job`（独立仓 gomooth/mooth）；
-  生成整棵子树 + 重生成 `modules/modules.go` 清单——不改任何手写文件。
-- **新增面**：`mooth add-face <module> --face <f>`。
+  生成整棵子树 + 重生成 `modules/modules.go` 清单——不改任何手写文件（未守护——mooth 仓域行为）。
+- **新增面**：`mooth add-face <module> --face <f>`（未守护——mooth 仓域行为）。
 - **ecode 号段**：通用 3xxx/4xxx（4 位语义码）在 `shared/ecode`；模块码五位制
   10001–99999（模块序号×1000，如 account 11xxx、example 10xxx），声明在各模块 README 首行；
-  新模块由 mooth 扫描递增 13+ 起。
+  新模块由 mooth 扫描递增 13+ 起（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`、`TestScanCodeCountsDetectsDuplicate`、`TestSystemReadmeDeclaresEcodeSegment`）。
 - **会话隔离**：[server.user].session.db（默认 10）与 [server.admin].session.db（默认 11）——
-  同一用户两端登录互不顶号、注销不连坐。
+  同一用户两端登录互不顶号、注销不连坐（守护测试：`TestSessionStorePortIsolation`、`TestServerPortSplit`）。
 
 ## 全局组件访问
 
 | 组件 | 访问方式 | 禁用时行为 |
 |------|---------|-----------|
-| 配置 | `global.Config()`（原子读） | — |
+| 配置 | `global.Config()`（原子读） | —（守护测试：`TestSwapAtomicity`、`TestConcurrentSwapAndRead`） |
 | 日志 | `global.Log`（`*slog.Logger`） | — |
 | 环境 | `global.Env()` | — |
-| 数据库 | `global.Database().Get("platform")` | 返回未注册错误 |
-| Redis | `global.RedisClient()` | 返回 error |
-| 分布式锁 | `global.Locker()` | 返回 error |
-| 缓存 | `global.StringCacheManager()` | 返回 error |
-| 会话客户端 | `global.SessionStoreClient`（user DB10）/ `global.AdminSessionStoreClient`（DB11） | nil |
-| 释放钩子 | `global.RegisterRelease(fn)` / `global.Release(ctx)`（幂等，LIFO） | Release 后注册 panic |
+| 数据库 | `global.Database().Get("platform")` | 返回未注册错误（守护测试：`TestGetUnknownName`） |
+| Redis | `global.RedisClient()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
+| 分布式锁 | `global.Locker()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
+| 缓存 | `global.StringCacheManager()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
+| 会话客户端 | `global.SessionStoreClient`（user DB10）/ `global.AdminSessionStoreClient`（DB11） | nil——stateful 链对 nil 的明确错误见 `docs/notes.md`（守护测试：`TestStatefulStoresRedisDisabled`） |
+| 释放钩子 | `global.RegisterRelease(fn)` / `global.Release(ctx)`（幂等，LIFO） | Release 后注册 panic（守护测试：`TestRelease_Idempotent`、`TestRelease_LIFOOrder`、`TestRegisterRelease_AfterReleasePanics`） |

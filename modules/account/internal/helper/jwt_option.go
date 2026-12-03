@@ -1,15 +1,10 @@
 package helper
 
 import (
-	"log/slog"
 	"sync"
 	"time"
 
-	"github.com/gin-contrib/sessions"
-	"github.com/gin-contrib/sessions/memstore"
-	"github.com/gin-contrib/sessions/redis"
 	"github.com/gomooth/pkg/http/jwt"
-	"github.com/gomooth/pkg/http/middleware"
 
 	"server-api/internal/global"
 	"server-api/modules/account/internal/attr"
@@ -61,31 +56,6 @@ func JWTOption() *jwt.Option {
 		[]byte(global.Config().App.Secret),
 		attr.NewRole,
 	)
-}
-
-// SessionStore session 存储
-func SessionStore(opt middleware.SessionOption) sessions.Store {
-	if global.Config().Data.Redis.Enabled {
-		return sessionRedisStore(opt)
-	}
-
-	return memstore.NewStore([]byte(global.Config().App.Secret))
-}
-
-func sessionRedisStore(opt middleware.SessionOption) sessions.Store {
-	store, err := redis.NewStore(
-		int(opt.MaxAge.Minutes()), // 有效时间，分钟
-		"tcp",
-		global.Config().Data.Redis.Addr,
-		"", // username
-		global.Config().Data.Redis.Password,
-		[]byte(global.Config().App.Secret),
-	)
-	if nil != err {
-		slog.Error("session redis store failed", "err", err)
-	}
-
-	return store
 }
 
 // ResetSessionModeForTest 复位会话形态的启动期缓存（仅测试用：切换形态

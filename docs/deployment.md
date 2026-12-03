@@ -22,7 +22,7 @@ WorkingDirectory=/opt/server-api
 ExecStart=/opt/server-api/main -mode=all
 Restart=always
 RestartSec=3
-Environment="APP_ENV=prod"
+# 环境标识（prod/local/test）经配置 [app].env 设定——本模板不读 APP_ENV 环境变量
 
 [Install]
 WantedBy=multi-user.target
@@ -50,12 +50,12 @@ docker run -d --name server-api \
   server-api:latest
 ```
 
-- **首次运行前先 `cp storage/config/config.example.toml storage/config/config.toml`**——容器内 `-conf` 为显式路径，不触发缺省时的自动复制
+- **首次运行前先 `cp storage/config/config.example.toml storage/config/config.toml`**——容器内 `-conf` 为显式路径，不触发缺省时的自动复制（守护测试：`TestGetConfigFilenameExplicitMissingNoCopy`）
 - 配置文件挂载点为 `/app/config`（容器内 `ENV CONF=config/config.toml`；`ENV MODE` 可覆盖运行形态，如 `-e MODE=user`）
 - 容器以非 root 用户（uid 65530）运行：挂载目录需对该用户可读；写 sqlite/日志的目录需可写
 - 默认 sqlite 落容器内 `/app/storage/db`——需持久化则挂卷，或生产切 MySQL/PostgreSQL
 
-**简变体警告**：若使用「`COPY .dist/main`」形态的自写 Dockerfile（复制 `make build:linux` 产物），该产物为 **CGO_ENABLED=0** 构建——默认 sqlite 配置运行期报错（mattn 驱动 !cgo stub），仅在生产已切 MySQL/PostgreSQL 时可用；详见 `docs/notes.md`「make build:linux 产物 sqlite 不可用」。
+**简变体警告**：若使用「`COPY .dist/main`」形态的自写 Dockerfile（复制 `make build:linux` 产物），该产物为 **CGO_ENABLED=0** 构建——默认 sqlite 配置运行期报错（mattn 驱动 !cgo stub），仅在生产已切 MySQL/PostgreSQL 时可用；详见 `docs/notes.md`「make build:linux 产物 sqlite 不可用」（未守护）。
 
 ## 健康检查
 
@@ -67,9 +67,11 @@ curl http://localhost:8001/ping       # 管理端
 curl http://localhost:8002/ping       # 三方开放面
 ```
 
+探针族与就绪判定语义（守护测试：`TestPing`、`TestLiveness`、`TestRegisterProbes`、`TestDetermineOverallStatus_AllOK`、`TestDetermineOverallStatus_WithFail`、`TestReadiness_DBDisabled`、`TestCheckAllDBs_Disabled`）。
+
 ## 端口隔离与 URL 约定
 
-URL 形态 = `[<端口段>/]<模块段>/<资源>`：**模块段恒存在**（模块命名空间是归属与防撞边界）；端口段有无由各端口的**隔离模式**决定（`[server.<port>].isolation`，改后需重启——路由挂载是启动期动作，不参与热重载）：
+URL 形态 = `[<端口段>/]<模块段>/<资源>`：**模块段恒存在**（模块命名空间是归属与防撞边界）；端口段有无由各端口的**隔离模式**决定（`[server.<port>].isolation`，改后需重启——路由挂载是启动期动作，不参与热重载（未守护））（守护测试：`TestRoutePrefixFollowsIsolation`、`TestPrefixPathOverride`、`TestPrefixDomainOverride`、`TestPrefixUnknownPort`）：
 
 | 模式 | 取值 | URL 形态 | 部署拓扑 |
 |------|------|---------|---------|
@@ -84,7 +86,7 @@ location /user/     { proxy_pass http://127.0.0.1:8000; }   # 用户端
 location /openapi/  { proxy_pass http://127.0.0.1:8002; }   # 三方开放面（域名隔离时无需前缀分流）
 ```
 
-**模式统一切换**：改 `[server.<port>].isolation` 一个值 + 重启，该端口全部面原子迁移（前缀经 `shared/facepath` 助手求值，生成代码与手写面共用同一实现）。取值非法（非 `path`/`domain`）启动期报错。
+**模式统一切换**：改 `[server.<port>].isolation` 一个值 + 重启，该端口全部面原子迁移（前缀经 `shared/facepath` 助手求值，生成代码与手写面共用同一实现）。取值非法（非 `path`/`domain`）启动期报错（守护测试：`TestValidate_IsolationIllegalValue`、`TestIsolationPorts`、`TestServerIsolation`）。
 
 **模式切换检查单**（切换前逐项核对）：
 
@@ -108,9 +110,9 @@ location /openapi/  { proxy_pass http://127.0.0.1:8002; }   # 三方开放面（
 
 ### 跨实例机制（为什么成立）
 
-- **无状态会话（默认）**：access token 自包含（JWT），任一实例可独立验签；刷新与登出经共享 Redis 全局生效
-- **有状态会话**（`app.session_mode = "stateful"`）：会话存共享 Redis（按端口隔离键空间 user=DB10 / admin=DB11）——登录实例签发的凭证在其他实例同样可用，登出后所有实例立即可见
-- **种子与迁移**：每个实例启动都会执行，幂等设计允许多实例双跑
+- **无状态会话（默认）**：access token 自包含（JWT），任一实例可独立验签；刷新与登出经共享 Redis 全局生效（未守护——跨实例部署语义经冒烟实证，非仓内测试锚）
+- **有状态会话**（`app.session_mode = "stateful"`）：会话存共享 Redis（按端口隔离键空间 user=DB10 / admin=DB11（守护测试：`TestSessionStorePortIsolation`））——登录实例签发的凭证在其他实例同样可用，登出后所有实例立即可见（未守护——跨实例生效属部署拓扑）
+- **种子与迁移**：每个实例启动都会执行，幂等设计允许多实例双跑（守护测试：`TestAccountMigrationRegisteredAndRunnable`）——双跑幂等语义（未守护）
 
 ### 配置注意点
 

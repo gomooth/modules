@@ -3,11 +3,11 @@
 package httpserver
 
 import (
+	"fmt"
 	"log/slog"
-	"os"
-	"syscall"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gomooth/framework/app"
 	"github.com/gomooth/pkg/http/middleware"
 
 	"server-api/internal/global"
@@ -41,10 +41,11 @@ func Setup(r *gin.Engine, port string) {
 	}
 }
 
-// ReportStartError 上报端口运行期致命错误：经自发 SIGTERM 触发 app.Manager 的
-// 优雅关闭链路（逆序 Shutdown + global.Release），替代直接 log.Fatalf 杀进程
-// 。
+// ReportStartError 上报端口运行期致命错误：经 app.ReportFailure 触发 manager
+// 优雅关闭链路（逆序 Shutdown + global.Release），Run 返回该错误、进程非零
+// 退出——替代直接 log.Fatalf 杀进程（资源仍要释放）与旧自发 SIGTERM 形态
+// （退出码丢失、信号 handler 注册时序竞态）。
 func ReportStartError(name string, err error) {
 	slog.Error("port server runtime error, trigger graceful shutdown", "name", name, "err", err)
-	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	app.ReportFailure(fmt.Errorf("port %s runtime error: %w", name, err))
 }

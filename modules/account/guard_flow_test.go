@@ -163,7 +163,7 @@ func TestUserGuardFlow(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, resp2.StatusCode, "带 token 的登出应走通 UserGuard 链（RESTful DELETE → 204）")
 }
 
-// TestSessionModeFlow 会话形态与刷新流（终审测试欠账清偿）：stateless（默认）
+// TestSessionModeFlow 会话形态与刷新流（既有缺口补测）：stateless（默认）
 // 登录双 token → access 过 guard → 刷新一次性轮换 → 旧 refresh 重放 401；
 // 复位缓存切 stateful：登录响应无 refreshToken 字段、access 过滑动 guard。
 func TestSessionModeFlow(t *testing.T) {

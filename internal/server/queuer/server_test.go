@@ -177,3 +177,57 @@ func (f *fakeConsumeServerShell) HealthCheck(ctx context.Context) error {
 	return nil
 }
 func (f *fakeConsumeServerShell) Count() uint { return 0 }
+
+// TestQueuerShutdownStopsConsumeEngine queuer 关闭时停止消费引擎（非 skip
+// 路径：有本引擎消费者登记时，引擎 Shutdown 必须被调用收口——消费者连接
+// 不得悬空）。
+func TestQueuerShutdownStopsConsumeEngine(t *testing.T) {
+	t.Cleanup(func() {
+		mqhelper.UnregisterEngineForTest("test-stop-engine")
+		registry.ResetForTest()
+	})
+	// 登记本引擎消费者（驱动 Start 走非 skip 路径：引擎构造+Register+Start）
+	registry.RegisterConsumer(registry.Consumer{
+		Engine: "test-stop-engine",
+		Topic:  "test-stop-topic",
+		Handle: func(ctx context.Context, topic string, payload []byte) error { return nil },
+	})
+
+	shell := &fakeShutdownRecorder{shutdownCalled: make(chan struct{}, 1)}
+	mqhelper.RegisterEngine("test-stop-engine", func() (mq.IConsumeServer, error) {
+		return shell, nil
+	})
+
+	savedCE := config.Current().Consumer.Engine
+	config.Current().Consumer.Engine = "test-stop-engine"
+	t.Cleanup(func() { config.Current().Consumer.Engine = savedCE })
+
+	svr := New(context.Background())
+	require.NoError(t, svr.Start(context.Background()), "有消费者登记时引擎应正常启动")
+	require.NoError(t, svr.Shutdown(context.Background()))
+
+	select {
+	case <-shell.shutdownCalled:
+		// 引擎 Shutdown 被调用（消费者连接收口在链上）
+	default:
+		t.Fatal("queuer 关闭应停止消费引擎（engine Shutdown 被调用）")
+	}
+}
+
+// fakeShutdownRecorder 记录 Shutdown 调用的引擎壳（非 skip 路径）。
+type fakeShutdownRecorder struct {
+	shutdownCalled chan struct{}
+}
+
+func (f *fakeShutdownRecorder) Register(dest string, handler mq.IHandler, opts ...mq.RegisterOption) error {
+	return nil
+}
+func (f *fakeShutdownRecorder) Start(ctx context.Context) error { return nil }
+func (f *fakeShutdownRecorder) Shutdown(ctx context.Context) error {
+	f.shutdownCalled <- struct{}{}
+	return nil
+}
+func (f *fakeShutdownRecorder) HealthCheck(ctx context.Context) error {
+	return nil
+}
+func (f *fakeShutdownRecorder) Count() uint { return 1 }

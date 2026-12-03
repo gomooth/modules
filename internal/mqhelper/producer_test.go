@@ -62,6 +62,32 @@ func TestGetProducerAfterShutdown(t *testing.T) {
 	assert.Error(t, err, "关闭后应返回 error 而非复用已关闭实例")
 }
 
+// TestShutdownProducerIdempotent ShutdownProducer 幂等（重复关闭 no-op：
+// queuer 收口与进程释放链可能先后触发，第二次调用必须安全无错）。
+func TestShutdownProducerIdempotent(t *testing.T) {
+	t.Cleanup(func() { unregisterProducerForTest("test-idem") })
+	RegisterProducer("test-idem", func() (mq.IProducer, error) {
+		return &fakeProducer{id: 1}, nil
+	})
+
+	saved := global.Config().Producer.Engine
+	global.Config().Producer.Engine = "test-idem"
+	t.Cleanup(func() { global.Config().Producer.Engine = saved })
+
+	p, err := GetProducer()
+	require.NoError(t, err)
+	require.NotNil(t, p)
+
+	// 未 Start 的 Shutdown 返回值不作为断言对象（既有先例）
+	_ = ShutdownProducer(context.Background())
+	assert.NotPanics(t, func() {
+		assert.NoError(t, ShutdownProducer(context.Background()), "重复关闭应幂等 no-op（无错）")
+	}, "重复关闭不得 panic")
+
+	_, err = GetProducer()
+	assert.Error(t, err, "关闭后应返回 error 而非复用已关闭实例")
+}
+
 // fakeProducer 假生产者（计数构造次数以断言单例/独立语义）。
 // 带字段：空结构体指针会被 Go 统一化（共享 zerobase 地址），Same/NotSame 失真。
 type fakeProducer struct{ id int }

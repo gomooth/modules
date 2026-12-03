@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gomooth/pkg/http/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -48,13 +47,23 @@ func TestSessionStorePortIsolation(t *testing.T) {
 	assert.Error(t, userStore.Check(ctx, userID, token))
 }
 
-// TestSessionStoreFallbackNoRedis 验证 Redis 禁用时 gin-session 存储降级内存（不 panic）。
-func TestSessionStoreFallbackNoRedis(t *testing.T) {
-	saved := global.Config().Data.Redis.Enabled
-	global.Config().Data.Redis.Enabled = false
-	defer func() { global.Config().Data.Redis.Enabled = saved }()
+// TestStatefulStoresRedisDisabled stateful 会话链的 Redis 依赖锚：四个
+// store helper 在会话客户端未装配（Redis 未启用）时返回明确错误
+// ErrSessionRedisDisabled（错误码 4001 + 启用指引），fail-secure 无内存
+// 降级——「未启用时降级内存存储」的旧口径已随无调用的降级工厂退役。
+func TestStatefulStoresRedisDisabled(t *testing.T) {
+	savedUser, savedAdmin := global.SessionStoreClient, global.AdminSessionStoreClient
+	global.SessionStoreClient, global.AdminSessionStoreClient = nil, nil
+	t.Cleanup(func() {
+		global.SessionStoreClient, global.AdminSessionStoreClient = savedUser, savedAdmin
+	})
 
-	opt := middleware.SessionOption{MaxAge: 24 * time.Hour}
-	store := SessionStore(opt)
-	assert.NotNil(t, store, "Redis 禁用时应降级内存存储而非 panic")
+	_, err := AdminStatefulStore()
+	assert.ErrorIs(t, err, ErrSessionRedisDisabled)
+	_, err = UserStatefulStore()
+	assert.ErrorIs(t, err, ErrSessionRedisDisabled)
+	_, err = RefreshAdminStatefulStore()
+	assert.ErrorIs(t, err, ErrSessionRedisDisabled)
+	_, err = RefreshUserStatefulStore()
+	assert.ErrorIs(t, err, ErrSessionRedisDisabled)
 }

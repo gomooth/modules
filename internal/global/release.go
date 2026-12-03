@@ -59,6 +59,9 @@ func Release(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	if len(errs) == 0 {
+		slog.Info("platform resources released", "hooks", len(hooks))
+	}
 	return errors.Join(errs...)
 }
 

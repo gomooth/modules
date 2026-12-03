@@ -6,7 +6,7 @@
 
 ## 三道关卡（贯穿全程，无需操心）
 
-mooth v0.2.0 起每条生成命令自带防线，出错时报错直接给出可粘贴的处置命令：
+mooth v0.2.0 起每条生成命令自带防线，出错时报错直接给出可粘贴的处置命令（未守护——mooth 仓域行为，守护面只对拍本仓测试树）：
 
 | 关卡 | 时机 | 挡什么 |
 |------|------|--------|
@@ -27,7 +27,7 @@ clone ─→ cp config ─→ mooth doctor ─→ new-module ─→ gen-repo ─
    cp，不阻断）。装好 mooth 后的固定第一步。
 3. **建模块**：`mooth new-module <name> --faces user,admin`——生成整棵领域模块子树
    （面壳/模型/DAO/service/ecode 号段/单测范本）并重生成装配清单。HTTP 面壳自带受保护
-   路由组（挂 `account.Facade` 鉴权中间件），业务域 API 默认挂进去（fail-secure）。
+   路由组（挂 `account.Facade` 鉴权中间件），业务域 API 默认挂进去（fail-secure）（未守护——生成物落使用者仓）。
 4. **建数据层**：`mooth gen-repo -m <name> -d <db> -s schema.sql -t <table>`——从 SQL
    生成 model/dao/filter/attr/cache 五件套（cache 按旗标），migrate.go 自动登记表（decimal 等外部依赖自动
    补进 go.mod）。
@@ -54,7 +54,7 @@ model/dao 已在位，一次写完业务代码，不必生成 API 后再折返�
   `rabbitmq` 需 `--engine` 显式指定——mooth 连带启用接线（go get + engines.go 注册块 +
   tidy + 配置段），但 `[consumer].engine` / `[producer].engine` 的切换是部署决策，自行修改。
 - **公开路由**：gen-api 默认挂受保护组（鉴权中间件生效）；确需公开的域（如健康探针类）
-  加 `--public` 显式声明——绝不静默裸奔。
+  加 `--public` 显式声明——绝不静默裸奔（未守护——生成物落使用者仓）。
 - **改既有业务逻辑**：不用 mooth——直接编辑模块代码（脚手架只管生成与退役）。
 
 ## 极简 checklist
@@ -71,5 +71,5 @@ mooth remove-module order --dry-run                   # 退役预演（确认后
 ```
 
 非交互环境（CI/脚本/AI）调用一律加 `--no-interactive`——缺参直接报错并给出完整命令示例，
-不进交互表单。排障（安装 404 / 版本漂移 / 依赖缺失）见
+不进交互表单（未守护——mooth 仓域行为）。排障（安装 404 / 版本漂移 / 依赖缺失）见
 [INSTALL 故障排除](https://github.com/gomooth/mooth/blob/main/docs/INSTALL.md)。
