@@ -7,7 +7,6 @@ import (
 	"github.com/gomooth/utils/userutil"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
-	"github.com/zywaited/xcopy"
 
 	"server-api/modules/account/internal/dao"
 	"server-api/modules/account/internal/filter"
@@ -40,9 +39,9 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*Entity,
 		return nil, 0, err
 	}
 
-	var res []*Entity
-	if err := xcopy.Copy(&res, records); nil != err {
-		return nil, 0, xerror.WrapWithXCode(err, ecode.ErrorVOConverted)
+	res := make([]*Entity, 0, len(records))
+	for _, r := range records {
+		res = append(res, toEntity(r))
 	}
 
 	return res, total, nil
@@ -72,12 +71,7 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*Entity, error
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
 	}
 
-	var res Entity
-	if err := xcopy.Copy(&res, record); nil != err {
-		return nil, xerror.WrapWithXCode(err, ecode.ErrorVOConverted)
-	}
-
-	return &res, nil
+	return toEntity(&model.VWUser{User: record}), nil
 }
 
 func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*Entity, error) {
@@ -123,10 +117,30 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*Enti
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
 	}
 
-	var res Entity
-	if err := xcopy.Copy(&res, record); nil != err {
-		return nil, xerror.WrapWithXCode(err, ecode.ErrorVOConverted)
-	}
+	return toEntity(record), nil
+}
 
-	return &res, nil
+// toEntity 视图模型 → 响应实体。
+func toEntity(m *model.VWUser) *Entity {
+	e := &Entity{
+		ID:           m.ID,
+		CreatedTime:  m.CreatedAt.Format("2006-01-02 15:04:05"),
+		UpdatedTime:  m.UpdatedAt.Format("2006-01-02 15:04:05"),
+		CheckedGenre: m.CheckedGenre,
+		Account:      m.Account,
+		Nickname:     m.Nickname,
+		Gender:       uint8(m.Gender),
+		GenderText:   m.Gender.String(),
+		AvatarURL:    m.ShowAvatarURL(),
+		HasPassword:  m.HasPassword(),
+		State:        m.State,
+		StateText:    m.StateText(),
+		LastLoginIP:  m.LastLoginIP,
+		LastDriverNo: m.LastDriverNo,
+		Genres:       m.Genres(),
+	}
+	if m.LastLoginAt != nil {
+		e.LastLoginTime = m.LastLoginAt.Format("2006-01-02 15:04:05")
+	}
+	return e
 }

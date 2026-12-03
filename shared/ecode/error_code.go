@@ -8,7 +8,6 @@ import (
 
 var (
 	ErrorBadRequest     = xcode.NewWithHTTPStatus(3001, http.StatusBadRequest, "请求数据错误或不存在")
-	ErrorVOConverted    = xcode.NewWithHTTPStatus(3002, http.StatusBadRequest, "数据转换失败")
 	ErrorRequestData    = xcode.NewWithHTTPStatus(3003, http.StatusBadRequest, "请求数据错误")
 	ErrorSavedData      = xcode.NewWithMessage(3004, "数据保存失败")
 	ErrorRecordExist    = xcode.NewWithHTTPStatus(3005, http.StatusBadRequest, "数据已存在")

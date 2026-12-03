@@ -19,7 +19,6 @@ func TestHTTPStatusMapping(t *testing.T) {
 	}{
 		// 3xxx 请求/数据错误 → 400（客户端语义）
 		{"3001 ErrorBadRequest", ErrorBadRequest, http.StatusBadRequest},
-		{"3002 ErrorVOConverted", ErrorVOConverted, http.StatusBadRequest},
 		{"3003 ErrorRequestData", ErrorRequestData, http.StatusBadRequest},
 		{"3005 ErrorRecordExist", ErrorRecordExist, http.StatusBadRequest},
 		{"3009 ErrorFileInvalid", ErrorFileInvalid, http.StatusBadRequest},

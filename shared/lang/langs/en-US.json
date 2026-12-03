@@ -1,6 +1,5 @@
 {
   "3001": "Invalid request data or not found",
-  "3002": "Data conversion failed",
   "3003": "Invalid request data",
   "3004": "Failed to save data",
   "3005": "Record already exists",

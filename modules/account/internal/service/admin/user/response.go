@@ -11,13 +11,13 @@ type Entity struct {
 	Account       string `json:"account"`
 	Nickname      string `json:"nickname"`
 	Gender        uint8  `json:"gender"`
-	GenderText    string `json:"genderText" copy:"Gender.String"`
-	AvatarURL     string `json:"avatarUrl" copy:"ShowAvatarURL"`
+	GenderText    string `json:"genderText"`
+	AvatarURL     string `json:"avatarUrl"`
 	HasPassword   bool   `json:"hasPassword"`
 	State         int8   `json:"state"`
 	StateText     string `json:"stateText"`
-	LastLoginTime string `json:"lastLoginTime" copy:"LastLoginAt"`
-	LastLoginIP   string `json:"lastLoginIp" copy:"LastLoginIP"`
+	LastLoginTime string `json:"lastLoginTime"`
+	LastLoginIP   string `json:"lastLoginIp"`
 	LastDriverNo  string `json:"lastDriverNo"`
-	Genres        []int8 `json:"genres" copy:"Genres"`
+	Genres        []int8 `json:"genres"`
 }
