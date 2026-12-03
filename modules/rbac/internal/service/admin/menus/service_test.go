@@ -32,6 +32,9 @@ func seedMenus(t *testing.T) (m1, m11, m12, roleAID uint) {
 		db.Exec("DELETE FROM menus")
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 801")
 		db.Exec("DELETE FROM roles WHERE title = 'svc-menus-a'")
+		// 菜单树缓存键按版本号派生：删表不失效缓存，跨轮/跨进程会命中
+		// 旧树 JSON——清库同时 bump 版本（生产写路径同款失效语义）。
+		_ = core.InvalidatePermSet(context.Background())
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -131,10 +134,10 @@ func TestMenusOfUser(t *testing.T) {
 		super = &model.Role{Title: "super", State: 1, DataScope: attr.DataScopeAll}
 		require.NoError(t, dao.NewRole().Create(ctx, super))
 	}
-	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 1, super.ID))
-	t.Cleanup(func() { db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 1 AND role_id = ?", super.ID) })
+	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 802, super.ID))
+	t.Cleanup(func() { db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 802 AND role_id = ?", super.ID) })
 
-	menus, err = new(Service).MenusOfUser(ctx, 1)
+	menus, err = new(Service).MenusOfUser(ctx, 802)
 	require.NoError(t, err)
 	assert.True(t, len(menus) >= 2, "super 全量启用菜单（含未分配）")
 }

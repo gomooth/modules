@@ -6,7 +6,6 @@ import (
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
-	"github.com/zywaited/xcopy"
 
 	"server-api/modules/rbac/internal/core"
 	"server-api/modules/rbac/internal/dao"
@@ -163,25 +162,39 @@ func (s *Service) Profile(ctx context.Context, userID uint) (*ProfileEntity, err
 	return p, nil
 }
 
-// toEntity model → entity（xcopy）。
+// toEntity model → entity。
 func toEntity(r *model.Role) *entity {
-	out := new(entity)
-	if err := xcopy.Copy(out, r); err == nil {
-		return out
+	return &entity{
+		ID:          r.ID,
+		CreatedTime: r.CreatedAt.Format("2006-01-02 15:04:05"),
+		UpdatedTime: r.UpdatedAt.Format("2006-01-02 15:04:05"),
+		Title:       r.Title,
+		Remark:      r.Remark,
+		State:       r.State,
+		DataScope:   uint8(r.DataScope),
 	}
-	return &entity{Title: r.Title, Remark: r.Remark, State: r.State, DataScope: uint8(r.DataScope)}
 }
 
 func toRoleBrief(r *model.Role) *roleBrief {
-	out := new(roleBrief)
-	_ = xcopy.Copy(out, r)
-	return out
+	return &roleBrief{
+		ID:          r.ID,
+		CreatedTime: r.CreatedAt.Format("2006-01-02 15:04:05"),
+		UpdatedTime: r.UpdatedAt.Format("2006-01-02 15:04:05"),
+		Title:       r.Title,
+		State:       r.State,
+	}
 }
 
 func toPermBrief(p *model.Permission) *permBrief {
-	out := new(permBrief)
-	_ = xcopy.Copy(out, p)
-	return out
+	return &permBrief{
+		ID:          p.ID,
+		CreatedTime: p.CreatedAt.Format("2006-01-02 15:04:05"),
+		UpdatedTime: p.UpdatedAt.Format("2006-01-02 15:04:05"),
+		Type:        uint8(p.Type),
+		Title:       p.Title,
+		Method:      p.Method,
+		Path:        p.Path,
+	}
 }
 
 // uniqueIDs 去重保序（存在性校验按集合语义——请求重复 id 不误报不存在）。

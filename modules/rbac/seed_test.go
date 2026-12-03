@@ -21,7 +21,10 @@ func TestSeedSuperIdempotent(t *testing.T) {
 
 	cleanup := func() {
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 1")
-		db.Exec("DELETE FROM roles WHERE title = 'super'")
+		// super 是跨测试共享保留角色：仅当无任何绑定残留时才删——并行包
+		// 测试各自只清自己的绑定，最后清空绑定的一方顺带完成角色清理
+		// （无条件互删会竞态删掉对方断言依赖的行）。
+		db.Exec("DELETE FROM roles WHERE title = 'super' AND NOT EXISTS (SELECT 1 FROM rbac_user_roles WHERE role_id = roles.id)")
 	}
 	cleanup()
 	t.Cleanup(cleanup)
