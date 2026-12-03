@@ -1,8 +1,10 @@
 package modules
 
 import (
+	"os"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -43,4 +45,51 @@ func TestRegisterAllWiresRegistry(t *testing.T) {
 
 	// 启动钩子（account 管理员种子）
 	require.NotEmpty(t, registry.BootHooks(), "启动钩子应为非空（account 管理员种子）")
+}
+
+// TestMarketIndexMatchesTree 目录索引对拍哨兵：仓根 .mooth-index.toml
+// 的条目名集合与 modules/ 目录集合全等——索引与树任一侧漂移即红
+// （树有目录而索引无条目=漏登记；索引有条目而树无目录=索引幻觉；
+// 新增/删除模块须同步索引，与 mooth list-modules 的对拍口径一致）。
+func TestMarketIndexMatchesTree(t *testing.T) {
+	var idx struct {
+		Module []struct {
+			Name         string `toml:"name"`
+			Description  string `toml:"description"`
+			Version      string `toml:"version"`
+			EcodeSegment string `toml:"ecode_segment"`
+			Factory      bool   `toml:"factory"`
+		} `toml:"module"`
+	}
+	data, err := os.ReadFile("../.mooth-index.toml")
+	require.NoError(t, err, "读目录索引失败（仓根 .mooth-index.toml 须存在）")
+	md, err := toml.Decode(string(data), &idx)
+	require.NoError(t, err, "目录索引解析失败")
+	require.Empty(t, md.Undecoded(), "目录索引含未知键（严格解析防拼写漂移）")
+
+	indexed := map[string]bool{}
+	for _, m := range idx.Module {
+		indexed[m.Name] = true
+	}
+
+	entries, err := os.ReadDir(".")
+	require.NoError(t, err)
+	treeDirs := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() {
+			treeDirs[e.Name()] = true
+		}
+	}
+
+	for name := range treeDirs {
+		if !indexed[name] {
+			t.Errorf("modules/%s 目录未登记进 .mooth-index.toml（漏登记——补 [[module]] 条目）", name)
+		}
+	}
+	for name := range indexed {
+		if !treeDirs[name] {
+			t.Errorf("索引条目 %s 无对应 modules/ 目录（索引幻觉——修正条目或恢复目录）", name)
+		}
+	}
+	assert.Equal(t, len(treeDirs), len(idx.Module), "索引条目数与模块目录数应全等")
 }

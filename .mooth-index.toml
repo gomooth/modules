@@ -1,0 +1,42 @@
+# 市场模块目录索引（mooth list-modules 数据源；与 modules/ 树双向对拍
+# 防漂移——树有目录而索引无条目=漏登记，索引有条目而树无目录=索引幻觉，
+# 两种不一致 list-modules 与本仓哨兵测试均红）。
+# 字段：name/description/version/ecode_segment/factory；依赖面不复述
+# （唯一权威在各模块 .mooth-module，list 实时聚合）；ecode_segment 是
+# 目录展示层（码权威在模块 internal/ecode）；出厂件 factory=true
+# （随模板仓演进，非市场安装形态）；version 出厂件空串=随模板。
+
+[[module]]
+name = "account"
+description = "用户·角色·权限（登录/用户/权限，开箱必备）"
+version = ""
+ecode_segment = "11000-11999"
+factory = true
+
+[[module]]
+name = "audit"
+description = "操作审计（异步采集落库与管理端查询，模块化范本）"
+version = ""
+ecode_segment = "12000-12999"
+factory = true
+
+[[module]]
+name = "example"
+description = "示例模块（脚手架生成物范本：任务/命令/消费者全形态演示）"
+version = ""
+ecode_segment = "14000-14999"
+factory = true
+
+[[module]]
+name = "system"
+description = "系统域（服务器时间/版本信息等开放系统能力，无表纯查询）"
+version = ""
+ecode_segment = "13000-13999"
+factory = true
+
+[[module]]
+name = "rbac"
+description = "用户·角色·菜单·部门·数据权限（管理端成品，含自举命令）"
+version = "v0.1.0"
+ecode_segment = "101000-101999"
+factory = false

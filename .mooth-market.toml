@@ -5,6 +5,7 @@ baseline = "c257fe6d35767e0822bfc366c711058e58b482f0"
 overlay = [
     "README.md",
     "CLAUDE.md",
+    ".mooth-index.toml",        # 市场模块目录索引（list-modules 数据源+对拍哨兵）
     "modules/modules_test.go",  # 市场形态装配计数守护（含 rbac）
     "modules/rbac",             # 成品模块树
 ]
