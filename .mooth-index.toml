@@ -2,7 +2,7 @@
 # 防漂移——树有目录而索引无条目=漏登记，索引有条目而树无目录=索引幻觉，
 # 两种不一致 list-modules 与本仓哨兵测试均红）。
 # 字段：name/description/version/ecode_segment/factory；依赖面不复述
-# （唯一权威在各模块 .mooth-module，list 实时聚合）；ecode_segment 是
+# （唯一权威在各模块 .mooth-module.toml，list 实时聚合）；ecode_segment 是
 # 目录展示层（码权威在模块 internal/ecode）；出厂件 factory=true
 # （随模板仓演进，非市场安装形态）；version 出厂件空串=随模板。
 

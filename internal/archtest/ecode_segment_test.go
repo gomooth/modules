@@ -1,5 +1,5 @@
 // 号段结构守护：模块码位数分区纪律——5 位=自建模块（模序 10-99），
-// 6 位=市场安装模块（前 3 位模序 100-999，.mooth-module 安装标记为凭）。
+// 6 位=市场安装模块（前 3 位模序 100-999，标记文件为凭）。
 // 模序=码/1000 两种位数统一，且与所在模块 README 首部 `ecode: Nxxxx`
 // 声明段对拍。位数混入（自建用六位/市场用五位）、新码越段、声明漂移
 // （缺声明/多声明/格式错/段越界）即红。无 internal/ecode 目录的模块
@@ -23,7 +23,7 @@ var ecodeSegLineRe = regexp.MustCompile(`(?m)^\s*ecode:\s*(\d+)xxx\s*$`)
 
 // moothModuleMarker 市场安装模块的安装前置声明文件（安装器与守护共同
 // 的市场模块凭据——存在即市场形态）。
-const moothModuleMarker = ".mooth-module"
+const moothModuleMarker = ".mooth-module.toml"
 
 func TestModuleEcodeSegmentConsistency(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()
@@ -40,7 +40,7 @@ func TestModuleEcodeSegmentConsistency(t *testing.T) {
 }
 
 // checkEcodeSegments 号段纪律检查体（真实仓与合成树共用）：位数按
-// .mooth-module 存在性强分——无标记（自建）仅容 5 位（模序 10-99），
+// 标记文件存在性强分——无标记（自建）仅容 5 位（模序 10-99），
 // 有标记（市场安装）仅容 6 位（模序 100-999）；码前缀恒与 README
 // 声明段对拍。
 func checkEcodeSegments(root string) ([]string, int) {
@@ -96,7 +96,7 @@ func checkEcodeSegments(root string) ([]string, int) {
 	return vs, scanned
 }
 
-// isMarketModule 市场安装模块判定（模块根存在 .mooth-module 安装前置声明）。
+// isMarketModule 市场安装模块判定（模块根存在声明标记）。
 func isMarketModule(root, module string) bool {
 	_, err := os.Stat(filepath.Join(root, "modules", module, moothModuleMarker))
 	return err == nil

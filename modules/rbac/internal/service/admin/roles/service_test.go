@@ -3,11 +3,13 @@ package roles
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/global"
+	"server-api/modules/rbac/internal/attr"
 	"server-api/modules/rbac/internal/dao"
 	"server-api/modules/rbac/internal/model"
 	"server-api/testhelper"
@@ -164,4 +166,43 @@ func TestProfile(t *testing.T) {
 	p, err = new(Service).Profile(ctx, 601)
 	require.NoError(t, err)
 	assert.Empty(t, p.Roles)
+}
+
+// TestEntityConversion 转换函数行为固化（显式转换全字段清单，
+// 兜底转正不漏字段）。
+func TestEntityConversion(t *testing.T) {
+	ts := time.Date(2026, 12, 1, 10, 30, 0, 0, time.Local)
+	r := &model.Role{
+		ID: 7, Title: "运营", Remark: "备注x", State: 1,
+		DataScope: attr.DataScope(2), CreatedAt: ts, UpdatedAt: ts,
+	}
+
+	e := toEntity(r)
+	assert.Equal(t, uint(7), e.ID)
+	assert.Equal(t, "2026-12-01 10:30:00", e.CreatedTime)
+	assert.Equal(t, "2026-12-01 10:30:00", e.UpdatedTime)
+	assert.Equal(t, "运营", e.Title)
+	assert.Equal(t, "备注x", e.Remark)
+	assert.Equal(t, int8(1), e.State)
+	assert.Equal(t, uint8(2), e.DataScope)
+
+	rb := toRoleBrief(r)
+	assert.Equal(t, uint(7), rb.ID)
+	assert.Equal(t, "2026-12-01 10:30:00", rb.CreatedTime)
+	assert.Equal(t, "2026-12-01 10:30:00", rb.UpdatedTime)
+	assert.Equal(t, "运营", rb.Title)
+	assert.Equal(t, int8(1), rb.State)
+
+	p := &model.Permission{
+		ID: 9, Type: attr.PermissionType(1), Title: "用户列表",
+		Method: "GET", Path: "/users", CreatedAt: ts, UpdatedAt: ts,
+	}
+	pb := toPermBrief(p)
+	assert.Equal(t, uint(9), pb.ID)
+	assert.Equal(t, "2026-12-01 10:30:00", pb.CreatedTime)
+	assert.Equal(t, "2026-12-01 10:30:00", pb.UpdatedTime)
+	assert.Equal(t, uint8(1), pb.Type)
+	assert.Equal(t, "用户列表", pb.Title)
+	assert.Equal(t, "GET", pb.Method)
+	assert.Equal(t, "/users", pb.Path)
 }

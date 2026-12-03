@@ -29,7 +29,7 @@ func seedDepts(t *testing.T) (d1, d11, d111, d12 uint) {
 		&model.Menu{}, &model.RoleMenu{}, &model.Department{}, &model.UserDepartment{}, &model.RoleDepartment{},
 	))
 	cleanup := func() {
-		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (1, 851, 852)")
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (851, 852, 853)")
 		db.Exec("DELETE FROM user_departments WHERE user_id IN (851, 852)")
 		db.Exec("DELETE FROM role_departments WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'dept-svc-%')")
 		db.Exec("DELETE FROM departments WHERE title LIKE 'dept-svc-%'")
@@ -69,7 +69,7 @@ func ensureSuper(t *testing.T) {
 		super = &model.Role{Title: "super", State: 1, DataScope: attr.DataScopeAll}
 		require.NoError(t, dao.NewRole().Create(ctx, super))
 	}
-	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 1, super.ID))
+	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 853, super.ID))
 }
 
 // TestDeptCRUD 部门树 CRUD：树形列表/创建/修改/删除（无子部门才可删）。
@@ -80,7 +80,7 @@ func TestDeptCRUD(t *testing.T) {
 
 	// super 全树
 	ensureSuper(t)
-	tree, err := svc.Tree(ctx, 1)
+	tree, err := svc.Tree(ctx, 853)
 	require.NoError(t, err)
 	require.Len(t, tree, 1, "根=总部")
 	require.Len(t, tree[0].Children, 2)
@@ -177,7 +177,7 @@ func TestTreeScopeFiltered(t *testing.T) {
 
 	// super 全树
 	ensureSuper(t)
-	tree, err := svc.Tree(ctx, 1)
+	tree, err := svc.Tree(ctx, 853)
 	require.NoError(t, err)
 	require.Len(t, tree, 1)
 
