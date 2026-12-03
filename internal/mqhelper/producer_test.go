@@ -63,7 +63,7 @@ func TestGetProducerAfterShutdown(t *testing.T) {
 }
 
 // TestShutdownProducerIdempotent ShutdownProducer 幂等（重复关闭 no-op：
-// queuer 收口与进程释放链可能先后触发，第二次调用必须安全无错）。
+// 平台收尾重复触发时，第二次调用必须安全无错）。
 func TestShutdownProducerIdempotent(t *testing.T) {
 	t.Cleanup(func() { unregisterProducerForTest("test-idem") })
 	RegisterProducer("test-idem", func() (mq.IProducer, error) {
@@ -102,15 +102,38 @@ func (f *fakeProducer) ProduceBatch(ctx context.Context, dest string, messages [
 }
 
 // TestGetProducerNoEngine [producer].engine 显式必填
-// （空值不得静默回退任何默认引擎——防存量 kafka 部署静默切换）。
+// （空值与全空白不得静默回退任何默认引擎——防存量 kafka 部署静默切换）。
 func TestGetProducerNoEngine(t *testing.T) {
 	saved := global.Config().Producer.Engine
-	global.Config().Producer.Engine = ""
 	t.Cleanup(func() { global.Config().Producer.Engine = saved })
 
+	for _, raw := range []string{"", "   "} {
+		global.Config().Producer.Engine = raw
+		resetProducerForTest(t)
+		_, err := GetProducer()
+		assert.ErrorIs(t, err, ErrProducerNotConfigured, "引擎名 %q 不得回退任何缺省引擎", raw)
+	}
+}
+
+// TestGetProducerNormalizesEngineName 生产者引擎名忽略大小写与首尾空白，与消费侧同口径。
+func TestGetProducerNormalizesEngineName(t *testing.T) {
+	t.Cleanup(func() { unregisterProducerForTest("test-normalized") })
+	RegisterProducer("test-normalized", func() (mq.IProducer, error) {
+		return &fakeProducer{id: 1}, nil
+	})
+
+	saved := global.Config().Producer.Engine
+	global.Config().Producer.Engine = "  TEST-Normalized "
+	t.Cleanup(func() { global.Config().Producer.Engine = saved })
 	resetProducerForTest(t)
-	_, err := GetProducer()
-	assert.ErrorIs(t, err, ErrProducerNotConfigured, "engine 未配置应返回哨兵 ErrProducerNotConfigured")
+
+	p, err := GetProducer()
+	assert.NoError(t, err, "引擎名应忽略大小写与空白")
+	assert.NotNil(t, p)
+
+	ep, err := EngineProducer(" TEST-Normalized ")
+	assert.NoError(t, err, "按引擎名构造同样应归一")
+	assert.NotNil(t, ep)
 }
 
 // TestGetProducerLazySingleton 业务生产者懒构造单例。
@@ -190,7 +213,7 @@ func TestRedisProduceSmoke(t *testing.T) {
 	t.Cleanup(func() { unregisterProducerForTest("redis") })
 	RegisterProducer("redis", func() (mq.IProducer, error) {
 		pc := global.Config().Producer.Redis
-		return mqredis.NewProducer(mqredis.ProducerConfig{Addr: pc.Addr, Password: pc.Password, DB: pc.DB}), nil
+		return mqredis.NewProducer(mqredis.ProducerConfig{Addr: pc.Addr, Password: pc.Password, DB: pc.DB})
 	})
 
 	savedEngine := global.Config().Producer.Engine

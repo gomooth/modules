@@ -5,11 +5,18 @@
 package mqhelper
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/gomooth/mq"
 	"github.com/gomooth/xerror"
 )
+
+// NormalizeEngine 归一引擎名（去首尾空白、转小写）。
+// 空值原样返回——是否回退缺省引擎由调用方决定。
+func NormalizeEngine(engine string) string {
+	return strings.ToLower(strings.TrimSpace(engine))
+}
 
 // EngineFactory 引擎构造工厂（闭包绑定配置，返回可启动的消费服务）。
 type EngineFactory func() (mq.IConsumeServer, error)
@@ -37,6 +44,15 @@ func UnregisterEngineForTest(name string) {
 	engineMu.Lock()
 	defer engineMu.Unlock()
 	delete(engineRegistry, name)
+}
+
+// HasEngine 查询引擎是否已注册（零构造——启动期合法性校验用，避免
+// 「校验即构造」弃置实例）。
+func HasEngine(name string) bool {
+	engineMu.RLock()
+	defer engineMu.RUnlock()
+	_, ok := engineRegistry[name]
+	return ok
 }
 
 // BuildEngine 按引擎名构造消费服务（未注册返回 error，不静默空转）。

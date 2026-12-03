@@ -29,6 +29,11 @@ var (
 	_locker       locker.ILocker
 	_cacheManager *cache.Cache[string]
 
+	// _cacheRedisClient 缓存存储 redis 连接（[data.cache].redis——与主 Redis
+	// 可分库部署）：需与缓存键空间对齐的消费者（tag 键族扫删等）经
+	// CacheRedisClient() 取此实例，而非 RedisClient()
+	_cacheRedisClient *redis.Client
+
 	// SessionStoreClient 用户端会话客户端（Redis DB 10）
 	SessionStoreClient *redis.Client
 	// AdminSessionStoreClient 管理端会话客户端（Redis DB 11）——
@@ -47,6 +52,17 @@ func RedisClient() (*redis.Client, error) {
 	}
 
 	return _redisClient, nil
+}
+
+// CacheRedisClient 缓存存储 redis 实例（[data.cache].redis 连接——缓存键
+// 空间/tag 键所在库，与主 Redis 可分库）：需与缓存键空间对齐的消费者使用；
+// 缓存未启用或非 redis 引擎时返回错误。
+func CacheRedisClient() (*redis.Client, error) {
+	if _cacheRedisClient == nil {
+		return nil, xerror.New("cache redis client is disabled")
+	}
+
+	return _cacheRedisClient, nil
 }
 
 // Locker 分布式锁
@@ -228,7 +244,6 @@ func initCache() error {
 
 	// 获得不同驱动的存储
 	var stored store.StoreInterface
-	var cacheClient *redis.Client
 	switch config.Current().Data.Cache.Engine {
 	case "redis":
 		cnf := config.Current().Data.Cache.Redis
@@ -236,7 +251,7 @@ func initCache() error {
 			return xerror.New("cache redis config not exist")
 		}
 
-		cacheClient = redis.NewClient(&redis.Options{
+		_cacheRedisClient = redis.NewClient(&redis.Options{
 			Addr:     cnf.Addr,
 			Password: cnf.Password,
 			DB:       cnf.DB,
@@ -244,25 +259,25 @@ func initCache() error {
 		// redis span 追踪 hook（trace 延后清理：cache client 与主库同待遇；
 		// Trace 未启用或 RedisSpan 关闭时 RedisHook 返回 nil——判空防 AddHook(nil) panic）
 		if h := telemetry.RedisHook(); h != nil {
-			cacheClient.AddHook(h)
+			_cacheRedisClient.AddHook(h)
 		}
-		if err := cacheClient.Ping(context.Background()).Err(); nil != err {
+		if err := _cacheRedisClient.Ping(context.Background()).Err(); nil != err {
 			return xerror.Wrap(err, "cache redis connect failed")
 		}
 
 		stored = redisstore.NewRedis(
-			cacheClient,
+			_cacheRedisClient,
 			store.WithExpiration(15*time.Minute), // 默认缓存15分钟，防止缓存默认永存
 		)
 	default:
-		return xerror.New("cache drive not support")
+		return xerror.New("cache engine not supported (set [data.cache].engine, currently redis)")
 	}
 
 	cacheManager := cache.New[string](stored)
 	_cacheManager = cacheManager
 	RegisterRelease(func(ctx context.Context) error {
-		if cacheClient != nil {
-			return cacheClient.Close()
+		if _cacheRedisClient != nil {
+			return _cacheRedisClient.Close()
 		}
 		return nil
 	})
@@ -290,7 +305,7 @@ func initLocker() error {
 			DB:       cnf.DB,
 		})
 	default:
-		return xerror.New("locker drive not support")
+		return xerror.New("locker engine not supported (set [data.locker].engine, currently redis)")
 	}
 	if nil != err {
 		return err

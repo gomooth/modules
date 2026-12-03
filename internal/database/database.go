@@ -84,7 +84,8 @@ func CloseAll() error {
 		delete(dbs, name)
 	}
 	if len(errs) > 0 {
-		return errs[0]
+		// 聚合全部连接关闭错误（只回首条会静默丢弃其余失败连接的排障线索）
+		return errors.Join(errs...)
 	}
 	return nil
 }
@@ -103,34 +104,78 @@ func (manager) Unregister(name string) error             { return Unregister(nam
 func (manager) List() []string                           { return List() }
 func (manager) CloseAll() error                          { return CloseAll() }
 
-// AutoMigrateWithComment AutoMigrate 并设置表注释（MySQL COMMENT）。
-// sqlite 等不支持 COMMENT 表选项的驱动经 Dialector 判定自动跳过注释。
+// AutoMigrateWithComment 按方言落表注释与时间列补丁：MySQL 建表语句带
+// COMMENT 表选项 + 时间列 DDL 补丁；PostgreSQL 建表后 COMMENT ON TABLE +
+// 自增序列对齐 + updated_at 触发器，列注释由驱动原生发出；其余驱动只建表。
+// 三种数据库统一把空表的自增起点抬到 2（id 1 保留给种子管理员；非空表不动，
+// 存量库 id 1 被占用的告警由种子链路负责）。
 // 迁移期禁用关联外键创建（模板规则：禁止外键约束，引用外部表 id 做软约束）——
 // 模型 has-many tag 不再让迁移器生成 FOREIGN KEY；连接层 Config 由共享包
 // dbutil 构造、未暴露该开关，故在统一迁移入口复制实例覆盖（只影响迁移会话）。
 func AutoMigrateWithComment(db *gorm.DB, model any, comment string) error {
 	mdb := withMigrating(db)
-	if db.Dialector != nil && db.Dialector.Name() == "sqlite" {
-		return mdb.AutoMigrate(model)
-	}
-	if err := mdb.Set("gorm:table_options", fmt.Sprintf("COMMENT='%s'", comment)).AutoMigrate(model); err != nil {
-		return err
+	switch dialectName(mdb) {
+	case "mysql":
+		if err := mdb.Set("gorm:table_options", fmt.Sprintf("COMMENT='%s'", comment)).AutoMigrate(model); err != nil {
+			return err
+		}
+		if err := reserveAutoIncrementMySQL(mdb, model); err != nil {
+			return err
+		}
+	case "postgres":
+		if err := mdb.AutoMigrate(model); err != nil {
+			return err
+		}
+		if err := commentTablePostgreSQL(mdb, model, comment); err != nil {
+			return err
+		}
+		if err := alignSequencePostgreSQL(mdb, model); err != nil {
+			return err
+		}
+	default:
+		if err := mdb.AutoMigrate(model); err != nil {
+			return err
+		}
+		if dialectName(mdb) == "sqlite" {
+			if err := reserveAutoIncrementSQLite(mdb, model); err != nil {
+				return err
+			}
+		}
 	}
 	return patchTimeColumns(mdb, model)
 }
 
 // patchTimeColumns 时间列的驱动差异补丁分派：按 DB 系拆文件管理——
-// MySQL 系在 migrate_mysql.go；PG 系（openGauss/Kingbase 等，ON UPDATE
-// 等价物为 function+trigger）接入时新增 migrate_pg.go 并在此登记；
+// MySQL 系在 migrate_mysql.go；PostgreSQL 系在 migrate_pg.go；
 // 未适配驱动跳过（gorm 应用层对 UpdatedAt 的自动维护跨驱动恒生效，
 // DDL 层补丁仅为非 gorm 写入的锦上添花）。
 func patchTimeColumns(db *gorm.DB, model any) error {
-	switch db.Dialector.Name() {
+	switch dialectName(db) {
 	case "mysql":
 		return patchTimeColumnsMySQL(db, model)
+	case "postgres":
+		return patchTimeColumnsPostgreSQL(db, model)
 	default:
 		return nil
 	}
+}
+
+// dialectName 安全读取连接的方言名（db 或 Dialector 为 nil 时返回空串）。
+func dialectName(db *gorm.DB) string {
+	if db == nil || db.Dialector == nil {
+		return ""
+	}
+	return db.Dialector.Name()
+}
+
+// AlignSequence 方言感知的自增主键序列对齐入口：PostgreSQL 上把自增主键序列
+// 对齐到「当前最大 id + 1」（空表复位到 2，id 1 保留），MySQL/sqlite 等其余方言无操作。
+// 供显式主键写入方（如种子数据落库）在写入后调用，防止后续自增插入撞主键。
+func AlignSequence(db *gorm.DB, model any) error {
+	if dialectName(db) != "postgres" {
+		return nil
+	}
+	return alignSequencePostgreSQL(db, model)
 }
 
 // withMigrating 复制 db 实例并开启迁移期开关（不改动原实例的共享 Config）。

@@ -40,6 +40,7 @@ func NewUserLoginLog() IUserLoginLog {
 	)
 
 	return &userLoginLog{
+		db:       db,
 		dao:      dao,
 		searcher: searcher,
 	}

@@ -41,10 +41,8 @@ func TestModuleRegisteredViaManifest(t *testing.T) {
 	assert.True(t, hasRbac, "RegisterAll 后应含 /admin/rbac 路由（清单缺失回归）")
 
 	// 守卫/登录闸注入位
-	_, roleInjected := registry.AdminRoleCheck()
-	assert.True(t, roleInjected, "守卫角色段注入位应就位")
-	_, gateInjected := registry.AdminLoginGate()
-	assert.True(t, gateInjected, "登录闸注入位应就位")
+	assert.True(t, len(registry.AdminRoleChecks()) > 0, "守卫角色段注入位应就位")
+	assert.True(t, len(registry.AdminLoginGates()) > 0, "登录闸注入位应就位")
 
 	// 迁移登记非空
 	assert.NotEmpty(t, registry.Migrations(), "迁移登记应就位")

@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -135,4 +136,35 @@ func TestCORSNonProdAllowsAll(t *testing.T) {
 	resp := doCORSRequest(t, newCORSTestEngine(), http.MethodGet, corsTestEvilOrigin)
 	assert.Equal(t, corsTestEvilOrigin, resp.Header.Get("Access-Control-Allow-Origin"),
 		"非 prod 环境应全放行：任意 origin 回写 ACAO")
+}
+
+// TestCORSUnrecognizedEnvRejectsCrossOrigin 环境标识未识别的取值（拼错、
+// 未配置）按生产形态处理：名单外 origin 不回写 ACAO，名单内 origin 照常回写。
+func TestCORSUnrecognizedEnvRejectsCrossOrigin(t *testing.T) {
+	for _, env := range []string{"dev", ""} {
+		t.Run(fmt.Sprintf("env=%q", env), func(t *testing.T) {
+			setupCORSBootTest(t, env, []string{corsTestAllowedOrigin})
+
+			resp := doCORSRequest(t, newCORSTestEngine(), http.MethodGet, corsTestEvilOrigin)
+			assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"),
+				"未识别取值应按生产形态处理：名单外 origin 不回写 ACAO")
+
+			resp = doCORSRequest(t, newCORSTestEngine(), http.MethodOptions, corsTestAllowedOrigin)
+			assert.Equal(t, corsTestAllowedOrigin, resp.Header.Get("Access-Control-Allow-Origin"),
+				"名单内 origin 照常回写 ACAO")
+		})
+	}
+}
+
+// TestOriginMatcherCacheBounded 缓存容量有界（满则全清重建）：机制保证
+// 而非依赖配置变体数量——热更反复换 origins 不会无界增长。
+func TestOriginMatcherCacheBounded(t *testing.T) {
+	for i := 0; i < originMatcherCacheCap+8; i++ {
+		cachedOriginMatcher([]string{fmt.Sprintf("o%d.example.com", i)})
+	}
+
+	originMatcherMu.RLock()
+	size := len(originMatcherCache)
+	originMatcherMu.RUnlock()
+	assert.LessOrEqual(t, size, originMatcherCacheCap, "缓存条目应有界（满则全清重建）")
 }

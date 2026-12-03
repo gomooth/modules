@@ -1,8 +1,7 @@
 // facade 替身缝范本：包级 account.Facade var 即测试替身换点，
-// 换入 stub 后 runCommon 不触 DB。内部测试包（package example）：runCommon 为
-// 包内私有符号，外部测试包（example_test）不可见，故单独立文件而非并入
-// example_test.go。
-package example
+// 换入 stub 后 runCommon 不触 DB。内部测试包（package core）：runCommon 为
+// 包内私有符号，外部测试包不可见，故随业务体落 internal/core 独立成文件。
+package core
 
 import (
 	"context"

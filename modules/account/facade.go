@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/gin-gonic/gin"
 	fwmod "github.com/gomooth/framework/module"
@@ -20,10 +21,10 @@ type IFacade interface {
 	fwmod.IFacade // 家族封印基座
 
 	// —— 鉴权组合件工厂（跨模块受保护路由开箱即用）——
-	UserGuard() []gin.HandlerFunc                           // 用户端链：RESTFul+JWT(单端,DB10)+RoleUser+审计身份
-	AdminGuard() []gin.HandlerFunc                          // 管理端链：RESTFul+JWT(多地,DB11)+角色段(默认 RoleSuper，可经 registry 注入反转)+审计身份
-	OpenapiAuth() []gin.HandlerFunc                         // 开放面完整链：SignDebug+AppID+时间窗+状态+签名
-	OpenapiAuthWithoutSign() []gin.HandlerFunc              // 开放面轻链：SignDebug+AppID+状态（凭证类端点）
+	UserGuard() []gin.HandlerFunc                           // 用户端链：受保护标记+RESTFul+JWT(单端,DB10)+RoleUser+审计身份+HTTP缓存(按配置)
+	AdminGuard() []gin.HandlerFunc                          // 管理端链：受保护标记+RESTFul+JWT(多地,DB11)+角色段(默认 RoleSuper，可经 registry 注入反转)+审计身份+HTTP缓存(按配置)
+	OpenapiAuth() []gin.HandlerFunc                         // 开放面完整链：受保护标记+SignDebug+AppID+时间窗+状态+签名+HTTP缓存(按配置)
+	OpenapiAuthWithoutSign() []gin.HandlerFunc              // 开放面轻链：受保护标记+SignDebug+AppID+状态（凭证类端点）
 	ParseOpenAPP(ctx context.Context) (OpenAPPBrief, error) // 上下文解析三方应用（剥密钥）
 
 	// NOTE: 新增跨模块只读出口加在此处之前
@@ -91,14 +92,19 @@ func (f *facade) UserBriefs(ctx context.Context, ids ...int64) ([]UserBrief, err
 }
 
 // HasAnyRole 判断用户是否持有任一角色（角色名为 "user"/"super"）。
+// 未知角色名按无匹配处理（fail-secure：不折叠为 user——曾把任意名字折叠
+// 成 RoleUser，调用方问「有无 editor 角色」实答「有无 user 角色」的
+// fail-open 陷阱；跨模块消费方传自定义角色名时语义反转，行为变更）。
 func (f *facade) HasAnyRole(ctx context.Context, userID int64, roles ...string) (bool, error) {
 	genres := make([]uint8, 0, len(roles))
 	for _, r := range roles {
 		switch r {
 		case "super":
 			genres = append(genres, uint8(attr.RoleSuper))
-		default:
+		case "user":
 			genres = append(genres, uint8(attr.RoleUser))
+		default:
+			slog.WarnContext(ctx, "HasAnyRole: unknown role name treated as no-match", "role", r)
 		}
 	}
 	if len(genres) == 0 {

@@ -1,0 +1,45 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"server-api/internal/config"
+	"server-api/internal/global"
+	"server-api/internal/registry"
+	"server-api/internal/telemetry"
+)
+
+// TestBootFailureReleases 启动中段失败（迁移后钩子段）必须走资源释放：
+// 与 Command 失败路径对称（OTLP 缓冲 span flush、DB/Redis 释放），而非
+// 直接返回由进程退出兜底。释放发生的可观测判据：released 标志置位后
+// RegisterRelease 触发生命周期倒置 panic（release.go 守护语义复用）。
+func TestBootFailureReleases(t *testing.T) {
+	// 复位全局态 + 重建 trace provider（command_test 同款清理：本用例的
+	// Release 链会 Shutdown TestMain 装配的 provider，后续用例的 span
+	// 断言依赖 recording——Enabled 内存态置回后 Init 重建）
+	t.Cleanup(func() {
+		global.ResetForTest()
+		registry.ResetForTest()
+		config.Current().App.Trace = config.Trace{Enabled: true, SampleRatio: 1}
+		if err := telemetry.Init(); err != nil {
+			t.Errorf("用例后重建 trace provider 失败（后续 span 断言将失效）: %v", err)
+		}
+	})
+
+	registry.RegisterBootHook(func(ctx context.Context) error {
+		return errors.New("boot hook boom")
+	})
+
+	err := Boot(Param{})
+	require.Error(t, err, "失败钩子应使 Boot 返回错误")
+	assert.Contains(t, err.Error(), "boot hook")
+
+	assert.Panics(t, func() {
+		global.RegisterRelease(func(ctx context.Context) error { return nil })
+	}, "失败路径应已执行 Release（released 置位，后续注册触发倒置守护）")
+}

@@ -1,4 +1,7 @@
 [server]
+# 请求体上限（字节，三端口共用）：<=0 取 10MiB；每次请求读取，热重载即时生效。
+# 超限返回 413；分块上传每块各受此限
+max_body_bytes = 10485760
     # 静态资源（端口共享：上传域名与目录）
     [server.resource]
     # 资源域名
@@ -15,20 +18,30 @@
     # isolation = "path"
     # 服务域名
     host = ""
-        # HTTP 缓存
+        # HTTP 缓存（缺省关；开启需重启）。规则是白名单：不列 = 不缓存；path 是路由模板（目录隔离下含端口段、域名隔离下不含），
+        # 精确或 path+"/" 前缀命中，多条命中取后配置者。缺省规则缓存受保护路由（鉴权之后、键含用户）；
+        # 用户端/管理端公开路由须显式 scope = "public"（匿名缓存；开放面不支持），指向受保护路由的 public 规则不生效并告警
         [server.user.cache]
         enabled = false
         addr    = "127.0.0.1:6379"
         auth    = ""
         db      = 4
+        default_ttl = 300   # 规则未写 ttl 时的缓存时长（秒）；<=0 取依赖包默认
+        # 规则示例（按需启用）：
+        # [[server.user.cache.rules]]
+        # path = "/user/account/users/:id"   # 路由模板（gin FullPath）
+        # ttl = 60                           # 可省：缓存时长（秒），<=0 取 default_ttl
+        # by_user = true                     # 缺省 true：按用户维度；false = 已登录用户间共享
+        # skip_query = ["v", "_t"]           # 可省：不计入缓存键的查询参数
+        # scope = "public"                   # 可省：公开（无鉴权）路由的匿名缓存，仅用户端/管理端
         # 会话 Redis DB（与其他端口隔离：同一用户两端登录互不顶号、注销不连坐）
         [server.user.session]
         db = 10
         # CORS 跨域白名单（prod 未配置=拒绝跨域并告警；local 全放行）
         [server.user.cors]
         origins = []
-        # 登录限流（防爆破；enabled 缺省=开，显式 false 才关；内存令牌桶零 Redis 依赖，
-        # 多实例各自计数；精确全局限流需 Redis 后续扩展）
+        # 登录限流（防爆破；enabled 缺省=开，显式 false 才关；Redis 启用→多实例
+        # 共享精确计数（键前缀分端口），未启用→内存令牌桶单实例计数）
         [server.user.rate_limit]
         ip_per_minute = 10
         account_per_minute = 5
@@ -39,11 +52,13 @@
     # 端口隔离模式（语义同 [server.user].isolation；缺省 path）
     # isolation = "path"
     host = ""
+        # HTTP 缓存（语义同 [server.user.cache]）
         [server.admin.cache]
         enabled = false
         addr    = "127.0.0.1:6379"
         auth    = ""
         db      = 4
+        default_ttl = 300
         # 会话 Redis DB（与用户端隔离，默认 11）
         [server.admin.session]
         db = 11
@@ -74,19 +89,29 @@
     sign_debug_app_id = "sign-debugger"
     # 调试用 AppSecret，仅在 sign_debug_enabled=true 时生效
     sign_debug_secret = "sign-debugger-secret"
-        # OpenAPI HTTP 缓存
+        # 开放面幂等键（三方重复投递/网络重试防护：同键同指纹窗口内回放首个
+        # 响应，异指纹 409；仅 POST/PUT/DELETE；需 Redis）
+        # enabled 缺省关、显式开（每请求读，热更）；window 为判重窗口（秒，
+        # 挂载期定值，<=0 取 86400）；Redis 未启用不挂载
+        [server.openapi.idempotency]
+        enabled = false
+        window_seconds = 86400
+        # HTTP 缓存（语义同 [server.user.cache]；规则的用户维度即应用维度——键含已验签应用的 AppID，
+        # 不支持 by_user = false 或 scope = "public"；缺省关、显式开）
         [server.openapi.cache]
         enabled = false
         addr    = "127.0.0.1:6379"
         auth    = ""
         db      = 4
+        default_ttl = 900
 
 [app]
 # 服务标识
 id = "server-api"
 # 服务名
 name = "应用名"
-# app 环境
+# app 环境（大小写不敏感）：prod/production=生产；local/localhost=本地；test/qa=测试
+# 其他取值与未配置一律按生产环境处理并告警（出厂密钥未更换则启动报错）
 env = "local"
 # 是否自动删除样例文件
 clear_example_file = false
@@ -97,8 +122,14 @@ watch_config_enabled = false
 # pprof 调试服务（默认关闭；开启后 127.0.0.1:6060 提供 /debug/pprof/ 与 goroutineleak 诊断）
 pprof_enabled = false
 pprof_addr = "127.0.0.1:6060"
+# 分布式 ID 生成器机器 ID（0-1023；单进程形态缺省 0 即合法；多实例部署须各配
+# 不同值——同 ID 双实例序列独立必撞 ID；越界启动报错）
+# idgen_worker_id = 0
 # 会话形态（改后需重启）：stateless=无状态 access+refresh token 双轨（默认）；stateful=有状态滑动过期（redis 会话键顺延）
 session_mode = "stateless"
+# 无状态 access 令牌寿命（秒）：未配置或 <=0 取 1800（30 分钟）。登出只吊销刷新凭证，
+# 已签发的 access 在到期前仍可通过验签——残留窗口上限即此值加验签宽限（30 秒）；改后需重启（不参与热重载）
+access_token_ttl = 1800
 # 密钥：jwt 认证等
 secret = "go-quick-server-template"
     # 管理后台配置
@@ -176,7 +207,7 @@ secret = "go-quick-server-template"
         # log_mode    = false
         # max_life_time = 3600
 
-        # PostgreSQL 示例：
+        # PostgreSQL 示例（14 及以上；迁移入口自动落表注释并建 updated_at 触发器）：
         # [[data.persistent.connects]]
         # name        = "platform"
         # type        = "postgres"
@@ -186,24 +217,13 @@ secret = "go-quick-server-template"
         # log_mode    = false
         # max_life_time = 3600
 
-    # 内存数据库 Redis
+    # 内存数据库 Redis（池行为由客户端缺省管理；历史 idle/active/wait/
+    # connect_timeout 四键已退役，配置不生效）
     [data.redis]
     enabled = false
     addr    = "127.0.0.1:6379"
     auth    = ""
     db      = 0
-    idle    = 100
-    active  = 10
-    wait    = true
-    connect_timeout = 3000
-
-    [data.elasticsearch]
-    enabled = false
-    urls = ["http://127.0.0.1:9200"]
-    sniff_enabled = false
-    debug_enabled = true
-        [data.elasticsearch.index]
-        key = ""
 
     # 缓存
     [data.cache]
@@ -245,4 +265,11 @@ secret = "go-quick-server-template"
     addr    = "127.0.0.1:6379"
     auth    = ""
     db      = 3
+
+
+# 定时任务
+[job]
+    # 单轮任务执行超时（秒）：未配置取 3600（1 小时），0 = 关闭；任务登记项声明 Timeout 时以任务为准。
+    # 超时轮记入 failed_jobs（./main -mode=cmd -cmd.name=failed:list -cmd.args=target:jobs 可查）。改动需重启。
+    timeout = 3600
 

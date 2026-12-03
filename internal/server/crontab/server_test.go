@@ -24,6 +24,7 @@ import (
 	"server-api/internal/config"
 	"server-api/internal/database"
 	"server-api/internal/global"
+	"server-api/internal/registry"
 	"server-api/internal/store/failedstore"
 	"server-api/internal/telemetry"
 	"server-api/testhelper"
@@ -39,7 +40,7 @@ func TestFailedSaverForBindsJobName(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err)
 	// 测试路径不自跑注册迁移链——本用例所需表自建（先例 :TestFailedSaverPersistsUnderJobSpan）
-	require.NoError(t, db.AutoMigrate(failedstore.MigrateModels()...))
+	require.NoError(t, testhelper.MigrateTablesForTest(db, failedstore.MigrateTables()))
 
 	s := New(context.Background()).(*server)
 	fn := s.failedSaverFor("test.fail-job")
@@ -72,7 +73,7 @@ func TestFailedSaverPersistsUnderJobSpan(t *testing.T) {
 
 	db, err := gorm.Open(gormsqlite.Open(filepath.Join(t.TempDir(), "span.db")), &gorm.Config{Plugins: map[string]gorm.Plugin{plugin.Name(): plugin}})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(failedstore.MigrateModels()...))
+	require.NoError(t, testhelper.MigrateTablesForTest(db, failedstore.MigrateTables()))
 
 	// 轮次 span 的 ctx 下执行 create——db create span 应以轮次 span 为父
 	ctx, round := pkgtelemetry.Tracer("job").Start(context.Background(), "fake-round")
@@ -111,7 +112,7 @@ func TestFailedSaverPersistsUnderCancelledCtx(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err, "platform 连接应可用")
 	// 测试路径不自跑注册迁移链——本用例所需表自建（先例 :TestFailedSaverPersistsUnderJobSpan）
-	require.NoError(t, db.AutoMigrate(failedstore.MigrateModels()...))
+	require.NoError(t, testhelper.MigrateTablesForTest(db, failedstore.MigrateTables()))
 	cleanFailedJobs := func() {
 		_ = db.Exec("DELETE FROM failed_jobs WHERE job_name = ?", "job-cancelled").Error
 	}
@@ -121,8 +122,10 @@ func TestFailedSaverPersistsUnderCancelledCtx(t *testing.T) {
 	// 模拟 pkg job v0.4.0 超时轮次：deadline 已过的 ctx 传给回调
 	tctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
-	time.Sleep(10 * time.Millisecond) // 确保 deadline 已过
-	require.Error(t, tctx.Err(), "前置：模拟 ctx 应已超时")
+	// 轮询等 deadline 触发（固定 sleep 在并行满载下会因 timer 触发延迟
+	// 偶发假红——余量形态不依赖调度时运）
+	require.Eventually(t, func() bool { return tctx.Err() != nil },
+		time.Second, time.Millisecond, "前置：模拟 ctx 应已超时")
 
 	s := server{}
 	s.failedSaver(tctx, "job-cancelled", nil, errors.New("timeout boom"))
@@ -185,7 +188,7 @@ func TestFailedSaverSpanThroughGlobalDB(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err)
 	// 测试路径不自跑注册迁移链——本用例所需表自建（先例 :TestFailedSaverPersistsUnderJobSpan）
-	require.NoError(t, db.AutoMigrate(failedstore.MigrateModels()...))
+	require.NoError(t, testhelper.MigrateTablesForTest(db, failedstore.MigrateTables()))
 
 	ctx, round := pkgtelemetry.Tracer("job").Start(context.Background(), "fake-round-span")
 	defer round.End()
@@ -208,4 +211,21 @@ func TestFailedSaverSpanThroughGlobalDB(t *testing.T) {
 	}
 	require.True(t, found, "全局库应产出 db create span（插件已挂）")
 	assert.Equal(t, round.SpanContext().SpanID(), dbSpan.Parent().SpanID(), "生产链路 db span 的父应为轮次 span")
+}
+
+// TestCrontabBadSpecFailsFast 非法 cron 表达式在启动期报错（批处理不
+// 得静默缺失：任务注册失败只记日志后照常起，运行态看似正常而任务永不
+// 执行——与「批任务不得假成功」哲学反向）。
+func TestCrontabBadSpecFailsFast(t *testing.T) {
+	t.Cleanup(registry.ResetForTest)
+
+	registry.RegisterJob(registry.Job{
+		Name: "bad.spec",
+		Spec: "not-a-cron",
+		Run:  func(ctx context.Context) error { return nil },
+	})
+
+	err := New(context.Background()).Start(context.Background())
+	assert.Error(t, err, "非法表达式应使 Start 返回错误")
+	assert.Contains(t, err.Error(), "bad.spec", "错误应携带任务名便于定位")
 }

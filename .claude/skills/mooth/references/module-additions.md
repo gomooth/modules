@@ -31,6 +31,12 @@ mooth add-consumer order --topic order.created --engine kafka --kafka-group orde
 config 文件（`config.toml`/`config.example.toml`）追加引擎配置段。**只接线不切
 引擎**——`[consumer].engine` / `[producer].engine` 是部署决策，需自行修改。
 
+**接线归属登记**：连带启用与「引擎已接线、只是新模块也要用」两种情况，都会把当前
+模块登记为该引擎接线的使用方——仓根 `.mooth-engines.toml` 记下「引擎 → 模块」
+（该文件由 mooth 独占维护，需随项目入库）。模块退役时若它是某引擎登记的最后一个
+使用方，`remove-module` 自动拆除该引擎的接线（注册块与配置段、`go mod tidy`）；
+仍有其他模块使用则接线保留。
+
 幂等：handler 文件已存在即报错拒绝（不覆盖）；模块已引用 `core.Topic<Pascal>`
 则跳过登记插入（不重复）。
 
@@ -87,7 +93,7 @@ Run 字段。
 ## 生成后收尾与验证
 
 ```bash
-go test ./... -short   # 收尾 go build 已由 mooth 命令内建，AI 只补 test
+go test ./... -short   # 收尾 build 与 vet 已由 mooth 命令内建，AI 只补 test
 ```
 
 - 四命令产物无手工收尾步骤（登记/常量/锚点全自动）；add-job / add-cmd 孤儿

@@ -17,20 +17,22 @@ func Config() *config.ProjectConfig {
 	return config.Current()
 }
 
-// ParseConfig 解析配置并原子替换当前生效配置。
-func ParseConfig(filename string) error {
+// ParseConfig 解析配置并原子替换当前生效配置。返回解析告警，输出时机归
+// 调用方——启动期须在日志初始化之后（解析先于日志初始化，直接输出只到
+// 标准错误流、进不了文件日志）。
+func ParseConfig(filename string) ([]config.Warning, error) {
 	localFilename, err := config.GetConfigFilename(filename)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	bs, err := os.ReadFile(localFilename)
 	if nil != err {
-		return err
+		return nil, err
 	}
-	cnf, err := config.ParseConfig(bs)
+	cnf, warnings, err := config.ParseConfig(bs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	config.Swap(cnf)
@@ -43,11 +45,11 @@ func ParseConfig(filename string) error {
 	if c.App.ClearConfigFile {
 		if c.App.WatchConfigEnabled {
 			log.Println("set clear config file, but enabled watch it, skip delete")
-			return nil
+			return warnings, nil
 		}
 		_ = os.Remove(localFilename)
 	}
-	return nil
+	return warnings, nil
 }
 
 type AppBuildParam struct {

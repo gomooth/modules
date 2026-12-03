@@ -38,14 +38,11 @@ func TestMountPortMiddlewaresCoversLateRoutes(t *testing.T) {
 	assert.True(t, served, "后注册路由应被面级件覆盖（顺序即覆盖面）")
 }
 
-// TestMountPortMiddlewaresPanicWhenEmpty 空注册 fail-fast：
-// account 为面级件唯一注册者（模板标配），端口取不到注册件 = 装配异常，
-// 启动期 panic 报错（rate_limiter panic 先例）——绝不静默裸奔。
-func TestMountPortMiddlewaresPanicWhenEmpty(t *testing.T) {
+// TestMountPortMiddlewaresEmptyMountsNothing 空注册不 panic 且不挂任何件
+// （端口是否有面级件由各模块登记决定，如缓存未启用时用户端端口为零）。
+func TestMountPortMiddlewaresEmptyMountsNothing(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	assert.PanicsWithValue(t,
-		"面级中间件未注册（端口 test-fw-empty）：account 模块未装配？检查 modules/modules.go 清单",
-		func() { MountPortMiddlewares(r, "test-fw-empty") },
-	)
+	require.NotPanics(t, func() { MountPortMiddlewares(r, "test-fw-empty") })
+	assert.Empty(t, r.Handlers, "空注册不挂任何面级件")
 }

@@ -215,3 +215,25 @@ func TestInitHttpsEndpointAccepted(t *testing.T) {
 
 	assert.Contains(t, buf.String(), "otel error", "错误应路由进 slog（导出尝试已发生）")
 }
+
+// TestMetricsEnabledNoSinkWarns metrics enabled 但双出口（otlp_endpoint/
+// prom_addr）均空：零 reader provider 静默构建——指标全丢弃且无感知
+// （配置以为有产出）。启动期应告警一条（对照 trace ratio 缺省告警先例）。
+func TestMetricsEnabledNoSinkWarns(t *testing.T) {
+	if err := testhelper.SetupTest(); err != nil {
+		t.Fatalf("SetupTest 失败: %v", err)
+	}
+
+	saved := config.Current().App.Metrics
+	config.Current().App.Metrics = config.Metrics{Enabled: true}
+	defer func() { config.Current().App.Metrics = saved }()
+	defer telemetry.Reset()
+
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	defer slog.SetDefault(orig)
+
+	require.NoError(t, telemetry.Init())
+	assert.Contains(t, buf.String(), "metrics", "双空出口应在启动期告警")
+}

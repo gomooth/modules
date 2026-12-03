@@ -36,8 +36,20 @@ func Init(ctx context.Context) error {
 	if nil != err {
 		return xerror.Wrap(err, "get cache manager failed")
 	}
-	// 清空旧缓存
-	_ = cacheManager.Invalidate(ctx, store.WithInvalidateTags([]string{"lang"}))
+
+	// 清空旧缓存：先发现支持语言全集，再全点名，之后才写入（发现 →
+	// 清空 → 写入）。写入侧每键挂双 tag（["lang", "<language>"]），只点
+	// "lang" 会留下 gocache_tag_<language> 集合键 30 天残留（数据键虽已
+	// 清，tag 键与悬空成员引用要等 TTL）——发现必须先于清空：
+	// per-language tag 键名依赖语言集，Init 时尚未写入，靠轻量预扫补齐
+	// 点名集合。退役语言残留（Redis 有、发现集无，点不了名）不扫删：
+	// 孤儿 tag 键无人续期，TTL 后自然死（键卫生设计语义）。
+	langs, err := discoverLanguages(ctx)
+	if nil != err {
+		return err
+	}
+	// Invalidate 尽力而为（语义与改造前一致）：失败不炸 Init
+	_ = invalidateLangCache(ctx, cacheManager, langs)
 
 	// 先缓存本地文件
 	if err := initForLocal(ctx, cacheManager); nil != err {
@@ -62,7 +74,63 @@ func Init(ctx context.Context) error {
 		}
 	}
 
+	// 终态定型后 matcher 一次构建入缓存（归一/检测路径复用，稳态零
+	// 分配；切片此后重装时 matcherFor 自判失效重建）
+	matcherFor(supportedLanguages)
+
 	return nil
+}
+
+// discoverLanguages 轻量预扫支持语言全集（写入与清空前发现，不读词条
+// 内容、不写缓存）：文件侧复用 initForLocal 的两源（通用词条目录 +
+// 模块 langs）取 base 名；DB 侧经 langstore 单列去重查询
+// （Persistent.Enabled 门控，禁用时跳过 DB 侧不报错——与 initForMysql
+// 同款）。language.Parse 失败跳过不报错（坏文件名容错，与 initForLocal
+// 同款）；统一取 tag.String() 形态，与写入侧 tag 键空间一致。
+func discoverLanguages(ctx context.Context) ([]string, error) {
+	langs := make([]string, 0, 8)
+
+	files := langFilesAt("shared/lang/langs")
+	files = append(files, langFilesUnder("modules")...)
+	for _, file := range files {
+		name := filepath.Base(file[:len(file)-5]) // 移除 .json
+		tag, err := language.Parse(name)
+		if err != nil {
+			continue
+		}
+		langs = append(langs, tag.String())
+	}
+
+	if global.Config().Data.Persistent.Enabled {
+		db, err := global.Database().Get("platform")
+		if nil != err {
+			return nil, xerror.Wrap(err, "get db for lang discovery failed")
+		}
+
+		dbLangs, err := langstore.DistinctLangs(ctx, db)
+		if nil != err {
+			return nil, xerror.Wrap(err, "lang discovery from db failed")
+		}
+		for _, dbLang := range dbLangs {
+			tag, err := language.Parse(dbLang)
+			if err != nil {
+				continue
+			}
+			langs = append(langs, tag.String())
+		}
+	}
+
+	return sliceutil.Unique(langs), nil
+}
+
+// invalidateLangCache 清空词条缓存：点名集合 = 通用 tag "lang" + 全部
+// 支持语言（写入侧双 tag 形态的完备点名）。返回 error 供测试断言；
+// Init 调用侧尽力而为（`_ =`，失败不炸启动——与改造前语义一致）。
+func invalidateLangCache(ctx context.Context, cacheManager *cache.Cache[string], langs []string) error {
+	tags := make([]string, 0, len(langs)+1)
+	tags = append(tags, "lang")
+	tags = append(tags, langs...)
+	return cacheManager.Invalidate(ctx, store.WithInvalidateTags(tags))
 }
 
 func initForMysql(ctx context.Context, cacheManager *cache.Cache[string]) error {
@@ -112,6 +180,11 @@ func initForLocal(ctx context.Context, cacheManager *cache.Cache[string]) error 
 	// + 模块词条（modules/<m>/langs，文案随模块走，删模块连文案删干净）
 	files := langFilesAt("shared/lang/langs")
 	files = append(files, langFilesUnder("modules")...)
+	// 空发现=相对路径未命中（非根目录启动等）——词条将全部丢失，显式
+	// 告警（曾静默空集：全请求回退默认文案难排查）
+	if len(files) == 0 {
+		slog.Warn("lang files not found (expect run from project root)", "shared", "shared/lang/langs", "modules", "modules")
+	}
 
 	supportedSet := map[language.Tag]struct{}{}
 	for _, file := range files {

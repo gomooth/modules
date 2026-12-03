@@ -38,7 +38,7 @@ func init() {
 			Addr:     pc.Addr,
 			Password: pc.Password,
 			DB:       pc.DB,
-		}), nil
+		})
 	})
 
 	// NOTE: 新生产引擎注册块加在此处之前

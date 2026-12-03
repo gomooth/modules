@@ -58,3 +58,20 @@ func TestRegisterDuplicatePanics(t *testing.T) {
 func unregisterEngineForTest(name string) {
 	UnregisterEngineForTest(name)
 }
+
+// TestHasEngineZeroConstruction 注册查询零构造：注册表内查名不出引擎
+// 实例（queuer 启动校验用——构造校验曾双重建连弃置一例）。
+func TestHasEngineZeroConstruction(t *testing.T) {
+	t.Cleanup(func() { UnregisterEngineForTest("has-engine-fake") })
+
+	assert.False(t, HasEngine("has-engine-fake"), "未注册引擎应返回 false")
+
+	RegisterEngine("has-engine-fake", func() (mq.IConsumeServer, error) {
+		t.Fatal("HasEngine 查询不得触发构造")
+		return nil, nil
+	})
+	assert.True(t, HasEngine("has-engine-fake"), "已注册引擎应返回 true")
+
+	UnregisterEngineForTest("has-engine-fake")
+	assert.False(t, HasEngine("has-engine-fake"), "反注册后应返回 false")
+}

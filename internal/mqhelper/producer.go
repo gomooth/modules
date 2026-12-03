@@ -69,9 +69,9 @@ func producerFactoryFor(engine string) (ProducerFactory, error) {
 
 // GetProducer 返回业务生产者单例（按 [producer].engine 懒构造；
 // engine 未配置返回 ErrProducerNotConfigured，已关闭后调用返回 error）。
-// 由 queuer 运行器的 Shutdown 统一收口释放（不注册 global.RegisterRelease）。
+// 由 bootstrap 在全部运行器停止后统一收口释放（不注册 global.RegisterRelease）。
 func GetProducer() (mq.IProducer, error) {
-	engine := global.Config().Producer.Engine
+	engine := NormalizeEngine(global.Config().Producer.Engine)
 	if engine == "" {
 		return nil, ErrProducerNotConfigured
 	}
@@ -106,6 +106,7 @@ func GetProducer() (mq.IProducer, error) {
 // EngineProducer 按指定引擎构造生产者（replay 命令用：每次新构造不缓存，
 // 与 GetProducer 单例互不复用；未注册引擎返回 error）。
 func EngineProducer(engine string) (mq.IProducer, error) {
+	engine = NormalizeEngine(engine)
 	if engine == "" {
 		return nil, ErrProducerNotConfigured
 	}
@@ -116,7 +117,7 @@ func EngineProducer(engine string) (mq.IProducer, error) {
 	return factory()
 }
 
-// ShutdownProducer 关闭业务生产者单例（幂等；应在 app 关闭时调用）。
+// ShutdownProducer 关闭业务生产者单例（幂等；运行器全停之后、设施释放之前调用）。
 func ShutdownProducer(ctx context.Context) error {
 	producerMu.Lock()
 	defer producerMu.Unlock()

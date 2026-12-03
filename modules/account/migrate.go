@@ -41,7 +41,9 @@ func migrate(ctx context.Context) error {
 	// 遗留索引清理（幂等）：user_roles
 	// 曾用两个单列 uniqueIndex（每角色全系统仅一用户、INSERT IGNORE 静默丢行），
 	// 组合索引 uk_genre_user 建好后删除遗留单列索引；新库无此索引，跳过。
-	for _, legacy := range []string{"idx_user_roles_genre", "idx_user_roles_user_id"} {
+	// idx_user_roles_user_id 不在清理清单——它现在是模型声明的按用户列普通索引
+	//（自动命名与遗留索引同名，列入清单会在每次启动时把刚建好的索引删掉）。
+	for _, legacy := range []string{"idx_user_roles_genre"} {
 		if db.Migrator().HasIndex(&model.UserRole{}, legacy) {
 			if err := db.Migrator().DropIndex(&model.UserRole{}, legacy); err != nil {
 				return fmt.Errorf("account migrate drop legacy index %s failed: %w", legacy, err)

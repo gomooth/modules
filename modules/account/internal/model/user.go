@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"time"
 
 	"github.com/gomooth/pkg/http/httpcontext"
@@ -48,36 +49,21 @@ func (u User) StateText() string {
 	}
 }
 
+// Genres 用户持有的角色 genre 集合（普通用户角色在前，其后为显式绑定的角色）。
 func (u User) Genres() []int8 {
-	res := []int8{
-		int8(attr.RoleUser),
-	}
-
-	if u.UserRoles == nil || len(u.UserRoles) == 0 {
-		return res
-	}
-
-	for _, role := range u.UserRoles {
-		res = append(res, int8(role.Genre))
-	}
-
-	return res
+	return u.uniqueGenres()
 }
 
+// Roles 用户持有的角色与其名称（顺序同 Genres）。
 func (u User) Roles() ([]httpcontext.IRole, []string, error) {
 	if u.UserRoles == nil || len(u.UserRoles) == 0 {
 		return nil, nil, xerror.New("user roles is empty")
 	}
 
-	roles := []httpcontext.IRole{
-		attr.RoleUser,
-	}
-	titles := []string{
-		attr.RoleUser.String(),
-	}
-
-	for _, role := range u.UserRoles {
-		r, err := attr.NewRoleFromGenre(role.Genre)
+	roles := make([]httpcontext.IRole, 0, len(u.UserRoles)+1)
+	titles := make([]string, 0, len(u.UserRoles)+1)
+	for _, genre := range u.uniqueGenres() {
+		r, err := attr.NewRoleFromGenre(uint8(genre))
 		if nil != err {
 			return nil, nil, err
 		}
@@ -88,6 +74,35 @@ func (u User) Roles() ([]httpcontext.IRole, []string, error) {
 	return roles, titles, nil
 }
 
+// uniqueGenres 每个账号恒有的普通用户角色在前，其后并入显式绑定的角色行；
+// 同一 genre 只保留首次出现的一个（显式绑定了普通用户角色时与恒有角色重复）。
+func (u User) uniqueGenres() []int8 {
+	res := []int8{int8(attr.RoleUser)}
+	for _, role := range u.UserRoles {
+		genre := int8(role.Genre)
+		if slices.Contains(res, genre) {
+			continue
+		}
+		res = append(res, genre)
+	}
+
+	return res
+}
+
+// HasRole 用户是否持有指定角色：只查绑定的角色行，任一角色行的 genre 相等
+// 即持有。普通用户角色恒有但未必有角色行——判它请用 Genres()。
+func (u User) HasRole(genre uint8) bool {
+	for _, role := range u.UserRoles {
+		if role.Genre == genre {
+			return true
+		}
+	}
+
+	return false
+}
+
+// CurrentRole 当前选择角色（展示用，读单值字段）——登录资格不依据它，
+// 判定用户持有哪些角色用 HasRole / Genres。
 func (u User) CurrentRole() httpcontext.IRole {
 	r, err := attr.NewRoleFromGenre(u.CheckedGenre)
 	if nil == err {

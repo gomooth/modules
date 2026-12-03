@@ -110,7 +110,7 @@ The package uses a smart, multi-strategy approach to find configuration files:
 ```go
 func init() {
     // Hardcoded path
-    if err := global.ParseConfig("../../config/config.toml"); err != nil {
+    if _, err := global.ParseConfig("../../config/config.toml"); err != nil {
         log.Fatal(err)
     }
     // More initialization...

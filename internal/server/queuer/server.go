@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/gomooth/framework/app"
 	"github.com/gomooth/mq"
@@ -22,19 +21,23 @@ import (
 	"server-api/internal/store/failedstore"
 )
 
+// kafkaEngine 平台运行器里唯一出现的引擎名：只有 kafka 的消费组需要经注册
+// 选项透传——redis/rabbitmq/httpsqs 三个驱动对 WithGroup 直接报错拒绝
+// （注册参数非法显式报错），不能无条件传。
+const kafkaEngine = "kafka"
+
 type server struct {
-	ctx    context.Context
 	engine string
 	svr    mq.IConsumeServer
 }
 
-func New(ctx context.Context) app.IApp {
-	return &server{ctx: ctx}
+func New(context.Context) app.IApp {
+	return &server{}
 }
 
 // normalizeEngine 引擎名归一：空值默认 redis，忽略大小写与空白。
 func normalizeEngine(engine string) string {
-	e := strings.ToLower(strings.TrimSpace(engine))
+	e := mqhelper.NormalizeEngine(engine)
 	if e == "" {
 		return "redis"
 	}
@@ -56,9 +59,10 @@ func filterConsumers(engine string) []registry.Consumer {
 func (s *server) Start(ctx context.Context) error {
 	s.engine = normalizeEngine(config.Current().Consumer.Engine)
 
-	// 引擎合法性先行校验：非法值启动报错，不静默空转
-	if _, err := mqhelper.BuildEngine(s.engine); err != nil {
-		return err
+	// 引擎合法性先行校验：非法值启动报错，不静默空转（查表零构造——
+	// 构造校验会双重建连并弃置首例）
+	if !mqhelper.HasEngine(s.engine) {
+		return xerror.Errorf("consumer engine not registered: %s", s.engine)
 	}
 
 	entries := filterConsumers(s.engine)
@@ -67,22 +71,26 @@ func (s *server) Start(ctx context.Context) error {
 		return nil
 	}
 
+	// 在构造引擎之前先做纯参数校验，避免校验失败留下半注册的引擎实例
+	for _, c := range entries {
+		if (c.Handler == nil) == (c.Handle == nil) {
+			return xerror.Errorf("queuer consumer %s must register exactly one of Handle / Handler", c.Topic)
+		}
+	}
+
 	svr, err := mqhelper.BuildEngine(s.engine)
 	if err != nil {
 		return err
 	}
 
-	// registry 的归一化 Handle 桥接回引擎的 IHandler 形态
-	// （消费打点已退役归 mq 仓：topic/group/outcome 维度随消费引擎自带）
+	// registry 的登记项经桥接类型挂到引擎：处理器接口走归一化入口，
+	// 死信接口承担重试耗尽后的落库安置（落库结果决定消息是否确认）
 	for _, c := range entries {
-		handle := c.Handle
 		opts := []mq.RegisterOption{}
-		if s.engine == "kafka" && c.Group != "" {
+		if s.engine == kafkaEngine && c.Group != "" {
 			opts = append(opts, mq.WithGroup(c.Group))
 		}
-		if err := svr.Register(c.Topic, mq.FuncHandler(func(ctx context.Context, msg mq.Message) error {
-			return handle(ctx, msg.Queue, msg.Data)
-		}), opts...); err != nil {
+		if err := svr.Register(c.Topic, &consumerHandler{entry: c, engine: s.engine}, opts...); err != nil {
 			return xerror.Wrap(err, fmt.Sprintf("queuer register %s failed", c.Topic))
 		}
 	}
@@ -95,12 +103,7 @@ func (s *server) Start(ctx context.Context) error {
 		return err
 	}
 
-	// kafka 引擎标记在线状态
-	if s.engine == "kafka" {
-		slog.Info("queuer server started", "online", s.setRunStateFlag(ctx) == nil)
-	} else {
-		slog.Info("queuer server started")
-	}
+	slog.Info("queuer server started")
 	s.svr = svr
 	return nil
 }
@@ -108,24 +111,10 @@ func (s *server) Start(ctx context.Context) error {
 func (s *server) Shutdown(ctx context.Context) error {
 	defer slog.Info("queuer server stopped", "engine", s.engine)
 
-	if s.svr != nil {
-		if err := s.svr.Shutdown(ctx); err != nil {
-			return err
-		}
+	if s.svr == nil {
+		return nil
 	}
-
-	// 释放消息生产者（原 consumer app 的释放职责随迁：懒构造于首次使用，
-	// 消费运行器关闭时统一收口）
-	if err := mqhelper.ShutdownProducer(ctx); err != nil {
-		slog.Error("queuer release producer failed", "err", err)
-	}
-
-	// kafka 引擎清除在线标记
-	if s.engine == "kafka" && s.svr != nil {
-		s.clearRunStateFlag(ctx)
-	}
-
-	return nil
+	return s.svr.Shutdown(ctx)
 }
 
 // failedHandler 消费失败落库（failedstore 设施）
@@ -142,7 +131,7 @@ func failedHandler(ctx context.Context, msg mq.Message, err error) {
 		Topic:   msg.Queue,
 		Msg:     string(msg.Data),
 		Payload: string(payloadBytes),
-		Reason:  xerror.StackTrace(err),
+		Reason:  failedstore.FailureReason(err),
 	}); serr != nil {
 		slog.ErrorContext(ctx, "queuer failed handler save failed", "err", serr)
 	}
@@ -152,22 +141,4 @@ func failedHandler(ctx context.Context, msg mq.Message, err error) {
 func msgKafkaGroup(msg mq.Message) string {
 	group, _ := msg.KafkaGroup()
 	return group
-}
-
-func (s *server) setRunStateFlag(ctx context.Context) error {
-	client, err := global.RedisClient()
-	if err != nil {
-		return err
-	}
-	key := global.GetServerRunningFlagKey("consumer", "queuer")
-	return client.Set(ctx, key, 1, 0).Err()
-}
-
-func (s *server) clearRunStateFlag(ctx context.Context) error {
-	client, err := global.RedisClient()
-	if err != nil {
-		return err
-	}
-	key := global.GetServerRunningFlagKey("consumer", "queuer")
-	return client.Del(ctx, key).Err()
 }

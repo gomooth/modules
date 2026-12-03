@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"server-api/internal/config"
 	"server-api/shared/health"
 	"server-api/testhelper"
 )
@@ -61,5 +63,43 @@ func TestRegisterProbes(t *testing.T) {
 	// 探针子集不挂静态资源路由（Register 才带 /storage）
 	for _, r := range router.Routes() {
 		assert.NotEqual(t, "/storage/*filepath", r.Path, "RegisterProbes 不应挂 /storage 静态路由")
+	}
+}
+
+// TestEndpointRouteAbsentInProd 生产环境不挂载请求回显端点：该端点把未脱敏的
+// 请求头与请求体写入日志，只供非生产环境调试——env 为 prod 时 RegisterProbes
+// 不注册 /endpoint（请求落 404）。挂载判定每次调用读当前配置，用例内直接改
+// 内存态 env 并经 t.Cleanup 复位（config.Current() 返回可变指针，泄漏会
+// 污染同进程其他用例）。
+func TestEndpointRouteAbsentInProd(t *testing.T) {
+	saved := config.Current().App.Env
+	t.Cleanup(func() { config.Current().App.Env = saved })
+	config.Current().App.Env = "prod"
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	RegisterProbes(r)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/endpoint", nil))
+	assert.Equal(t, http.StatusNotFound, w.Code, "生产环境不应挂载请求回显端点")
+}
+
+// TestEndpointRouteAbsentForUnrecognizedEnv 环境标识未识别的取值（拼错、
+// 未配置）按生产形态处理，不应挂载请求回显端点（请求落 404）。
+func TestEndpointRouteAbsentForUnrecognizedEnv(t *testing.T) {
+	for _, env := range []string{"dev", ""} {
+		t.Run(fmt.Sprintf("env=%q", env), func(t *testing.T) {
+			saved := config.Current().App.Env
+			config.Current().App.Env = env
+			t.Cleanup(func() { config.Current().App.Env = saved })
+
+			gin.SetMode(gin.TestMode)
+			r := gin.New()
+			RegisterProbes(r)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/endpoint", nil))
+			assert.Equal(t, http.StatusNotFound, w.Code, "未识别取值按生产形态处理，不应挂载请求回显端点")
+		})
 	}
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"sort"
+	"time"
 
 	"server-api/internal/logger"
 )
@@ -10,6 +11,10 @@ import (
 type ProjectConfig struct {
 	// 服务配置
 	Server struct {
+		// MaxBodyBytes 请求体上限（字节，三端口共用）：<=0 取 10MiB；每次请求
+		// 读取，热重载即时生效（见 internal/httpserver BodyLimit）
+		MaxBodyBytes int64 `toml:"max_body_bytes"`
+
 		// User 用户端端口（:8000，面向登录用户，JWT 鉴权独立）
 		User httpServerConfig `toml:"user"`
 
@@ -27,9 +32,6 @@ type ProjectConfig struct {
 			Addr string `toml:"addr"`
 			Host string `toml:"host"`
 
-			// Cache 缓存配置
-			Cache redisConfig `toml:"cache"`
-
 			// 签名调试（仅非生产环境使用）
 			SignDebugEnabled bool   `toml:"sign_debug_enabled"`
 			SignDebugAppID   string `toml:"sign_debug_app_id"` // 默认 "sign-debugger"
@@ -39,6 +41,17 @@ type ProjectConfig struct {
 			// 域名部署，URL 无端口段；显式 path 则带 /openapi 前缀）。
 			// 合法值与语义同 httpServerConfig.Isolation。
 			Isolation string `toml:"isolation"`
+
+			// Idempotency 幂等键（[server.openapi].idempotency；enabled 缺省
+			// 关、显式开。仅 Redis 启用环境生效；window 挂载期定值、enabled
+			// 每请求读热更）
+			Idempotency struct {
+				Enabled       bool `toml:"enabled"`
+				WindowSeconds int  `toml:"window_seconds"` // 判重窗口（秒），<=0 取 86400
+			} `toml:"idempotency"`
+
+			// Cache 开放面 HTTP 缓存，与 user/admin 同构，缺省关、显式开，整段挂载期构造改后需重启
+			Cache HTTPCacheConfig `toml:"cache"`
 		} `toml:"openapi"`
 	} `toml:"server"`
 
@@ -54,13 +67,6 @@ type ProjectConfig struct {
 
 		// redis 配置
 		Redis redisConfig
-
-		// es 配置
-		ElasticSearch struct {
-			URLs         []string `toml:"urls"`
-			SniffEnabled bool     `toml:"sniff_enabled"`
-			DebugEnabled bool     `toml:"debug_enabled"`
-		} `toml:"elasticsearch"`
 
 		// locker 配置
 		Locker struct {
@@ -84,12 +90,14 @@ type ProjectConfig struct {
 	Consumer consumerConfig `toml:"consumer"`
 	// Producer
 	Producer producerConfig `toml:"producer"`
+	// Job 定时任务配置
+	Job jobConfig `toml:"job"`
 
 	// App 配置
 	App struct {
 		ID                 string `toml:"id"`
 		Name               string `toml:"name"`
-		Env                string `toml:"env"`                  // 系统环境: prod/production-生产环境，local-本地环境
+		Env                string `toml:"env"`                  // 环境标识（大小写不敏感）：prod/production=生产，local/localhost=本地，test/qa=测试；其余取值与未配置按生产形态处理（合法取值表见 env.go）
 		ClearExampleFile   bool   `toml:"clear_example_file"`   // 是否自动删除样例文件
 		ClearConfigFile    bool   `toml:"clear_config_file"`    // 启动后是否自动删除配置文件
 		WatchConfigEnabled bool   `toml:"watch_config_enabled"` // 监听配置文件变更，自动更新配置
@@ -98,12 +106,21 @@ type ProjectConfig struct {
 		// （access 短寿命，过期后凭 refresh token 调刷新端点换新，默认）；
 		// stateful=有状态滑动过期（受保护路由命中顺延空闲窗口）
 		SessionMode string `toml:"session_mode"`
+		// 无状态 access 令牌寿命（整数秒；未配置或 <=0 取 1800 即 30 分钟）。登出只
+		// 吊销刷新凭证，已签发的 access 在到期前仍可通过验签——残留窗口上限为此值加
+		// 验签宽限（30 秒）；改后需重启（不参与热重载）
+		AccessTokenTTL int `toml:"access_token_ttl"`
 		// 密钥：jwt 认证等
 		Secret string `toml:"secret"`
 
 		// pprof 调试服务（默认关闭；启用后仅本机可达，goroutineleak 等运行期诊断）
 		PProfEnabled bool   `toml:"pprof_enabled"`
 		PProfAddr    string `toml:"pprof_addr"` // 默认 127.0.0.1:6060
+
+		// IDGenWorkerID 分布式 ID 生成器机器 ID（0-1023；缺省 0=单进程形态
+		// 合法值。多实例部署须各配不同值——同 ID 双实例序列独立必撞 ID；
+		// 越界启动报错）
+		IDGenWorkerID int64 `toml:"idgen_worker_id"`
 
 		// 日志配置
 		Log logger.LogConfig `toml:"log"`
@@ -139,12 +156,18 @@ type Metrics struct {
 	PromAddr     string `toml:"prom_addr"`     // Prometheus 出口地址（enabled 且非空才监听；默认 127.0.0.1:6061 仅本机）
 }
 
+// DefaultExampleSecret example 出厂默认密钥（随模板仓公开；prod 环境
+// 携带该值启动即报错——fail-secure 防呆，不换即可伪造凭证）。
+const DefaultExampleSecret = "go-quick-server-template"
+
+// httpServerConfig user/admin 端口共用结构：[server.user] 段的 audit 字段
+// 不生效（审计中间件仅挂 admin 端口装配）——共用是结构冗余而非双端行为。
 type httpServerConfig struct {
 	Addr string `toml:"addr"`
 	Host string `toml:"host"`
 
 	// Cache 缓存配置
-	Cache redisConfig `toml:"cache"`
+	Cache HTTPCacheConfig `toml:"cache"`
 
 	// CORS 跨域白名单（[server.<port>].cors；prod 未配置 = 拒绝跨域 + 启动 warn）
 	CORS corsConfig `toml:"cors"`
@@ -258,15 +281,49 @@ type dBConnectConfig struct {
 	MaxLifeTime int    `toml:"max_life_time"` // 连接存活时间
 }
 
+// redisConfig Redis 连接配置（池行为由客户端缺省管理——历史 idle/active/
+// wait/connect_timeout 四键全仓零消费已退役；存量配置带旧键忽略并告警）
 type redisConfig struct {
-	Enabled        bool   `toml:"enabled"`
-	Addr           string `toml:"addr"`            // 地址
-	Password       string `toml:"auth"`            // 密码
-	DB             int    `toml:"db"`              // 数据库
-	Idle           int    `toml:"idle"`            // 最大连接数
-	Active         int    `toml:"active"`          // 一次性活跃
-	Wait           bool   `toml:"wait"`            // 是否等待空闲连接
-	ConnectTimeout int64  `toml:"connect_timeout"` // 连接超时时间， 毫秒
+	Enabled  bool   `toml:"enabled"`
+	Addr     string `toml:"addr"` // 地址
+	Password string `toml:"auth"` // 密码
+	DB       int    `toml:"db"`   // 数据库
+}
+
+// HTTPCacheScopePublic HTTP 缓存规则的公开路由作用域标识。
+const HTTPCacheScopePublic = "public"
+
+// HTTPCacheConfig 端口 HTTP 缓存配置（[server.<port>.cache]，三端口同构，
+// 缺省关、显式开，整段挂载期构造改后需重启）。
+type HTTPCacheConfig struct {
+	Enabled    bool            `toml:"enabled"` // 缺省关，显式开
+	Addr       string          `toml:"addr"`
+	Password   string          `toml:"auth"`
+	DB         int             `toml:"db"`
+	DefaultTTL int             `toml:"default_ttl"` // 秒；<=0 取依赖包默认 5 分钟
+	Rules      []HTTPCacheRule `toml:"rules"`
+}
+
+// HTTPCacheRule 端口 HTTP 缓存路由规则。
+type HTTPCacheRule struct {
+	Path      string   `toml:"path"`       // 路由模板（gin FullPath），精确或 path+"/" 前缀，多条命中取后者
+	TTL       int      `toml:"ttl"`        // 秒；<=0 取 default_ttl
+	ByUser    *bool    `toml:"by_user"`    // nil=按用户维度；false=已登录用户间共享
+	SkipQuery []string `toml:"skip_query"` // 不计入缓存键的查询参数
+	Scope     string   `toml:"scope"`      // ""=受保护路由；"public"=公开路由
+}
+
+// ByUserEnabled 规则是否按用户维度隔离缓存键（未写即 true）。
+func (r HTTPCacheRule) ByUserEnabled() bool {
+	if r.ByUser == nil {
+		return true
+	}
+	return *r.ByUser
+}
+
+// IsPublic 规则是否作用于公开路由。
+func (r HTTPCacheRule) IsPublic() bool {
+	return r.Scope == HTTPCacheScopePublic
 }
 
 type consumerConfig struct {
@@ -311,4 +368,13 @@ type producerConfig struct {
 		URL      string `toml:"url"`
 		Exchange string `toml:"exchange"`
 	} `toml:"rabbitmq"`
+}
+
+// DefaultJobTimeout 定时任务单轮执行默认超时（未配置 [job].timeout 时生效）。
+const DefaultJobTimeout = 3600 * time.Second
+
+// jobConfig 定时任务配置（[job]）。Timeout 为 *int64：指针区分未配置（nil，取缺省
+// DefaultJobTimeout）与显式 0（关闭）；启动期读入任务包装链，改动需重启。
+type jobConfig struct {
+	Timeout *int64 `toml:"timeout"`
 }

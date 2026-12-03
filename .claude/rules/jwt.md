@@ -77,18 +77,18 @@ protected := router.Group(facepath.Prefix("user", "order"), account.Facade.UserG
 
 ```go
 // modules/account/internal/helper/jwt_option.go
-jwtOpt := helper.JWTOption() // 复析场景（guard 链尾身份注入、缓存层身份解析）
-user, err := jwt.ParseJWTUser(c, jwtOpt)
+jwtOpt := helper.JWTOption() // 复析场景（refresh token 宽松解析；守卫链尾与 HTTP 缓存的身份直接取上下文）
+tk, err := jwt.ParseRefreshTokenLoose(in.RefreshToken, jwtOpt)
 ```
 
 会话形态经 `[app].session_mode` 配置切换（缺省 **stateless**、非法取值启动报错、改后需重启）：
-- **stateless（默认）**：无状态 access（`AccessTokenTTL` 30 分钟短寿命，guard 走 `middleware.JWTWith` 纯校验）+ refresh token（7d 一次性轮换、独立 `jwt:refresh:` 键空间、`POST /tokens/refresh` 刷新端点凭其自身认证，重放触发族吊销）；用户面软单端（新登录 Clean 旧 refresh）
+- **stateless（默认）**：无状态 access（`[app].access_token_ttl` 整数秒、默认 30 分钟，经 `helper.AccessTokenTTL()` 读取、启动期定形改后需重启；guard 走 `middleware.JWTWith` 纯校验）+ refresh token（7d 一次性轮换、独立 `jwt:refresh:` 键空间、`POST /tokens/refresh` 刷新端点凭其自身认证，重放触发族吊销）；用户面软单端（新登录 Clean 旧 refresh）
 - **stateful**：有状态滑动过期——guard `JWTStatefulWith`+`jwt.WithIdleTTL`（Check 命中即 `StatefulStore.Touch` 顺延，token 恒不变零回发）
 - **升级注意（v0.9.x→v0.10）**：缺省形态翻转为 stateless，且无状态 guard 拒有状态 token——升级部署即全员强制重登（键空间独立≠会话延续）
 
 ## 注销
 
-清理服务端 store（用端口对应的 store，Clean 只影响本端口会话）：
+清理服务端 store（用端口对应的 store，Clean 只影响本端口会话；无状态形态下登出只吊销 refresh——已签发的 access 到期前仍可通过验签，残留窗口上限即 `[app].access_token_ttl` 加验签宽限（30 秒），需即时失效改用 stateful）：
 
 ```go
 if err := helper.AdminStatefulStore().Clean(ctx, owner.GetID()); err != nil { ... }

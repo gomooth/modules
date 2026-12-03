@@ -11,11 +11,15 @@ import (
 )
 
 type Header struct {
-	AppID      string `header:"X-App-Id" form:"appId"`
-	AppVersion string `header:"X-Api-Version" form:"appVersion"`
-	SignType   string `header:"X-Sign-Type" form:"signType"`
-	Timestamp  string `header:"X-Timestamp" form:"timestamp"`
-	Sign       string `header:"X-Sign" form:"sign"`
+	AppID      string `header:"App-Id" form:"appId"`
+	AppVersion string `header:"Api-Version" form:"appVersion"`
+	SignType   string `header:"Sign-Type" form:"signType"`
+	Timestamp  string `header:"Timestamp" form:"timestamp"`
+	// Nonce 请求随机数（一次性）：入签名规范串 + 验签后查重，防同签名请求
+	// 在时间窗内原样重放。全签路径必填（缺失拒绝，专用码 11012）；轻链
+	// （无签名端点）不使用——故 Validate 不校验本字段。
+	Nonce string `header:"Nonce" form:"nonce"`
+	Sign  string `header:"Sign" form:"sign"`
 }
 
 func (h *Header) Validate() error {
@@ -23,6 +27,21 @@ func (h *Header) Validate() error {
 		len(h.Timestamp) == 0 || len(h.Sign) == 0 {
 		return xerror.NewXCode(ecode.MissRequired)
 	}
+	return h.validateCommon()
+}
+
+// ValidateWithoutSign 轻链校验（无签名端点）：不强制 Sign 头（该链不做
+// 签名验证——强制 Sign 头是行为矛盾），其余头与版本/类型/时间戳口径同
+// 全签校验。
+func (h *Header) ValidateWithoutSign() error {
+	if len(h.AppID) == 0 || len(h.AppVersion) == 0 || len(h.SignType) == 0 ||
+		len(h.Timestamp) == 0 {
+		return xerror.NewXCode(ecode.MissRequired)
+	}
+	return h.validateCommon()
+}
+
+func (h *Header) validateCommon() error {
 	if h.AppVersion != Version {
 		return xerror.NewXCode(ecode.RequiredParamError)
 	}

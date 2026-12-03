@@ -26,11 +26,10 @@ func New(_ context.Context) app.IApp {
 			"user-port",
 			registry.PortUser,
 			cnf.Addr,
-			cnf.Host,
 			func(r *gin.Engine) {
 				httpserver.Setup(r, "user")
-				// 面级件（HTTP 缓存）经 registry 注册、端口装配取挂——必须先于
-				// Runner 的 Routes 挂载循环（gin Use 顺序即覆盖面）
+				// 面级件（公开路由 HTTP 缓存等带模块依赖件）经 registry 注册、
+				// 端口装配取挂——必须先于 Runner 的 Routes 挂载循环（gin Use 顺序即覆盖面）
 				httpserver.MountPortMiddlewares(r, registry.PortUser)
 			},
 		),

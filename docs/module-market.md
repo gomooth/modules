@@ -22,6 +22,9 @@ mooth add-module rbac
 配置段追加。若模板仓版本过旧（缺少所需能力特征），安装会被**拒绝并给
 出升级指引**——不会装出一个编译不过的工程（未守护——mooth 仓域行为）。
 
+装模块后需把 `modules/modules_test.go` 装配计数守护的期望值随实装模块数
+对齐（守护注释有指引；跑测试红即提示对数，更新期望值即维护动作）。
+
 ## 装后须知
 
 ### 鉴权请求头是 Authorization: Bearer
@@ -56,6 +59,8 @@ curl -H "Authorization: Bearer <accessToken>" http://127.0.0.1:8001/admin/rbac/p
   可见，管理面 profile 返回 `isSuper: true`（未守护——市场仓域行为）
 - 子管理员：管理面建角色→分配权限点/菜单→用户绑定角色（account 侧
   genre 与 RBAC 角色双轨，授权真相在 RBAC）（未守护——市场仓域行为）
+- 登录闸（装 rbac 后）：持任一启用角色即可登录管理端，登录后无权限的
+  接口返回 403（未守护——市场仓域行为）
 
 ### 数据权限（部门维度）
 
@@ -74,7 +79,87 @@ if !sc.Unrestricted() {
 ### 错误码段
 
 市场模块错误码为 **6 位**（rbac：101000–101999）。自建模块为 5 位
-（mooth 自动分配 10–99 段×1000）——位数即命名空间，天然不冲突（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`）——位数分区与安装标记绑定对拍。
+（mooth 自动分配 11–99 段×1000——扫描各模块 README 的号段声明取下一空段，
+市场模块的六位声明自动跳过、不占自建段；10 段为族平台码）——位数即命名空间，天然不冲突（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`）——位数分区与安装标记绑定对拍。
+
+## 模块升级
+
+```bash
+mooth upgrade-module rbac              # 升级到市场仓默认分支 HEAD
+mooth upgrade-module rbac --version v0.5.0
+mooth upgrade-module rbac --dry-run    # 预演：只看会改什么，不写盘
+```
+
+受守护升级（未守护——mooth 仓域行为）：
+
+- **装时基线对拍**：安装时 mooth 落基线（模块根 `.mooth-install.toml`），
+  升级先本地判脏——相对基线无本地修改才自动执行（有修改须 `--merge`/
+  `--force` 显式表态），任一步失败**恢复升级前状态**（不会留下半装态）
+- **破坏性变更拒绝**：新版本删除/改名模型字段、或改变既有字段类型与
+  tag（含 gorm 列名变更）时拒绝升级——须 remove+重装+自行迁移数据
+- **配置值保留**：`[modules.rbac]` 已设键（如 `strict = false`）回放
+  新版；新版未声明的旧键警告列出、不写回
+- **数据保全**：升级链不碰数据库文件——表数据天然保留，重启服务即
+  AutoMigrate 幂等补列（旧行落零值）
+
+本地修改的出路（工具永不静默动你的代码）：
+
+| 场景 | 出路 |
+|---|---|
+| 保留修改且升级 | `--merge`：逐文件三方合并——以装时内容为基准，把你的修改合到新版上（基准先在项目 git 历史里按安装基线哈希找，找不到退回市场源已装版本；连续使用 `--merge` 支持）；全程不经 stash、不动 git 暂存区，结果只在工作区 |
+| 只要新版 | `--force` 显式放弃（已提交的修改在 git 历史里可 cherry-pick 捞回） |
+| 只要自己的 | 不升级——装完即归你 |
+
+`--merge` 有冲突时标记留在文件里、基线照常推进，命令以非零退出码结束（解决冲突后
+自行提交）；无法自动合并的文件（如非文本文件）保留本地版并逐个列出。开启了
+`core.autocrlf` 的环境里基准可能按字节对拍不上（安装基线哈希取自市场源工作区字节）
+——遇到时改用 `--force` 升级后手工重放修改。
+
+升级后三步：重启服务（补列）→ 跑 `rbac:sync-permissions`（新路由入库
+权限点）→ 建议提交一次（git 是你的合并底座）。完整契约与旗标见
+[mooth 文档](https://github.com/gomooth/mooth/blob/main/docs/upgrade-module.md)。
+
+## 多模块共存
+
+市场模块可以多模块并存安装（`add-module` 逐个执行即可），互不感知——
+每模块独立占位三处：`modules/<name>/` 树、`[modules.<name>]` 配置段、
+模块清单条目。
+
+### 发现市场目录
+
+```bash
+mooth list-modules                 # 人读：名称/版本/号段/出厂标记/描述/依赖面
+mooth list-modules --json          # 机器读（AI/脚本消费，字段稳定）
+mooth list-modules --source /path/to/modules-clone   # 离线/网络不稳
+```
+
+数据源是市场仓根的 `.mooth-index.toml` 目录索引，并与 `modules/` 树
+双向对拍：树有目录而索引无条目（漏登记）或索引有条目而树无目录
+（索引幻觉）都会红（退出码 1）——发现漂移时去市场仓补索引，别绕过。
+
+### 号段分配
+
+市场模块错误码是 6 位（位数即命名空间，完整规则见
+`.claude/rules/ecode-lang-standard.md`）：前三位是模块段号，从 **101**
+起逐模块递增，每模块占满后三位共 999 个码（如 rbac 为
+101000–101999）。第二个市场模块领 102 段（102000–102999），依此类推
+——安装不校验号段（模块码是模块内部事实），上架市场前自查不撞段。
+
+### 依赖面声明
+
+每个市场模块的 `modules/<name>/.mooth-module.toml` 声明它对模板仓能力的
+依赖（`requires`——「路径:特征串」形态的特征锚）。安装器安装时对拍：
+目标模板仓缺特征（通常是模板版本旧于模块要求）即拒绝安装并给出
+升级模板指引。模块之间互不依赖（架构规则：模块间只准 facade 只读
+查询），所以多模块安装无顺序要求。
+
+### 安装标记并存
+
+每模块根下有自己的 `.mooth-install.toml` 装时基线（安装器落的版本戳记），
+`upgrade-module` 按模块独立判脏与升级——升级 A 模块时兄弟模块 B 的
+树、基线、配置段零变化（端到端测试守护此契约）。出厂模块
+（account/audit/example/system）随模板仓演进，不适用 remove+add
+重装（升级模板仓即获得其演进）。
 
 ## 模块退役
 
@@ -82,4 +167,5 @@ if !sc.Unrestricted() {
 mooth remove-module rbac    # 删模块树+重生成清单+清配置段
 ```
 
+退役不碰数据库：已建表留存（重装同名模块可续用旧数据）。
 守卫/登录闸随模块卸载自动回退出厂形态（超管枚举校验）（未守护——mooth 仓域行为）。

@@ -18,7 +18,7 @@ func (c *Controller) List(ctx *gin.Context) {
 
 	var in auditsvc.ListRequest
 	if err := ctx.ShouldBindQuery(&in); nil != err {
-		// 绑定失败（如 page=abc/溢出形态）映射 3001 语义错误，
+		// 绑定失败（如 page=abc/溢出形态）映射 10001 语义错误，
 		// 不透传裸 err（restful 无 XError 映射为裸 500）。
 		rru.WithError(xerror.NewXCode(ecode.ErrorBadRequest))
 		return

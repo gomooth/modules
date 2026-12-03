@@ -25,6 +25,7 @@ logs
 
 .idea
 
+.ai-docs
 .claude/*
 !.claude/rules
 !.claude/skills

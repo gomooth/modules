@@ -26,11 +26,10 @@ func New(_ context.Context) app.IApp {
 			"admin-port",
 			registry.PortAdmin,
 			cnf.Addr,
-			cnf.Host,
 			func(r *gin.Engine) {
 				httpserver.Setup(r, "admin")
 				// 面级件经 registry 注册、端口装配取挂（按（order, 注册序）稳定
-				// 排序）：审计采集件 OrderCapture 先于功能件（HTTP 缓存
+				// 排序）：审计采集件 OrderCapture 先于功能件（公开路由 HTTP 缓存
 				// OrderFeature）——采集外置，缓存命中请求也落审计行
 				httpserver.MountPortMiddlewares(r, registry.PortAdmin)
 			},

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestRelease_LIFOOrder(t *testing.T) {
@@ -117,4 +119,42 @@ func TestRegisterRelease_AfterReleasePanics(t *testing.T) {
 		}
 	}()
 	RegisterRelease(func(ctx context.Context) error { return nil })
+}
+
+// TestModuleReleaseRunsBeforeInfra 两级释放语义：模块级（注册序）先于
+// 设施级（LIFO）——模块 Release 可能在收尾时碰 DB/Redis（flush/落库），
+// 须在基础设施关闭前执行；曾经与设施同链 LIFO 导致挂链时序倒挂（模块
+// 排最后、晚于 DB/Redis 关闭）。
+func TestModuleReleaseRunsBeforeInfra(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	var mu sync.Mutex
+	var order []string
+	record := func(name string) func(context.Context) error {
+		return func(context.Context) error {
+			mu.Lock()
+			defer mu.Unlock()
+			order = append(order, name)
+			return nil
+		}
+	}
+
+	RegisterRelease(record("infra-early"))    // 设施：先注册（LIFO 排最后释放）
+	RegisterModuleRelease(record("module-a")) // 模块：注册序
+	RegisterModuleRelease(record("module-b"))
+	RegisterRelease(record("infra-late")) // 设施：后注册（LIFO 先释放）
+
+	require.NoError(t, Release(context.Background()))
+	require.Equal(t, []string{"module-a", "module-b", "infra-late", "infra-early"}, order,
+		"释放序：模块级（注册序）→ 设施级（LIFO）")
+}
+
+// TestModuleReleaseLifecycleInversion 模块级注册同样受生命周期倒置防护。
+func TestModuleReleaseLifecycleInversion(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	require.NoError(t, Release(context.Background()))
+	require.Panics(t, func() { RegisterModuleRelease(func(context.Context) error { return nil }) },
+		"Release 之后注册模块级钩子应 panic（生命周期倒置）")
 }

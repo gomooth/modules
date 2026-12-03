@@ -12,3 +12,4 @@
 模块内部约定（面/能力包/facade/ecode 号段）见各模块 README 与 `.claude/rules/`。
 
 - [成品模块安装](module-market.md) —— 市场仓 rbac 等成品模块的安装/配置/接入范式
+- [模板升级](upgrade-template.md) —— 使用者经 `mooth upgrade-template` 升级平台壳（三方合并护本地修改）

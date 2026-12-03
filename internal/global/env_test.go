@@ -10,7 +10,8 @@ import (
 
 // TestEnvClassifies 环境标识锚（docs/configuration.md「环境变量」）：环境
 // 判定读 [app].env 配置值（prod/local/test，大小写不敏感），不读 APP_ENV
-// 环境变量——prod 判定驱动 CORS fail-secure 等安全缺省。
+// 环境变量——prod 判定驱动 CORS fail-secure 等安全缺省。未识别的取值（未
+// 配置、拼错）按生产形态处理：只有显式的本地与测试才是非生产。
 func TestEnvClassifies(t *testing.T) {
 	saved := config.Current().App.Env
 	t.Cleanup(func() { config.Current().App.Env = saved })
@@ -27,8 +28,10 @@ func TestEnvClassifies(t *testing.T) {
 		{"LOCALHOST", false, true, false},
 		{"test", false, false, true},
 		{"QA", false, false, true},
-		{"dev", false, false, false},
-		{"", false, false, false},
+		{"dev", true, false, false},
+		{"staging", true, false, false},
+		{"prodn", true, false, false},
+		{"", true, false, false},
 	} {
 		config.Current().App.Env = tc.value
 		assert.Equal(t, tc.isProd, Env().IsProd(), "env=%q 的 prod 判定", tc.value)

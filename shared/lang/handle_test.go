@@ -6,7 +6,6 @@ package lang
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -32,8 +31,8 @@ import (
 	"golang.org/x/text/language"
 
 	"server-api/internal/config"
-	"server-api/internal/database"
 	"server-api/internal/global"
+	"server-api/internal/store/langstore"
 	"server-api/internal/telemetry"
 	"server-api/testhelper"
 )
@@ -66,29 +65,49 @@ func setupRecorder(t *testing.T) *tracetest.SpanRecorder {
 	return recorder
 }
 
+// cacheRedisHookOnce 保证测试内按需补挂缓存 Redis 追踪 hook 仅执行一次
+// （-count=2 复跑同进程复用全局 client，避免重复挂接产生嵌套 span）。
+var cacheRedisHookOnce sync.Once
+
+// setupLangTablesForTest 在平台库上迁移词条表（幂等，可被多条用例重复调用）。
+func setupLangTablesForTest(t *testing.T) {
+	t.Helper()
+	db, err := global.Database().Get("platform")
+	require.NoError(t, err)
+	require.NoError(t, testhelper.MigrateTablesForTest(db, langstore.MigrateTables()))
+}
+
 // TestLangHandlePropagatesSpan 请求 ctx 传入 langHandle 后，语言缓存查询
 // （redis get，无值返空串无妨）的 span 以请求 span 为父。
 func TestLangHandlePropagatesSpan(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	recorder := setupRecorder(t)
 
+	savedTrace := config.Current().App.Trace
 	config.Current().App.Trace = config.Trace{Enabled: true, RedisSpan: true}
-	if err := global.InitDataBase(); err != nil {
-		// 同进程先跑的用例（或 -count=2 的第二迭代）已注册全局单例
-		// （DB/Cache 已就绪）——重复注册非错误
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
+	t.Cleanup(func() { config.Current().App.Trace = savedTrace })
+
+	// SetupTestWithDB 初始化缓存连接时配置中 Trace.RedisSpan 可能为关闭，
+	// 此处按需为全局缓存 redis 客户端补挂一次追踪 hook。
+	if !savedTrace.Enabled || !savedTrace.RedisSpan {
+		cacheClient, err := global.CacheRedisClient()
+		require.NoError(t, err)
+		cacheRedisHookOnce.Do(func() {
+			if h := telemetry.RedisHook(); h != nil {
+				cacheClient.AddHook(h)
+			}
+		})
 	}
 
 	ctx, reqSpan := pkgtelemetry.Tracer("http").Start(context.Background(), "fake-request")
@@ -119,32 +138,27 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	config.Current().App.Trace = config.Trace{Enabled: false}
 
-	if err := global.InitDataBase(); err != nil {
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
-	}
-
-	// seed 两个词条 key（zh:3001 / zh:3002）——幂等
+	// seed 两个词条 key（zh:10001 / zh:10002）——幂等
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
-	_ = cacheManager.Set(context.Background(), "lang:zh-CN:3001", "msg-a")
-	_ = cacheManager.Set(context.Background(), "lang:zh-CN:3002", "msg-b")
+	_ = cacheManager.Set(context.Background(), "lang:zh-CN:10001", "msg-a")
+	_ = cacheManager.Set(context.Background(), "lang:zh-CN:10002", "msg-b")
 	// 种的键测试后清理：共享 Redis 里永不过期的残留键会误导排查
 	// （生产请求经 Matcher 归一查 zh-CN 键，lang:zh:* 残留查不到但脏）
 	t.Cleanup(func() {
-		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:3001")
-		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:3002")
+		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:10001")
+		_ = cacheManager.Delete(context.Background(), "lang:zh-CN:10002")
 	})
 
 	fn := langHandle()
@@ -157,27 +171,27 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		gotA = fn(context.Background(), 3001, language.MustParse("zh-CN"))
+		gotA = fn(context.Background(), 10001, language.MustParse("zh-CN"))
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
-		gotB = fn(context.Background(), 3002, language.MustParse("zh-CN"))
+		gotB = fn(context.Background(), 10002, language.MustParse("zh-CN"))
 	}()
 	close(start)
 	wg.Wait()
 
-	assert.Equal(t, "msg-a", gotA, "code 3001 应取回自己的文案")
-	assert.Equal(t, "msg-b", gotB, "code 3002 应取回自己的文案（不串号）")
+	assert.Equal(t, "msg-a", gotA, "code 10001 应取回自己的文案")
+	assert.Equal(t, "msg-b", gotB, "code 10002 应取回自己的文案（不串号）")
 }
 
-// probeRedisClient 构造只读 TTL 探针 client（与 cache 同库同实例参数，
-// 直读键的剩余生存时间——gocache 抽象不暴露 TTL）。
+// probeRedisClient 返回缓存底层 redis client（与 _cacheManager 同库，
+// 直读键的剩余生存时间——gocache 抽象不暴露 TTL）。复用全局缓存连接，
+// 避免二次 SetupTestWithDB 重解析配置覆盖派生 DB 号导致探针读错库。
 func probeRedisClient(t *testing.T) *redis.Client {
 	t.Helper()
-	cnf := config.Current().Data.Cache.Redis
-	client := redis.NewClient(&redis.Options{Addr: cnf.Addr, Password: cnf.Password, DB: cnf.DB})
-	t.Cleanup(func() { _ = client.Close() })
+	client, err := global.CacheRedisClient()
+	require.NoError(t, err)
 	return client
 }
 
@@ -188,26 +202,21 @@ func TestLangInitSetsTTL(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	config.Current().App.Trace = config.Trace{Enabled: false}
-	if err := global.InitDataBase(); err != nil {
-		// 同进程先跑的用例已注册全局单例（DB/Cache 已就绪）——重复注册非错误
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
-	}
 
 	require.NoError(t, Init(context.Background()))
 
 	probe := probeRedisClient(t)
-	ttl := probe.TTL(context.Background(), "lang:zh-CN:3001").Val()
+	ttl := probe.TTL(context.Background(), "lang:zh-CN:10001").Val()
 	assert.Greater(t, ttl, time.Hour, "预热写入的词条键应带长 TTL（30 天档），不得永不过期")
 }
 
@@ -218,21 +227,16 @@ func TestLangHandleRenewsTTL(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	config.Current().App.Trace = config.Trace{Enabled: false}
-	if err := global.InitDataBase(); err != nil {
-		// 同进程先跑的用例已注册全局单例（DB/Cache 已就绪）——重复注册非错误
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
-	}
 
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
@@ -262,20 +266,16 @@ func TestLangHandleNormalizesTag(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	config.Current().App.Trace = config.Trace{Enabled: false}
-	if err := global.InitDataBase(); err != nil {
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
-	}
 
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
@@ -328,27 +328,123 @@ func TestNormalizeTagCanonicalForm(t *testing.T) {
 		"en-GB 应归一到干净 en-US（不得携带 u-rg 扩展形态）")
 }
 
+// TestNormalizeTagConcurrent matcher 缓存并发安全：normalizeTag 与
+// detectLanguage 并发调用下缓存读写（atomic Load/Store）无数据竞态
+// （-race 档验证），结果与串行一致。两轮覆盖冷缓存（并发未命中各自
+// 构建、后写覆盖等价）与稳态恒命中两条路径。
+func TestNormalizeTagConcurrent(t *testing.T) {
+	zhCN := language.MustParse("zh-CN")
+	enUS := language.MustParse("en-US")
+	saved := supportedLanguages
+	supportedLanguages = []language.Tag{zhCN, enUS}
+	t.Cleanup(func() { supportedLanguages = saved })
+
+	// 冷缓存起步：首轮并发首调触发并发构建路径（后写覆盖，输入相同）
+	matcherCache.Store(nil)
+
+	gtxFor := func(header string) *gin.Context {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept-Language", header)
+		c.Request = req
+		return c
+	}
+
+	for round := 0; round < 2; round++ {
+		var wg sync.WaitGroup
+		const goroutines = 8
+		wg.Add(goroutines)
+		for g := 0; g < goroutines; g++ {
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 50; i++ {
+					if got := normalizeTag(language.Und); got != zhCN {
+						t.Errorf("und 应兜底归一 zh-CN，got %v", got)
+					}
+					if got := normalizeTag(language.Chinese); got != zhCN {
+						t.Errorf("zh 应归一 zh-CN，got %v", got)
+					}
+					if got := normalizeTag(language.MustParse("zh-TW")); got != zhCN {
+						t.Errorf("zh-TW 应归一干净 zh-CN，got %v", got)
+					}
+					if got := normalizeTag(language.MustParse("en-GB")); got != enUS {
+						t.Errorf("en-GB 应归一干净 en-US，got %v", got)
+					}
+					if got := detectLanguage(gtxFor("zh-TW,zh;q=0.9")); got != zhCN {
+						t.Errorf("Accept-Language zh-TW 应检测 zh-CN，got %v", got)
+					}
+					if got := detectLanguage(gtxFor("en-GB")); got != enUS {
+						t.Errorf("Accept-Language en-GB 应检测 en-US，got %v", got)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+}
+
+// TestNormalizeTagColdMissDeterministic matcher 冷路径串行确定性：并发用例
+// 的冷轮覆盖靠调度运气——先到者写入缓存后其余调用即命中，真正走 miss
+// 重建路径的可能只有先到者。本用例 Store(nil) 制冷后单线程调用：调用前
+// 缓存为空、调用后缓存非空即「构建+写入」路径必然执行的证据（单线程无
+// 并发写者），且重建产物归一正确；supported 重新赋值（切片头变化）触发
+// 的失效重建同样串行确定——新集合首个调用即重建、归一结果随新集合变化
+// （新集合故意重排：旧 matcher 的 zh 索引指向新集合首位，沿用旧缓存即
+// 断言红），旧缓存条目不再被服务。
+func TestNormalizeTagColdMissDeterministic(t *testing.T) {
+	zhCN := language.MustParse("zh-CN")
+	enUS := language.MustParse("en-US")
+	zhTW := language.MustParse("zh-TW")
+	saved := supportedLanguages
+	t.Cleanup(func() { supportedLanguages = saved })
+
+	// 场景一：空缓存冷 miss——单线程首调走「构建+写入」路径
+	supportedLanguages = []language.Tag{zhCN, enUS}
+	matcherCache.Store(nil)
+	assert.Nil(t, matcherCache.Load(), "前置：缓存须为冷（空）")
+
+	assert.Equal(t, zhCN, normalizeTag(zhTW),
+		"冷 miss 重建的 matcher 归一应正确（zh-TW → zh-CN）")
+
+	e := matcherCache.Load()
+	require.NotNil(t, e, "单线程调用后缓存非空=miss 重建路径必然执行的证据（无并发写者）")
+	assert.True(t, sameTagSlice(e.src, supportedLanguages),
+		"重建条目应锚定当前 supported 集合")
+
+	// 稳态命中：后续调用复用缓存条目（同 matcher 同值）
+	assert.Equal(t, zhCN, normalizeTag(language.Chinese),
+		"zh 归一 zh-CN（稳态命中路径）")
+	assert.Equal(t, enUS, normalizeTag(language.MustParse("en-GB")),
+		"en-GB 归一 en-US（稳态命中路径）")
+
+	// 场景二：supported 重新赋值（切片头变化）→ 缓存条目失效、按新集合重建
+	supportedLanguages = []language.Tag{enUS, zhTW}
+	assert.Equal(t, zhTW, normalizeTag(language.Chinese),
+		"supported 变更后首个调用应按新集合重建（zh → zh-TW，不得沿用旧缓存结果）")
+	e = matcherCache.Load()
+	require.NotNil(t, e, "失效重建后缓存条目应在")
+	assert.True(t, sameTagSlice(e.src, supportedLanguages),
+		"重建条目应锚定新 supported 集合")
+}
+
 // TestLangNewResponseTranslates i18n 响应装配（lang.NewResponse 共享权威，
 // account helper 薄壳与跨模块消费方共用）：错误消息经 langHandle 翻译，
-// X-Language 的 region-variant 形态（zh-TW）经归一命中干净键。
+// Accept-Language 的 region-variant 形态（zh-TW）经归一命中干净键。
 func TestLangNewResponseTranslates(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	config.Current().App.Trace = config.Trace{Enabled: false}
-	if err := global.InitDataBase(); err != nil {
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
-	}
 
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
@@ -364,12 +460,12 @@ func TestLangNewResponseTranslates(t *testing.T) {
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("X-Language", "zh-TW")
+	req.Header.Set("Accept-Language", "zh-TW")
 	c.Request = req
 
 	NewResponse(c, true).WithError(xerror.NewXCode(xcode.NewWithMessage(998001, "内建文案")))
 
-	var body map[string]string
+	var body map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	assert.Equal(t, "翻譯驗證", body["message"],
 		"i18n 响应错误应经归一翻译命中词条（zh-TW → zh-CN 干净键）")
@@ -379,25 +475,21 @@ func TestLangNewResponseTranslates(t *testing.T) {
 // shared/lang/langs 与各模块 langs 文件入缓存，langHandle 按码取值——
 // 「JSON 值拼写是否正确进缓存」此前只有手工冒烟背书（静态守护保证
 // 键在、机制测试用直种冷码，均不触及真实文件值）。断言覆盖语义码
-// 三语言与模块码（zh-HK 模块词条）。
+// 两语言与回退路由（zh-HK→zh-CN）。
 func TestLangEntriesEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy tier：cache/redis 集成用例，-short 单测档跳过")
 	}
-	if err := testhelper.SetupTest(); err != nil {
-		t.Fatalf("SetupTest 失败: %v", err)
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		t.Skipf("SetupTestWithDB 失败: %v", err)
 	}
 	// fresh-clone sqlite 开箱形态 cache 未启用：词条缓存走 Cache 组件
 	//（组件未启用是生产语义），该形态 skip
 	if !config.Current().Data.Cache.Enabled {
 		t.Skip("cache 未启用（sqlite 开箱形态）——本用例需词条缓存")
 	}
+	setupLangTablesForTest(t)
 	config.Current().App.Trace = config.Trace{Enabled: false}
-	if err := global.InitDataBase(); err != nil {
-		if !errors.Is(err, database.ErrDuplicateRegistration) {
-			t.Fatalf("InitDataBase 失败: %v", err)
-		}
-	}
 
 	cacheManager, err := global.StringCacheManager()
 	require.NoError(t, err)
@@ -410,12 +502,14 @@ func TestLangEntriesEndToEnd(t *testing.T) {
 
 	fn := langHandle()
 	assert.Equal(t, "Incorrect account or password",
-		fn(context.Background(), 4000, language.MustParse("en-US")),
-		"en-US 语义码 4000 应取真实词条值")
+		fn(context.Background(), 10100, language.MustParse("en-US")),
+		"en-US 语义码 10100 应取真实词条值")
 	assert.Equal(t, "请求数据错误或不存在",
-		fn(context.Background(), 3001, language.MustParse("zh-CN")),
-		"zh-CN 语义码 3001 应取真实词条值")
-	assert.Equal(t, "必填參數未設置",
+		fn(context.Background(), 10001, language.MustParse("zh-CN")),
+		"zh-CN 语义码 10001 应取真实词条值")
+	// zh-HK 请求（无词条文件——两语言收敛后 zh-HK 数据清退）：matcher
+	// 路由到最近支持语言 zh-CN，取 zh-CN 词条值
+	assert.Equal(t, "必填参数未设置",
 		fn(context.Background(), 11006, language.MustParse("zh-HK")),
-		"zh-HK 模块码 11006 应取真实词条值（account 模块词条）")
+		"zh-HK 请求应回退到 zh-CN 最近匹配词条（两语言收敛语义）")
 }

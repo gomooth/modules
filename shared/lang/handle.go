@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/eko/gocache/lib/v4/store"
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,46 @@ import (
 var single singleflight.Group
 
 var supportedLanguages = make([]language.Tag, 0)
+
+// langMatcherEntry matcher 缓存条目：src 为构建时的 supported 快照
+// （以切片 header 等价判缓存有效）。
+type langMatcherEntry struct {
+	src []language.Tag
+	m   language.Matcher
+}
+
+// matcherCache 语言 matcher 缓存。NewMatcher 每次调用都重建索引 map
+// 与 supported 表——normalizeTag/detectLanguage 是每请求/每错误翻译
+// 路径的重复分配热点，缓存后稳态（Init 定型）恒命中零分配；matcher
+// 为只读结构，缓存写入经 atomic（Load 无锁并发安全）。
+var matcherCache atomic.Pointer[langMatcherEntry]
+
+// matcherFor 取 supported 集合的 matcher（缓存复用）。以切片 header
+// 等价判缓存有效性：supportedLanguages 的可观测变更必经重新赋值发生
+// （Init 终态经 Unique 返回新底层数组、测试直改为新字面量），header
+// 等价即内容等价。并发未命中各自构建、后写覆盖——同输入的构建结果
+// 等价，无正确性影响。
+func matcherFor(supported []language.Tag) language.Matcher {
+	if e := matcherCache.Load(); e != nil && sameTagSlice(e.src, supported) {
+		return e.m
+	}
+	m := language.NewMatcher(supported)
+	matcherCache.Store(&langMatcherEntry{src: supported, m: m})
+	return m
+}
+
+// sameTagSlice 报告两切片是否同底层数组同长度（header 等价即元素
+// 一致）。缓存条目指向的数组此后无原位改写：append 会变长度（触发
+// 重建），Init 内的 sort 与 zh-CN 换位发生在 matcher 构建之前。
+func sameTagSlice(a, b []language.Tag) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	return &a[0] == &b[0]
+}
 
 const (
 	msgKeyFormat = "lang:%s:%d"
@@ -49,12 +90,12 @@ func normalizeTag(tag language.Tag) language.Tag {
 	if tag == language.Und {
 		tag = language.Chinese
 	}
-	if len(supportedLanguages) == 0 {
+	supported := supportedLanguages
+	if len(supported) == 0 {
 		return tag
 	}
-	matcher := language.NewMatcher(supportedLanguages)
-	_, idx, _ := matcher.Match(tag)
-	return supportedLanguages[idx]
+	_, idx, _ := matcherFor(supported).Match(tag)
+	return supported[idx]
 }
 
 // langHandle 返回消息查询闭包。ctx 由调用方传入（请求链路）；
@@ -97,7 +138,7 @@ func langHandle() func(ctx context.Context, code int, lang language.Tag) string 
 }
 
 // Content 获得语言包对应文字
-// 请求头中必须包含 `X-Language` 才可以
+// 请求头中必须包含 `Accept-Language` 才可以
 func Content(ctx context.Context, code xcode.XCode) string {
 	gtx, ok := ctx.(*gin.Context)
 	if !ok {
@@ -121,9 +162,6 @@ func detectLanguage(ctx *gin.Context) language.Tag {
 
 	lang := ctx.GetHeader(restful.LangHeaderKey)
 	if len(lang) == 0 {
-		lang = ctx.GetHeader("Accept-Language")
-	}
-	if len(lang) == 0 {
 		return language.Chinese
 	}
 
@@ -136,8 +174,6 @@ func detectLanguage(ctx *gin.Context) language.Tag {
 	// （如 zh-TW 匹配出 zh-CN-u-rg-twzzzz）——与 normalizeTag 同款以
 	// 索引回查 supported 干净形态（本函数输出再经 langHandle 入口归一
 	// 双保险，键空间恒写入侧形态）。
-	matcher := language.NewMatcher(supported)
-
-	_, idx, _ := matcher.Match(tags...)
+	_, idx, _ := matcherFor(supported).Match(tags...)
 	return supported[idx]
 }

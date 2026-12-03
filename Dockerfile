@@ -3,13 +3,20 @@ FROM golang:1.27-alpine AS builder
 
 RUN set -eux \
     && sed -i 's/dl-cdn.alpinelinux.org/mirrors.ustc.edu.cn/g' /etc/apk/repositories \
-    && apk add upx make gcc musl-dev
+    # git 供版本注入取值，基础镜像不带
+    && apk add upx make gcc musl-dev git
 
 COPY . /src
 WORKDIR /src
 
+# 版本变量注入（与 make build 同口径：镜像内 /healthz 与 -version 不再
+# 恒 unknown）；默认取 git tag（构建参数可覆盖）
+ARG VERSION=dev
 RUN set -ex \
-    && GOPROXY=https://goproxy.cn go build -ldflags="-s -w" -o ./bin/main ./cmd/server \
+    && VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "${VERSION}") \
+    && GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown") \
+    && BUILD_TIME=$(date -u +"%Y-%m-%d %H:%M:%S") \
+    && GOPROXY=https://goproxy.cn go build -ldflags="-s -w -X main.version=$VERSION -X 'main.buildTime=$BUILD_TIME' -X main.gitCommit=$GIT_COMMIT" -o ./bin/main ./cmd/server \
     && upx ./bin/main
 
 

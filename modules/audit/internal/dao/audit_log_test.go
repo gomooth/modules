@@ -2,11 +2,16 @@ package dao_test
 
 import (
 	"context"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/schema"
 
 	"server-api/internal/config"
 	"server-api/internal/global"
@@ -29,7 +34,7 @@ const (
 func TestSaveAndListAudits(t *testing.T) {
 	db, err := global.Database().Get(dao.DBName())
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.AuditLog{}))
+	require.NoError(t, dao.SetupAuditTablesForTest())
 	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE 'audit-t%'") }
 	cleanup()
 	t.Cleanup(cleanup)
@@ -96,7 +101,7 @@ func TestSaveAndListAudits(t *testing.T) {
 
 // TestUnreachableDBSemantics 连接不可达语义分工：Save 静默 nil（异步 writer
 // 丢批路径依赖——运维证据由 writer.persist 的取连接预检日志承担）；List
-// 返回错误（查询面把连接故障包装为 3002 上报，不以 200 空列表掩盖）。
+// 返回错误（查询面把连接故障包装为 ecode.ErrorHandleFailed 上报，不以 200 空列表掩盖）。
 func TestUnreachableDBSemantics(t *testing.T) {
 	cfg := config.Current()
 	if cfg.Modules == nil { // 测试配置无 [modules] 段：nil map 直写 panic
@@ -126,7 +131,7 @@ func TestSaveEmpty(t *testing.T) {
 func TestAuditSoftDeleteNotListed(t *testing.T) {
 	db, err := global.Database().Get(dao.DBName())
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.AuditLog{}))
+	require.NoError(t, dao.SetupAuditTablesForTest())
 	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE 'audit-t%'") }
 	cleanup()
 	t.Cleanup(cleanup)
@@ -149,4 +154,225 @@ func TestAuditSoftDeleteNotListed(t *testing.T) {
 	assert.Equal(t, int64(1), totalAfter)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "audit-t-keep", entries[0].Route)
+}
+
+// TestSaveTruncatesOverlongUA 批量写入时超过 256 字符的 User-Agent 按字符截断，
+// 未超长的不动，整批记录均应正常落库。
+func TestSaveTruncatesOverlongUA(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route = 'audit-t-ua'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	overlong := strings.Repeat("客", 250) + strings.Repeat("a", 50)
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-ua", UA: overlong},
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-ua", UA: "ua-short"},
+	}))
+
+	var uas []string
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("route = ?", "audit-t-ua").
+		Order("id ASC").
+		Pluck("ua", &uas).Error)
+	require.Len(t, uas, 2, "整批两条都应落库")
+	assert.Equal(t, strings.Repeat("客", 250)+strings.Repeat("a", 6), uas[0], "超长 ua 应截到 256 个字符")
+	assert.Equal(t, "ua-short", uas[1], "未超长的 ua 不动")
+}
+
+// TestAuditUATruncationFollowsColumnSize 截断长度与 AuditLog.UA 模型列长保持一致。
+// 对拍以 PostgreSQL 为准（宽松 MySQL 下对常量与列长漂移不敏感）。
+func TestAuditUATruncationFollowsColumnSize(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+
+	s, err := schema.Parse(&model.AuditLog{}, &sync.Map{}, db.NamingStrategy)
+	require.NoError(t, err)
+	field, ok := s.FieldsByDBName["ua"]
+	require.True(t, ok, "AuditLog 应含 ua 列")
+	size, err := strconv.Atoi(field.TagSettings["SIZE"])
+	require.NoError(t, err)
+	require.Positive(t, size)
+
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route = 'audit-t-ua-size'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-ua-size", UA: strings.Repeat("u", size+50)},
+	}))
+
+	var ua string
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("route = ?", "audit-t-ua-size").
+		Order("id DESC").Limit(1).
+		Select("ua").Row().Scan(&ua))
+	assert.Equal(t, size, utf8.RuneCountInString(ua), "截断后的 ua 字符数应等于模型列长")
+}
+
+// TestSaveTruncatesOverlongRoute 未匹配路由回退的原始路径不受路由模式长度约束：
+// 批量写入时超过 191 个字符的路由按字符截断，未超长的不动，整批记录均应正常落库。
+func TestSaveTruncatesOverlongRoute(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE ua = 'audit-t-route-ua'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	overlong := "audit-t-route-" + strings.Repeat("路", 100) + strings.Repeat("r", 136)
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: overlong, UA: "audit-t-route-ua"},
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-route-short", UA: "audit-t-route-ua"},
+	}))
+
+	var routes []string
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("ua = ?", "audit-t-route-ua").
+		Order("id ASC").
+		Pluck("route", &routes).Error)
+	require.Len(t, routes, 2, "整批两条都应落库")
+	assert.Equal(t, "audit-t-route-"+strings.Repeat("路", 100)+strings.Repeat("r", 77), routes[0], "超长路由应截到 191 个字符")
+	assert.Equal(t, "audit-t-route-short", routes[1], "未超长的路由不动")
+}
+
+// TestAuditRouteTruncationFollowsColumnSize 路由截断长度与 AuditLog.Route 模型列长保持一致。
+// 对拍以 PostgreSQL 为准（宽松 MySQL 下对常量与列长漂移不敏感）。
+func TestAuditRouteTruncationFollowsColumnSize(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+
+	s, err := schema.Parse(&model.AuditLog{}, &sync.Map{}, db.NamingStrategy)
+	require.NoError(t, err)
+	field, ok := s.FieldsByDBName["route"]
+	require.True(t, ok, "AuditLog 应含 route 列")
+	size, err := strconv.Atoi(field.TagSettings["SIZE"])
+	require.NoError(t, err)
+	require.Positive(t, size)
+
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE ua = 'audit-t-route-size-ua'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: strings.Repeat("r", size+50), UA: "audit-t-route-size-ua"},
+	}))
+
+	var route string
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("ua = ?", "audit-t-route-size-ua").
+		Order("id DESC").Limit(1).
+		Select("route").Row().Scan(&route))
+	assert.Equal(t, size, utf8.RuneCountInString(route), "截断后的路由字符数应等于模型列长")
+}
+
+// TestAuditBodyDigestTruncationFollowsColumnSize 摘要截断长度与 AuditLog.BodyDigest 模型列长保持一致。
+// 对拍以 PostgreSQL 为准（宽松 MySQL 下对常量与列长漂移不敏感）。
+func TestAuditBodyDigestTruncationFollowsColumnSize(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+
+	s, err := schema.Parse(&model.AuditLog{}, &sync.Map{}, db.NamingStrategy)
+	require.NoError(t, err)
+	field, ok := s.FieldsByDBName["body_digest"]
+	require.True(t, ok, "AuditLog 应含 body_digest 列")
+	size, err := strconv.Atoi(field.TagSettings["SIZE"])
+	require.NoError(t, err)
+	require.Positive(t, size)
+
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route = 'audit-t-digest-size'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-digest-size", BodyDigest: strings.Repeat("d", size+50)},
+	}))
+
+	var digest string
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("route = ?", "audit-t-digest-size").
+		Order("id DESC").Limit(1).
+		Select("body_digest").Row().Scan(&digest))
+	assert.Equal(t, size, utf8.RuneCountInString(digest), "截断后的摘要字符数应等于模型列长")
+}
+
+// TestSaveSanitizesInvalidUTF8 请求头、路径与摘要的字节不保证是合法 UTF-8：批量写入前把
+// route、ua、body_digest 清洗为合法 UTF-8（非法字节序列剔除），超长判定在清洗之后。
+func TestSaveSanitizesInvalidUTF8(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE 'audit-t-utf8%'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-utf8-\xff\xfe-route", UA: "audit-t-utf8-\xff\xfe-ua", BodyDigest: "q=\xff&k=v"},
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-utf8-order", UA: strings.Repeat("客", 255) + "\xff" + "ab"},
+	}))
+
+	var rows []model.AuditLog
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("route LIKE ?", "audit-t-utf8%").
+		Order("id ASC").
+		Select("id", "route", "ua", "body_digest").Find(&rows).Error)
+	require.Len(t, rows, 2, "整批两条都应落库")
+	assert.Equal(t, "audit-t-utf8--route", rows[0].Route, "路由中的非法字节序列应被剔除")
+	assert.Equal(t, "audit-t-utf8--ua", rows[0].UA, "ua 中的非法字节序列应被剔除")
+	assert.Equal(t, "q=&k=v", rows[0].BodyDigest, "摘要中的非法字节序列应被剔除")
+	assert.Equal(t, strings.Repeat("客", 255)+"a", rows[1].UA, "超长判定应在清洗之后（非法字节不计入列长）")
+}
+
+// TestSaveStripsNULBytes NUL 字节（\x00）属合法 UTF-8，PostgreSQL 文本列拒绝 0x00（22021）导致整批丢弃：
+// Save 入口对全部文本列剔除 \x00，并对 account 同样清洗非法 UTF-8；定长列截断在清洗之后。
+func TestSaveStripsNULBytes(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE 'audit-t-nul%'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	require.NoError(t, dao.NewAuditLog().Save(context.Background(), []model.AuditLog{
+		{
+			Port:       "ad\x00min",
+			UserID:     auditTestUserID1,
+			Account:    "a\x00b\xff@t.com",
+			Role:       "su\x00per",
+			Method:     "PO\x00ST",
+			Route:      "audit-t-nul-\x00-route",
+			IP:         "127.0\x00.0.1",
+			UA:         "ua\x00/1.0",
+			TraceID:    "tr\x00ace",
+			BodyDigest: `{"account":"a` + "\x00" + `b"}`,
+		},
+		{
+			Port:   "admin",
+			UserID: auditTestUserID1,
+			Route:  "audit-t-nul-order",
+			UA:     strings.Repeat("客", 255) + "\x00" + "ab",
+		},
+	}))
+
+	var rows []model.AuditLog
+	require.NoError(t, db.Model(&model.AuditLog{}).
+		Where("route LIKE ?", "audit-t-nul%").
+		Order("id ASC").
+		Find(&rows).Error)
+	require.Len(t, rows, 2, "整批两条都应落库")
+	assert.Equal(t, "admin", rows[0].Port)
+	assert.Equal(t, "ab@t.com", rows[0].Account)
+	assert.Equal(t, "super", rows[0].Role)
+	assert.Equal(t, "POST", rows[0].Method)
+	assert.Equal(t, "audit-t-nul--route", rows[0].Route)
+	assert.Equal(t, "127.0.0.1", rows[0].IP)
+	assert.Equal(t, "ua/1.0", rows[0].UA)
+	assert.Equal(t, "trace", rows[0].TraceID)
+	assert.Equal(t, `{"account":"ab"}`, rows[0].BodyDigest)
+	assert.Equal(t, strings.Repeat("客", 255)+"a", rows[1].UA, "NUL 剔除应在列长截断之前")
 }

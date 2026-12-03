@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -181,6 +182,61 @@ func RenderMinimalConfig(t *testing.T, port int) string {
 		t.Fatalf("写最小配置失败: %v", err)
 	}
 	return confPath
+}
+
+// AppendConfig 在已渲染的配置文件末尾追加配置片段（子进程端到端用例按需
+// 加段）；confPath 须已存在。
+func AppendConfig(t *testing.T, confPath, extra string) {
+	t.Helper()
+	f, err := os.OpenFile(confPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("打开配置文件失败: %v", err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("\n" + extra + "\n"); err != nil {
+		t.Fatalf("追加配置失败: %v", err)
+	}
+}
+
+// RewriteConfig 把配置文件里的锚文本替换为新文本后写回。锚须恰好出现一次
+// （零次=模板改了形态、多次=替换面不唯一），否则用例失败——静默的零替换
+// 会让后续断言在未改动的配置上跑出假绿。
+func RewriteConfig(t *testing.T, confPath, from, to string) {
+	t.Helper()
+	raw, err := os.ReadFile(confPath)
+	if err != nil {
+		t.Fatalf("读配置文件失败: %v", err)
+	}
+	if n := bytes.Count(raw, []byte(from)); n != 1 {
+		t.Fatalf("替换锚 %q 应恰好出现一次，实际 %d 次: %s", from, n, confPath)
+	}
+	if err := os.WriteFile(confPath, []byte(strings.ReplaceAll(string(raw), from, to)), 0o644); err != nil {
+		t.Fatalf("写配置文件失败: %v", err)
+	}
+}
+
+// AppLog 返回子进程应用日志全文（storage/logs/<category>/ 下按天一个
+// 日志文件，全部拼接）。没有日志文件即用例失败——先确认日志存在，后续
+// 「含某条」断言的失败才不会被误读成缺那一条。
+func (s *SpawnedServer) AppLog(t *testing.T, category string) string {
+	t.Helper()
+	dir := filepath.Join(s.Cmd.Dir, "storage", "logs", category)
+	files, err := filepath.Glob(filepath.Join(dir, "*.log"))
+	if err != nil {
+		t.Fatalf("匹配应用日志文件失败: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("子进程应用日志目录下没有日志文件: %s", dir)
+	}
+	var sb strings.Builder
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("读应用日志失败: %v", err)
+		}
+		sb.Write(data)
+	}
+	return sb.String()
 }
 
 const minimalConfigTemplate = `[app]

@@ -7,7 +7,8 @@ import (
 )
 
 // Register 挂载用户端路由（面壳：域 Register 组合）。
-// 端口 HTTP 缓存已归位端口装配（经 registry 注册面级件）。
+// 端口 HTTP 缓存：受保护路由在守卫链尾（helper.UserGuard()/helper.AdminGuard()），
+// 公开路由经 registry 面级件挂载。
 func Register(router *gin.Engine) {
 	auth.Register(router)
 

@@ -3,13 +3,10 @@ package file
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"image"
 	"image/jpeg"
-	"math/rand/v2"
 	"os"
 	"path"
 	"strconv"
@@ -33,7 +30,7 @@ func (s *Service) UploadPublic(ctx context.Context, in *UploadRequest) (string, 
 	}
 
 	ext := strings.ToLower(path.Ext(in.File.Filename))
-	name := strings.ToLower(fmt.Sprintf("%s%s", s.makeFilename(in.Genre), ext))
+	name := strings.ToLower(fmt.Sprintf("%s%s", s.makeFilename(), ext))
 
 	now := time.Now()
 	store := storage.Public()
@@ -73,7 +70,12 @@ func (s *Service) UploadPublicBase64(ctx context.Context, in *Base64Request) (st
 	}
 
 	ext := strings.ToLower(path.Ext(in.Filename))
-	name := strings.ToLower(fmt.Sprintf("%s%s", s.makeFilename(in.Genre), ext))
+	// pictures 编码恒 jpeg：扩展名与实际字节一致（.png 扩展名装 JPEG 字节
+	// 是格式错位——消费方按扩展名解类型必错）
+	if in.Genre == "pictures" {
+		ext = ".jpg"
+	}
+	name := strings.ToLower(fmt.Sprintf("%s%s", s.makeFilename(), ext))
 
 	now := time.Now()
 	store := storage.Public()
@@ -121,6 +123,11 @@ func (s *Service) UploadPublicBase64(ctx context.Context, in *Base64Request) (st
 		if err := jpeg.Encode(out, img, &jpeg.Options{Quality: 100}); nil != err {
 			return "", xerror.WrapWithXCode(err, ecode.ErrorFileSave)
 		}
+	default:
+		// 非 pictures 的 Base64 上传未实现——显式拒绝（曾不落盘仍返回
+		// URL；request 层 Validate 挡常规路径，此处护绕过 Validate 的
+		// service 直调方）
+		return "", xerror.NewXCode(ecode.ErrorFileInvalid)
 	}
 
 	url, err := store.URLWithHost(global.Config().Server.Resource.Host)
@@ -161,6 +168,10 @@ func (s *Service) PrepareChunk(ctx context.Context, in *ChunkRequest) (string, e
 	return tmpPath, nil
 }
 
+// maxMergedFileSize 分块合并后的文件大小上限（200MiB）：合并前逐块累加
+// 预判，超限即拒绝、目标文件不落盘。声明为变量供测试调小。
+var maxMergedFileSize int64 = 200 << 20
+
 func (s *Service) FinalizeChunk(ctx context.Context, in *ChunkRequest) (*ChunkResponse, error) {
 	res := &ChunkResponse{
 		Over: false,
@@ -172,9 +183,6 @@ func (s *Service) FinalizeChunk(ctx context.Context, in *ChunkRequest) (*ChunkRe
 	if idx != total-1 {
 		return res, nil
 	}
-
-	ext := strings.ToLower(path.Ext(in.File.Filename))
-	name := strings.ToLower(fmt.Sprintf("%s%s", s.makeFilename(in.Genre), ext))
 
 	now := time.Now()
 	store := storage.Public()
@@ -193,6 +201,24 @@ func (s *Service) FinalizeChunk(ctx context.Context, in *ChunkRequest) (*ChunkRe
 	if err != nil {
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorFileUpload)
 	}
+
+	// 合并前校验，先于目标文件的创建：块须齐全（末块可能先于其他块到达，
+	// 缺块时客户端补齐后重发末块即可），且总大小不得超过上限
+	chunkNameFormat := "chunk-%d"
+	var mergedSize int64
+	for i := range total {
+		info, statErr := os.Stat(path.Join(tmpDir, fmt.Sprintf(chunkNameFormat, i)))
+		if statErr != nil {
+			return nil, xerror.NewXCode(ecode.ErrorFileInvalid, "分块未上传完整")
+		}
+		mergedSize += info.Size()
+	}
+	if mergedSize > maxMergedFileSize {
+		return nil, xerror.NewXCode(ecode.ErrorFileInvalid, "合并后的文件超出大小上限")
+	}
+
+	ext := strings.ToLower(path.Ext(in.File.Filename))
+	name := strings.ToLower(fmt.Sprintf("%s%s", s.makeFilename(), ext))
 
 	store = store.AppendDir(in.Genre, now.Format("2006"), now.Format("01")).
 		SetName(name)
@@ -215,7 +241,6 @@ func (s *Service) FinalizeChunk(ctx context.Context, in *ChunkRequest) (*ChunkRe
 		_ = fd.Close()
 	}()
 
-	chunkNameFormat := "chunk-%d"
 	for i := range total {
 		chunkName := fmt.Sprintf(chunkNameFormat, i)
 		tmpFile := path.Join(tmpDir, chunkName)
@@ -224,6 +249,8 @@ func (s *Service) FinalizeChunk(ctx context.Context, in *ChunkRequest) (*ChunkRe
 			return err
 		})
 		if nil != err {
+			// 半截产物对调用方无用——删除后返回，对外目录不留残缺文件
+			_ = os.Remove(storePath)
 			return nil, xerror.WrapWithXCode(err, ecode.ErrorFileSave)
 		}
 	}
@@ -240,17 +267,8 @@ func (s *Service) FinalizeChunk(ctx context.Context, in *ChunkRequest) (*ChunkRe
 	return res, nil
 }
 
-func (s *Service) makeFilename(secret string) string {
-	h := md5.New()
-	h.Write([]byte(strconv.FormatInt(int64(rand.Int32()), 10)))
-	h.Write([]byte("-"))
-	h.Write([]byte(strconv.FormatInt(time.Now().UnixNano(), 10)))
-	h.Write([]byte("-"))
-	h.Write([]byte(strconv.FormatInt(rand.Int64(), 10)))
-
-	name := hex.EncodeToString(h.Sum([]byte(secret)))
-
-	r := strconv.FormatInt(rand.Int64(), 10)[0:6]
-
-	return fmt.Sprintf("%s_%s", name, r)
+func (s *Service) makeFilename() string {
+	// idgen 十六进制形态（全局进程单例，保证唯一——替代 md5+rand 的
+	// 概率唯一）
+	return fmt.Sprintf("%x", global.IDGen().Next())
 }

@@ -3,7 +3,9 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -16,27 +18,28 @@ import (
 // Runner 通用 HTTP 端口运行器：三个端口（user/admin/openapi）的公共生命周期壳。
 // 端口差异经 setup（中间件链构造）注入；路由一律经 registry 装配清单挂载。
 type Runner struct {
-	name   string
-	port   registry.Port
-	addr   string
-	host   string
+	name string
+	port registry.Port
+	addr string
+
 	setup  func(*gin.Engine)
 	server *http.Server
 }
 
 // NewRunner 构造端口运行器（配置此刻已加载：bootstrap 在 initialize 之后注册 apps）。
-func NewRunner(name string, port registry.Port, addr, host string, setup func(*gin.Engine)) *Runner {
+func NewRunner(name string, port registry.Port, addr string, setup func(*gin.Engine)) *Runner {
 	return &Runner{
 		name:  name,
 		port:  port,
 		addr:  addr,
-		host:  host,
 		setup: setup,
 	}
 }
 
-// Start 启动端口：校验配置 → 组装引擎 → 挂载路由 → 异步监听。
-// 运行期监听错误经 ReportStartError 上报（触发全进程优雅关闭）。
+// Start 启动端口：校验配置 → 组装引擎 → 挂载路由 → 同步绑定 → 异步服务。
+// 绑定失败（地址占用等）属启动期错误当场返回；运行期 Serve 错误经
+// ReportStartError 上报（触发全进程优雅关闭）。「listening」日志在绑定
+// 成功后才打——调用方拿到 nil 返回即可确定端口已在accept。
 func (r *Runner) Start() error {
 	addr := strings.TrimSpace(r.addr)
 	if len(addr) == 0 {
@@ -52,16 +55,24 @@ func (r *Runner) Start() error {
 		mount(engine)
 	}
 
-	slog.Info(r.name+" listening and serving HTTP", "addr", addr)
-	slog.Info(r.name + " starting...")
-
 	r.server = &http.Server{
 		Addr:    addr,
 		Handler: engine,
+		// 慢请求头攻击（slowloris）防线：读头超时上限（业务端口对外暴露）
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	// 同步绑定：失败即启动失败（fail-loud），不再延到异步上报路径
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("%s listen %s failed: %w", r.name, addr, err)
+	}
+
+	slog.Info(r.name+" listening and serving HTTP", "addr", addr)
+	slog.Info(r.name + " starting...")
+
 	go func() {
-		if err := r.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := r.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			ReportStartError(r.name, err)
 		}
 	}()

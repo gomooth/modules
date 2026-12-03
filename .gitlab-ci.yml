@@ -30,6 +30,32 @@ test:
     - go build ./...
     - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
 
+# test:postgres：方言矩阵的 PostgreSQL 一档——手动触发，不拖慢每次流水线。
+# 与 test 同口径（拷 CI 配置后改写地址），数据库连接切到 postgres service；
+# 口令是该作业一次性服务容器的约定值，经变量同时注入服务与连接串
+test:postgres:
+  stage: test
+  image: golang:1.27
+  when: manual
+  services:
+    - name: redis:7-alpine
+      alias: redis
+    - name: postgres:14-alpine
+      alias: postgres
+  variables:
+    CGO_ENABLED: "1"
+    POSTGRES_PASSWORD: "ci-only"
+    POSTGRES_DB: "platform"
+    PG_TEST_DSN: "host=postgres user=postgres password=ci-only dbname=platform port=5432 sslmode=disable TimeZone=Asia/Shanghai"
+  script:
+    - cp storage/config/config.ci.toml storage/config/config.toml
+    - sed -i 's/127\.0\.0\.1:6379/redis:6379/g' storage/config/config.toml
+    - sed -i 's/^        type        = "sqlite"/        type        = "postgres"/' storage/config/config.toml
+    - 'sed -i "s|^        dsn         = \"storage/db/platform.db\"|        dsn         = \"$PG_TEST_DSN\"|" storage/config/config.toml'
+    - grep -nE '^        (type|dsn) ' storage/config/config.toml
+    - go build ./...
+    - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
+
 # golangci-lint：分诊期报告不阻断（allow_failure）；镜像钉 v2.15.0 防漂移
 # （分诊期增量对比才有意义，升级时显式改 tag）。官方镜像 CGO/类型检查
 # 可能有噪音——分诊期容忍，只看报告增量）

@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gomooth/mq"
 )
 
 // Port 端口名：一张受众面一个端口，各端口鉴权独立。
@@ -31,10 +33,10 @@ var (
 	bootHooks         []func(ctx context.Context) error
 	migrations        []func(ctx context.Context) error
 
-	// adminRoleCheckFactory 管理端守卫角色段注入位（单值，后注册覆盖）。
-	adminRoleCheckFactory func() gin.HandlerFunc
-	// adminLoginGate 管理端登录资格闸注入位（单值，后注册覆盖）。
-	adminLoginGate func(ctx context.Context, userID uint) bool
+	// adminRoleCheckFactories 管理端守卫角色段注入位（追加；未登记=出厂默认）。
+	adminRoleCheckFactories []func() gin.HandlerFunc
+	// adminLoginGates 管理端登录资格闸注入位（追加；未登记=出厂默认）。
+	adminLoginGates []func(ctx context.Context, userID uint) bool
 )
 
 // ResetForTest 清空全部注册表（测试专用：进程内复跑重置——
@@ -50,36 +52,36 @@ func ResetForTest() {
 	mqList = nil
 	bootHooks = nil
 	migrations = nil
-	adminRoleCheckFactory = nil
-	adminLoginGate = nil
+	adminRoleCheckFactories = nil
+	adminLoginGates = nil
 }
 
 // RegisterAdminRoleCheck 登记管理端守卫的角色校验段实现（模块 Register 相位
-// 注入，如 RBAC 的权限校验件；重复注册后注册者胜）。未注入时调用方
-// （account 守卫组合单点）用出厂默认（WithRole 枚举校验）——注入即替换、
-// 卸载自动回退的段反转契约位。
+// 注入，如 RBAC 的权限校验件；多次登记按序追加，调用方逐个挂载、任一拒绝
+// 即止）。未登记时调用方（account 守卫组合单点）用出厂默认（WithRole 枚举
+// 校验）；登记非空时出厂默认不叠加——登记即接管、卸载自动回退的段反转契约位。
 func RegisterAdminRoleCheck(factory func() gin.HandlerFunc) {
 	if factory == nil {
 		return
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	adminRoleCheckFactory = factory
+	adminRoleCheckFactories = append(adminRoleCheckFactories, factory)
 }
 
-// AdminRoleCheck 取管理端守卫角色段工厂；injected=false 表示未注入，
-// 调用方走出厂默认。
-func AdminRoleCheck() (factory func() gin.HandlerFunc, injected bool) {
+// AdminRoleChecks 取管理端守卫角色段工厂（注册顺序；返回切片副本，改动
+// 不回写注册表）。长度为 0 表示未登记，调用方走出厂默认。
+func AdminRoleChecks() []func() gin.HandlerFunc {
 	mu.Lock()
 	defer mu.Unlock()
-	if adminRoleCheckFactory == nil {
-		return nil, false
-	}
-	return adminRoleCheckFactory, true
+	factories := make([]func() gin.HandlerFunc, len(adminRoleCheckFactories))
+	copy(factories, adminRoleCheckFactories)
+	return factories
 }
 
 // RegisterAdminLoginGate 登记管理端登录资格闸（模块 Register 相位注入；
-// 重复注册后注册者胜）。返回值契约：true=准许签发 admin JWT、false=拒绝。
+// 多次登记按序追加、须全部通过，登记非空时出厂默认不叠加）。返回值契约：
+// true=准许签发 admin JWT、false=拒绝。
 // 实现方必须 fail-secure：查库失败按 false 折叠、不得 panic、不得慢查询
 // 拖垮登录链路（gate 挂在登录同步路径上）。
 func RegisterAdminLoginGate(fn func(ctx context.Context, userID uint) bool) {
@@ -88,18 +90,17 @@ func RegisterAdminLoginGate(fn func(ctx context.Context, userID uint) bool) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	adminLoginGate = fn
+	adminLoginGates = append(adminLoginGates, fn)
 }
 
-// AdminLoginGate 取管理端登录资格闸；injected=false 表示未注入，
-// 调用方走出厂默认（genre 超管判定）。
-func AdminLoginGate() (fn func(ctx context.Context, userID uint) bool, injected bool) {
+// AdminLoginGates 取管理端登录资格闸（注册顺序；返回切片副本，改动不
+// 回写注册表）。长度为 0 表示未登记，调用方走出厂默认（genre 超管判定）。
+func AdminLoginGates() []func(ctx context.Context, userID uint) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	if adminLoginGate == nil {
-		return nil, false
-	}
-	return adminLoginGate, true
+	gates := make([]func(ctx context.Context, userID uint) bool, len(adminLoginGates))
+	copy(gates, adminLoginGates)
+	return gates
 }
 
 // RegisterBootHook 登记启动钩子：在基础设施初始化与迁移完成后执行
@@ -205,7 +206,9 @@ func PortMiddlewares(port Port) []func() []gin.HandlerFunc {
 type Job struct {
 	Name string
 	Spec string
-	Run  func(ctx context.Context) error
+	// Timeout 单轮执行超时（可选，>0 时优先于 [job].timeout；任务体须使用传入的 ctx 才受超时约束）。
+	Timeout time.Duration
+	Run     func(ctx context.Context) error
 }
 
 // RegisterJob 登记定时任务（crontab 运行器统一包装日志/失败落库）。
@@ -247,13 +250,17 @@ func CommandByName(name string) (Command, bool) {
 	return c, ok
 }
 
-// Consumer 消费者登记项：Engine ∈ {redis, kafka, httpsqs}，
-// Handle 为归一化消息处理签名（引擎适配由 queuer 运行器完成）。
+// Consumer 消费者登记项：Engine ∈ {redis, kafka, httpsqs, rabbitmq}。
+// 处理器二选一：Handle 为归一化消息处理签名（引擎适配由 queuer 运行器完成）；
+// Handler 为原生 mq.IHandler——运行器把引擎给的原始消息原样交给它（引擎
+// 身份与专有字段保留），它若另实现 mq.DeadLetterHandler 即承载业务死信
+// （重试耗尽后先于平台落库被调用）。两者同时登记或都留空，运行器启动报错。
 type Consumer struct {
-	Engine string
-	Topic  string
-	Group  string
-	Handle func(ctx context.Context, topic string, payload []byte) error
+	Engine  string
+	Topic   string
+	Group   string
+	Handle  func(ctx context.Context, topic string, payload []byte) error
+	Handler mq.IHandler
 }
 
 // RegisterConsumer 登记消费者。

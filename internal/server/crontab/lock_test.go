@@ -1,15 +1,16 @@
 package crontab
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gomooth/pkg/job"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"server-api/internal/global"
 )
 
 // 本文件为纯单测：用例全用 fake tryLock（包级注入缝替换 + t.Cleanup 复位），
@@ -85,31 +86,42 @@ func TestLockedJobRunsWhenLockerUnavailable(t *testing.T) {
 	assert.Equal(t, 1, inner.calls, "locker 不可用时应无锁照跑")
 }
 
-// TestLockedJobPanicStillReleases panic 轮 release 仍被调（defer 语义）。
-// panic 归因与执行指标已归 pkg（job.run.total{result=panic}），此处只锚定
-// 锁语义：按 register() 同款两选项构造 pkg 链（FailedSaver 在 panic 路径
-// 不触发、不碰 DB），inner panic 被 pkg recover 兜住后 defer release 照常
-// 执行。
+// TestLockedJobPanicStillReleases panic 轮 release 仍被调（defer 语义），
+// 且任务体 panic 在适配层转为错误进入包装链的失败登记。
 func TestLockedJobPanicStillReleases(t *testing.T) {
+	const name = "unit.panic-job"
+	t.Cleanup(func() {
+		runningRounds.Delete(name)
+		lockSkipCounts.Delete("jobTask:" + name)
+	})
+
 	var released int
 	fakeSeams(t, func(string) (func(), bool, error) {
 		return func() { released++ }, true, nil
 	})
 
-	const name = "unit.panic-job"
-	s := New(context.Background()).(*server)
+	var buf bytes.Buffer
+	testLog := slog.New(slog.NewTextHandler(&buf, nil))
 
+	var savedErr error
 	wrapper := job.NewCronJobWrapper(
-		job.WrapWithLogger(global.Log),
-		job.WrapWithFailedSaver(s.failedSaverFor(name)),
+		job.WrapWithLogger(testLog),
+		job.WrapWithFailedSaver(func(_ context.Context, _ string, _ []string, err error) {
+			savedErr = err
+		}),
 	)
 	inner := wrapper.FromCommandJob(context.Background(), name, funcJob{
-		run: func(context.Context) error { panic("unit: job panic") },
+		name: name,
+		run:  func(context.Context) error { panic("unit: job panic") },
+		log:  testLog,
 	})
 
-	s.decorate(name, inner).Run()
+	s := New(context.Background()).(*server)
+	require.NotPanics(t, func() { s.decorate(name, inner).Run() })
 
 	assert.Equal(t, 1, released, "panic 轮 release 仍应调用（defer 语义）")
+	require.Error(t, savedErr, "任务体 panic 应转为错误并进入失败登记")
+	assert.Contains(t, savedErr.Error(), "unit: job panic")
 }
 
 // TestLockSkipWarnThrottle 锁占告警限频节奏（audit drops 同款）：首条即报、
@@ -134,4 +146,79 @@ func TestLockSkipWarnThrottle(t *testing.T) {
 
 	wB, _ := lockSkipWarn("jobTask:unit.b")
 	assert.True(t, wB, "不同 key 独立计数首条告警")
+}
+
+// gateCronJob 带钩子的假 inner：用于控制轮次进入与阻塞退出时机。
+type gateCronJob struct {
+	calls int
+	onRun func()
+}
+
+func (g *gateCronJob) Run() {
+	g.calls++
+	if g.onRun != nil {
+		g.onRun()
+	}
+}
+
+// TestLockedJobSkipsOverlappingRound 同进程内上一轮未结束时，下一轮在取分布式
+// 锁之前即被拦截跳过，并走同一限频告警通道；上一轮结束后下一轮恢复正常执行。
+func TestLockedJobSkipsOverlappingRound(t *testing.T) {
+	const name = "unit.overlap-job"
+	t.Cleanup(func() {
+		runningRounds.Delete(name)
+		lockSkipCounts.Delete("jobTask:" + name)
+	})
+
+	var logBuf bytes.Buffer
+	savedLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+	t.Cleanup(func() { slog.SetDefault(savedLogger) })
+
+	var lockCalls atomic.Int64
+	fakeSeams(t, func(string) (func(), bool, error) {
+		lockCalls.Add(1)
+		return func() {}, true, nil
+	})
+
+	s := New(context.Background()).(*server)
+	entered := make(chan struct{})
+	finish := make(chan struct{})
+	done := make(chan struct{})
+
+	first := &gateCronJob{
+		onRun: func() {
+			close(entered)
+			<-finish
+		},
+	}
+	go func() {
+		defer close(done)
+		s.decorate(name, first).Run()
+	}()
+
+	<-entered
+	before := lockCalls.Load()
+
+	second := &gateCronJob{}
+	s.decorate(name, second).Run()
+
+	assert.Equal(t, int64(0), lockCalls.Load()-before, "同任务上一轮未结束时不得取分布式锁")
+	assert.Zero(t, second.calls, "同任务上一轮未结束时本轮 inner 不应执行")
+
+	var skipped int64
+	if v, ok := lockSkipCounts.Load("jobTask:" + name); ok {
+		skipped = v.(*atomic.Int64).Load()
+	}
+	assert.Equal(t, int64(1), skipped, "同进程重叠跳过应与锁占跳过走同一告警通道（同键计数）")
+	assert.Contains(t, logBuf.String(), "previous round still running", "同进程重叠跳过应输出告警文案")
+
+	close(finish)
+	<-done
+
+	third := &gateCronJob{}
+	s.decorate(name, third).Run()
+
+	assert.Equal(t, 1, third.calls, "上一轮结束后下一轮应正常执行")
+	assert.Equal(t, int64(2), lockCalls.Load(), "放行的两轮各取一次分布式锁")
 }

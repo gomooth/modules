@@ -114,6 +114,12 @@ func Init() error {
 	}
 
 	if metricsCnf.Enabled {
+		// 双空出口告警：enabled 但 otlp_endpoint 与 prom_addr 均空时构建
+		// 零 reader provider——指标全丢弃且无感知（对照 trace ratio 缺省
+		// 告警先例；不报错：保留理论上只做内存计数的场景）
+		if metricsCnf.OtlpEndpoint == "" && metricsCnf.PromAddr == "" {
+			slog.Warn("[app.metrics] enabled but otlp_endpoint and prom_addr both empty — metrics have no exporter (all dropped); configure either one to export")
+		}
 		mp, handler, err := buildMeterProvider(metricsCnf)
 		if err != nil {
 			return err

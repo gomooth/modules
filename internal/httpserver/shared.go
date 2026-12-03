@@ -14,26 +14,44 @@ import (
 )
 
 // Setup 组装端口基础中间件链（顺序不要随意调整）：
-// Recovery → CORS(port) → XSSFilter → TraceContext → Metrics → HttpContext → [HttpLogger]。
+// Recovery → SecurityHeaders → CORS(port) → XSSFilter → TraceContext → Metrics →
+// [HttpLogger] → BodyLimit → HttpContext。
 // port ∈ "user"/"admin"（"openapi" 机器面不走 Setup：无 CORS/XSS，自备链）。
-// 端口 HTTP 缓存不在此挂：实现归模块（account/internal/middleware），
-// 由面挂载点按 [server.<port>].cache.enabled 门控自挂（路由组级选择）。
+// Recovery 为本包自研件（panic 落文件日志+trace_id，替代 gin.Recovery 的
+// 纯 stderr 形态，见 recovery.go）。
+// SecurityHeaders 紧随 Recovery、在 CORS 之外层：CORS 应答预检请求时中止
+// 后续处理，安全头须在那之前设好（见 security_headers.go）。
+// HttpLogger 排在 BodyLimit 之前：被上限件拒绝的 413/400 同样落访问日志
+// （拒绝原因经 gin 错误链入日志，仅错误日志模式下同样可见）；上限件拒绝时
+// 清空请求体引用，日志件在链解时读取请求体、不会把超限体读回；访问日志在
+// 链解时才发出，此时内环 HttpContext 已结束 span，故以 TraceAwareAccessLogger
+// 包装日志器补注 trace_id/span_id。
+// BodyLimit 排在 TraceContext 与 Metrics 之后：被拒的 413 同样计指标、带
+// 链路上下文，与开放面链一致（三端口对被拒请求的可观测性相同）；排在
+// HttpContext 之前：超限请求不建 server span，也不到达一切读请求体的下游件
+// （端口面级件如审计快照、处理器）。
+// 端口 HTTP 缓存不在此挂：受保护路由的缓存件在鉴权守卫链尾
+// （modules/account/internal/helper/guard.go），公开路由的匿名缓存件经
+// registry 面级件登记、随端口装配挂载（MountPortMiddlewares）。
 func Setup(r *gin.Engine, port string) {
-	r.Use(gin.Recovery())
+	r.Use(Recovery())
+	r.Use(SecurityHeaders())
 	r.Use(CORS(port))
 
 	r.Use(XSSFilter())
 	r.Use(TraceContext())
 	r.Use(Metrics(port))
-	r.Use(middleware.HttpContext())
 
 	// 开启 http 日志
 	if global.Config().App.Log.HttpLog && global.Log != nil {
 		r.Use(middleware.HttpLogger(middleware.HttpLoggerOption{
-			Logger:    global.Log,
+			Logger:    TraceAwareAccessLogger(global.Log),
 			OnlyError: global.Config().App.Log.HttpLogOnlyError,
 		}))
 	}
+
+	r.Use(BodyLimit())
+	r.Use(middleware.HttpContext())
 
 	// 非调试模式下，启用发布模式
 	if global.Env().IsProd() && global.Config().App.Log.Level != "debug" {

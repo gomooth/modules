@@ -24,10 +24,11 @@ import (
 
 // TestLoginAuthErrorExitStatus 登录认证失败的 HTTP 出口语义（出口冒烟）：
 // 错误密码 → service 返回 ecode.ErrorAuthParams
-// （4000）→ restful 出口按 e.HttpStatus() 渲染 401，客户端语义错误不再
+// （10100）→ restful 出口按 e.HttpStatus() 渲染 401，客户端语义错误不再
 // 污染 5xx 监控。真实 HTTP 形态对照 guard_flow/login_rate_limit 先例
 // （NewServer + HttpContext 前提链）。
 func TestLoginAuthErrorExitStatus(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	ctx := context.Background()
 	// fresh-clone sqlite 开箱形态 redis 未启用：JWT 有状态 store 不可用
 	//（登录→带 token 受保护链路的核心行为无法测，组件未启用是生产语义），
@@ -80,13 +81,13 @@ func TestLoginAuthErrorExitStatus(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusCreated, resp.StatusCode, "正确密码应登录成功（201）")
 
-	// 错误密码 → 4000 认证错误 → 401 出口（修复前为 500）
+	// 错误密码 → 10100 认证错误 → 401 出口（修复前为 500）
 	resp2, err := http.Post(srv.URL+"/user/account/auth/tokens", "application/json",
 		strings.NewReader(`{"account":"`+loginAccount+`","password":"exit-wrong-pass"}`))
 	require.NoError(t, err)
 	defer resp2.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp2.StatusCode,
-		"认证失败（4000）应出口 401 而非 500")
-	assert.Equal(t, "4000", resp2.Header.Get(restful.ErrorCodeHeaderKey),
-		"应携带 4000 错误码头（锚定确为 ErrorAuthParams 路径）")
+		"认证失败（10100）应出口 401 而非 500")
+	assert.Equal(t, "10100", resp2.Header.Get(restful.ErrorCodeHeaderKey),
+		"应携带 10100 错误码头（锚定确为 ErrorAuthParams 路径）")
 }

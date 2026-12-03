@@ -42,11 +42,7 @@ import (
 
 ## 日志与链路追踪
 
-- **业务日志一律用 `slog.InfoContext(ctx, ...)` 等 `*Context` 形式**。判据：函数作用域内能拿到真实 ctx（形参 ctx / `c.Request.Context()`）才传——链路上的日志才会自动携带 `trace_id`/`span_id`（`[app.trace]` 开启时，行尾追加）。纯启动期/挂载期日志保持 `slog.Info`，不强包 Background。
-- 工厂函数模式不变（见上）——ctx 仍经方法参数传递，链路 ctx 从入口（HTTP 请求 / cron 轮次 / MQ 消费 / cmd）自然流入。
-- 出站 HTTP 调用注入链路：`telemetry.InjectTraceHeader(ctx, header)`（`internal/telemetry`，无有效 span 时不注入）。
-- MQ 生产传 ctx 即传播（kafka 经消息 header、redis/httpsqs 仅 JSON payload 且会向 payload 追加字段——异构消费方须知）。
-- `sample_ratio` 缺省 0.0=全丢弃：`[app.trace]` 段手写时必须显式 `sample_ratio = 1.0`；trace 段不支持热重载，改动需重启。
+- 日志必须携带链路 ctx（硬规则见 [log-standard.md](log-standard.md)）；`sample_ratio` 缺省 0.0=全丢弃，`[app.trace]` 手写时必须显式 `sample_ratio = 1.0`。
 
 ## 设计模式
 

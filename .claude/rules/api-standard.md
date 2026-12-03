@@ -16,7 +16,7 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
 ```
 
 - 严格按照 `controller -> service -> dao` 三层隔离
-- `controller` 仅负责接收请求参数，封装响应，基础参数校验，以及流程流转
+- `controller` 仅负责接收请求参数，封装响应，基础参数校验，以及流程流转；传给下层的上下文一律用请求自身的 `c.Request.Context()`（生成基线即此形态）
 - `service` 负责业务逻辑实现；能力包（request/response/service 三件套）结构与规则见 [service-standard.md](service-standard.md)
 - 请求参数必须实现 `validator.IValidator` 接口
 
@@ -29,9 +29,9 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
   service 侧 `request_<x>.go` / `response_<x>.go` 同理；③`router.go`
   恒在（Register 是面壳组合锚点，禁止并入其他文件）
 - mooth 相容：gen-api 只写五个固定基线文件、不扫描不清理域目录——
-  `controller_*.go` 等手写生长文件对脚手架不可见；**域一旦手写生长，
-  不再对它重跑 gen-api**（会覆盖基线文件回骨架；路由挂载幂等——面壳
-  已挂载检测使命重跑不触碰手改接线形态）
+  `controller_*.go` 等手写生长文件对脚手架不可见；重跑 gen-api 默认
+  不覆盖与生成结果不同的文件（拒绝先于写盘、非零退出码列明出路；确需
+  回骨架加 `--force`，覆盖前原文件备份）；面壳挂载幂等——重跑不触碰手改接线形态
 
 ### 端口选择规则：user / admin / openapi
 
@@ -54,13 +54,13 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
 - URL 形态 = `[<端口段>/]<模块段>/<资源>`——**模块段恒存在**；端口段 iff 目录隔离
 - 隔离模式是端口级配置（`[server.<port>].isolation`）：`path`=目录隔离（同域名前缀路由，admin/user 缺省）、`domain`=域名隔离（独立域名，openapi 缺省）；非法取值启动报错；改后需重启
 - **一切前缀经 `shared/facepath` 的 `Prefix(port, module)` 求值**（挂载闭包期 post-Boot；account 面壳与 mooth 生成面壳同构，禁手写字面前缀）——mooth V6 面壳自带公开组 `public`（无 guard）与受保护组 `protected`，gen-api 默认挂 `protected`、`--public` 挂 `public`（公开端点同持模块段，不落端口根）
-- 端口探针（`/ping` `/healthz` `/readyz` `/endpoint`）与静态资源（`/storage/*`）是端口级，无模块段、不随模式变化
+- 端口探针（`/ping` `/healthz` `/readyz` `/endpoint`）与静态资源（`/storage/*`）是端口级，无模块段、不随模式变化；`/endpoint` 是请求回显调试端点，仅在非生产环境挂载
 
 ## Controller 规则
 
 - `Controller` 是空结构体 `type Controller struct{}`，方法使用指针接收者 `(c *Controller)`
 - 参数解析绑定方式：`GET` 用 `ShouldBindQuery`，`POST/PUT` 用 `ShouldBindJSON`
-- 请求参数校验委托给 `Request` 的 `Validate()` 方法，并使用 `xerror.NewXCode(xcode.RequestParamError, err.Error())` 包装
+- 请求参数校验委托给 `Request` 的 `Validate()` 方法，并使用 `xerror.NewXCode(xcode.RequestParamError, err.Error())` 包装；入参不做 HTML 净化，XSS 防线在输出侧（见 `docs/notes.md`「安全警告」），确需净化的富文本字段按路由与字段显式开启
 - 路径参数用 `github.com/gomooth/utils` 包工具函数，如 `valutil.Int(ctx.Param("id"))` 等
 - 使用 `new(svc.Service)` 实例化 `Service`，不用构造函数（svc 别名导入见 [service-standard.md](service-standard.md)）
 - 面内响应用 `lang.NewResponse(ctx, true)` 处理响应（i18n 错误提示经词条翻译，X-Language 生效；shared/lang 共享权威）；account 模块内等价薄壳 `helper.NewResponse(ctx, true)`（模块私有 helper，跨模块勿 import——一律用 shared/lang 形态）

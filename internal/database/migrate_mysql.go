@@ -57,3 +57,29 @@ func patchTimeColumnsMySQL(db *gorm.DB, model any) error {
 	}
 	return nil
 }
+
+// reserveAutoIncrementMySQL 空表自增起点抬到 2（种子管理员以固定主键 1 落库，
+// id 1 保留）。仅空表执行——存量表的自增水位不回拨；带显式主键的种子行
+// 落库后 InnoDB 会把水位自动推到 max+1，无需额外对齐。
+func reserveAutoIncrementMySQL(db *gorm.DB, model any) error {
+	s, err := schema.Parse(model, &sync.Map{}, db.NamingStrategy)
+	if err != nil {
+		return err
+	}
+	pk := s.PrioritizedPrimaryField
+	if pk == nil || pk.DBName == "" || !pk.AutoIncrement {
+		return nil
+	}
+
+	var count int64
+	if err := db.Table(s.Table).Count(&count).Error; err != nil {
+		return fmt.Errorf("reserve first id %s failed: %w", s.Table, err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if err := db.Exec(fmt.Sprintf("ALTER TABLE `%s` AUTO_INCREMENT = 2", s.Table)).Error; err != nil {
+		return fmt.Errorf("reserve first id %s failed: %w", s.Table, err)
+	}
+	return nil
+}

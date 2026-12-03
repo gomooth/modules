@@ -25,10 +25,11 @@ func (c *Controller) Token(ctx *gin.Context) {
 		return
 	}
 
-	token, err := new(svc.Service).Login(ctx, &in,
+	token, err := new(svc.Service).Login(ctx.Request.Context(), &in,
 		svc.WithClientIP(ctx.ClientIP()),
 		svc.WithUserAgent(ctx.Request.UserAgent()),
 		svc.WithReferer(ctx.Request.Referer()),
+		svc.WithUTMHeader(ctx.Request.Header),
 	)
 	if err != nil {
 		rru.WithError(err)
@@ -83,7 +84,7 @@ func (c *Controller) RefreshToken(ctx *gin.Context) {
 		return
 	}
 
-	entity, err := new(svc.Service).RefreshToken(ctx, &in)
+	entity, err := new(svc.Service).RefreshToken(ctx.Request.Context(), &in)
 	if err != nil {
 		rru.WithError(err)
 		return

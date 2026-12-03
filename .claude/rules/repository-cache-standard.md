@@ -25,7 +25,7 @@ func NewUser() IUserCache {
 
 ## getCacher 辅助方法
 
-每次调用创建新实例（轻量设计，通过 `name` 隔离命名空间）：
+缓存实例进程内复用——构造含反射与链路 tracer 分配，不在请求热路径重复；按（`name`，缓存管理器实例）记忆、任一变化才重建（范本 `modules/account/internal/cache/open_app.go` 的 `cacherFor`）：
 
 ```go
 func (s *user) getCacher() (dbcache.IDBCache[model.VWUser, filter.User], error) {
@@ -33,10 +33,10 @@ func (s *user) getCacher() (dbcache.IDBCache[model.VWUser, filter.User], error) 
     if err != nil {
         return nil, err
     }
-    return dbcache.New[model.VWUser, filter.User](
-        s.name, cacheManager, dbcache.WithExpiration(time.Hour),
-    ), nil
+    return cacherFor(s.name, cacheManager), nil
 }
+
+// cacherFor 单槽记忆（命名空间 + 缓存管理器实例）；构建同 dbcache.New(s.name, manager, dbcache.WithExpiration(time.Hour))
 ```
 
 ## 穿透查询模式
@@ -51,9 +51,9 @@ return cacher.First(ctx, id, func(ctx context.Context) (*model.VWUser, error) {
 })
 ```
 
-### 自定义键（推荐 RememberOf）
+### 自定义键（RememberOf——可选形态）
 
-免手动序列化，类型安全：
+免手动序列化，类型安全（范本仓现未使用——custom key 均走 Remember 形态，用前先对拍 open_app 缓存先例）：
 
 ```go
 return dbcache.RememberOf[*model.OpenAPP](ctx, cacher, key, func(ctx context.Context) (*model.OpenAPP, error) {

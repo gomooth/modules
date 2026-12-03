@@ -49,7 +49,7 @@ func TestSessionStorePortIsolation(t *testing.T) {
 
 // TestStatefulStoresRedisDisabled stateful 会话链的 Redis 依赖锚：四个
 // store helper 在会话客户端未装配（Redis 未启用）时返回明确错误
-// ErrSessionRedisDisabled（错误码 4001 + 启用指引），fail-secure 无内存
+// ErrSessionRedisDisabled（错误码 11011 + 启用指引），fail-secure 无内存
 // 降级——「未启用时降级内存存储」的旧口径已随无调用的降级工厂退役。
 func TestStatefulStoresRedisDisabled(t *testing.T) {
 	savedUser, savedAdmin := global.SessionStoreClient, global.AdminSessionStoreClient
@@ -66,4 +66,16 @@ func TestStatefulStoresRedisDisabled(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSessionRedisDisabled)
 	_, err = RefreshUserStatefulStore()
 	assert.ErrorIs(t, err, ErrSessionRedisDisabled)
+}
+
+// TestErrSessionRedisDisabledCode 会话依赖码值锚：account 段 11011——
+// 四位数段（<10000）已归还中立库，模块域活码不得残留旧段。
+func TestErrSessionRedisDisabledCode(t *testing.T) {
+	xe, ok := ErrSessionRedisDisabled.(interface{ ErrorCode() int })
+	if !ok {
+		t.Fatalf("ErrSessionRedisDisabled 应携带错误码（xerror 形态），实际 %T", ErrSessionRedisDisabled)
+	}
+	if got := xe.ErrorCode(); got != 11011 {
+		t.Errorf("ErrSessionRedisDisabled 码 = %d, want 11011", got)
+	}
 }

@@ -22,5 +22,10 @@ func ParseOpenAPP(ctx context.Context) (*model.OpenAPP, error) {
 		return nil, nil
 	}
 
-	return v.(*model.OpenAPP), nil
+	// comma-ok 防御：键值类型漂移（写侧改型）时返回 nil 而非 panic
+	app, ok := v.(*model.OpenAPP)
+	if !ok {
+		return nil, nil
+	}
+	return app, nil
 }

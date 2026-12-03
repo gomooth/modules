@@ -18,7 +18,7 @@ func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) 
 func TestLoadAllRoundtrip(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(langstore.MigrateModels()...))
+	require.NoError(t, testhelper.MigrateTablesForTest(db, langstore.MigrateTables()))
 
 	ctx := context.Background()
 
@@ -56,11 +56,51 @@ func TestLoadAllRoundtrip(t *testing.T) {
 	assert.Equal(t, "测试文案二", gotMap[990002]["zh-CN"])
 }
 
+// TestDistinctLangs 单列去重查询：多行同语言合并为单值；软删行与
+// LoadAll 同口径排除（发现集合不得把已删语言点进清空点名）。
+func TestDistinctLangs(t *testing.T) {
+	db, err := global.Database().Get("platform")
+	require.NoError(t, err)
+	require.NoError(t, testhelper.MigrateTablesForTest(db, langstore.MigrateTables()))
+
+	ctx := context.Background()
+	cleanup := func() { db.Exec("DELETE FROM langs WHERE code >= 992000") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	seed := []langstore.Entry{
+		{Code: 992001, Lang: "zh-CN", Content: "x"},
+		{Code: 992002, Lang: "zh-CN", Content: "x"},
+		{Code: 992003, Lang: "en-US", Content: "x"},
+		{Code: 992004, Lang: "zz-ZZ", Content: "x"}, // 软删对象
+	}
+	for _, e := range seed {
+		require.NoError(t, langstore.SaveEntry(ctx, db, e))
+	}
+	require.NoError(t, db.Exec(
+		"UPDATE langs SET deleted_at = CURRENT_TIMESTAMP WHERE code = 992004 AND lang = 'zz-ZZ'").Error)
+
+	langs, err := langstore.DistinctLangs(ctx, db)
+	require.NoError(t, err)
+
+	assert.Contains(t, langs, "zh-CN", "多行同语言去重后应在集合")
+	assert.Contains(t, langs, "en-US", "正常语言应在集合")
+	assert.NotContains(t, langs, "zz-ZZ", "软删行应排除（与 LoadAll 同口径）")
+
+	cnt := 0
+	for _, l := range langs {
+		if l == "zh-CN" {
+			cnt++
+		}
+	}
+	assert.Equal(t, 1, cnt, "多行同语言应合并为单值")
+}
+
 // TestLoadAllPaginated 验证分页边界：超过单页条目全部读出。
 func TestLoadAllPaginated(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(langstore.MigrateModels()...))
+	require.NoError(t, testhelper.MigrateTablesForTest(db, langstore.MigrateTables()))
 
 	ctx := context.Background()
 	cleanup := func() { db.Exec("DELETE FROM langs WHERE code >= 991000") }

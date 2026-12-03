@@ -1,6 +1,6 @@
 ---
 name: mooth
-description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd，--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）与装配清单重生成（regen-manifest）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、删模块、删掉重来、模块退役、修清单、清单损坏、mooth、体检、doctor、版本漂移、mooth 报错。
+description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd，--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错。
 ---
 
 # mooth 脚手架使用
@@ -13,17 +13,21 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 
 - **一律带 `--no-interactive`**：非交互环境缺参直接报错并给出完整可粘贴命令示例，
   不进 huh 交互表单（挂死风险零）。
+- **`mooth init` 是唯一的仓外命令**：在模板仓之外执行（无前置对拍、无必填参——
+  空目录形态即 `mooth init`，不须 `--no-interactive`）；目标目录须为空，编译自检
+  已内置、无生成后收尾。
 - **上手与排障第一步 `mooth doctor`**（模板仓根执行，只读零写入；`--json` 输出
   稳定 schema 供机器消费）：版本配套 / config 完整性 / 引擎接线 / 编译一次看清，
   fail 时退出码 1。
 - **版本配套权威源 = 仓根 `.mooth-layout`**（`TEMPLATE_LAYOUT_V6`）：mooth 每条
-  命令前置对拍，漂移在第一秒硬报错并给重装指令；收尾自动 `go build ./...`
-  （失败不回滚、指路 doctor）。
+  命令前置对拍，漂移在第一秒硬报错并给重装指令；收尾自动依次 `go build ./...`
+  与 `go vet ./...`（失败不回滚、指路 doctor）。
 
 ## 决策流
 
 | 需求 | 命令 |
 |------|------|
+| 从零起新项目（仓外命令，本仓尚不存在时） | `mooth init <目录>`（空目录亦可；`--tag` 钉版、`--branch` 走分支、`--source` 离线；详见 references/init.md） |
 | 新领域（新模块树） | `mooth new-module <n> --faces user,admin` |
 | 既有模块加面 | `mooth add-face <n> --face consumer` |
 | 模块加消费者（topic 级） | `mooth add-consumer <m> --topic <topic> [--engine kafka] [--kafka-group <g>]` |
@@ -33,6 +37,8 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 | 面内加业务域（增删改查 API） | `mooth gen-api -c user -m <m> -d <d> -e all` |
 | 有表结构 SQL，要 model/dao/filter/attr/cache | `mooth gen-repo -m <m> -d platform -s <f> -t <t>` |
 | 复合任务（有表结构要 API） | **先 `gen-repo` 后 `gen-api`**（数据先行——service 实现时 model/dao 已在位） |
+| 装市场成品模块（如 rbac） | `mooth add-module <name>`（特征闸防装出编译红的工程；详见 docs/module-market.md） |
+| 升级已装市场模块 | `mooth upgrade-module <name>`（树干净才动；脏树出路 `--merge`/`--force`；破坏性变更拒绝；详见 docs/module-market.md） |
 | 删掉模块（试错重来/退役） | `mooth remove-module <m>`（先跑 `--dry-run` 看预演更稳） |
 | 清单损坏/漂移，修复 modules/modules.go | `mooth regen-manifest`（幂等，可安全重跑） |
 | 改既有业务逻辑 | **不用 mooth**——直接编辑模块代码 |
@@ -42,6 +48,8 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 - `remove-module <m>`：AST 级外围依赖扫描 → 删 `modules/<m>/` 整树 → 重生成清单。
   依赖非零拒绝删除并列出调用方（先解除引用再退役）；`--dry-run` 预演零写入。
   数据面不碰库：已建表残留需自行 drop；ecode 号段随删除自动释放（README 声明随树消失）。
+  引擎接线处置：退役模块是某引擎登记的最后一个使用方时，连带拆除该引擎接线
+  （归属记录在仓根 `.mooth-engines.toml`，随项目入库；还有其他使用方则接线保留）。
   上手期试错场景推荐「--dry-run 看一眼 → 真删 → new-module 同名重来」。
 - `regen-manifest`：无参数。任何时候可安全重跑；remove 后清单重生成失败时
   （如剩余模块恰为 V3 形态），它就是修复入口——两命令互为救生索。
@@ -78,8 +86,8 @@ add-job / add-cmd 模块已有同名登记的孤儿路径除外——按输出�
 
 ## 验证闭环
 
-每条 mooth 命令收尾已**自动跑 `go build ./...`**（失败指路不回滚）——
-AI 生成后只需补测试：
+每条 mooth 命令收尾已**自动依次跑 `go build ./...` 与 `go vet ./...`**（失败指路
+不回滚）——AI 生成后只需补测试：
 
 ```bash
 go test ./... -short

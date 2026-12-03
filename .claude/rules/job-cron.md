@@ -19,11 +19,11 @@ paths:
 ```go
 // modules/example/module.go
 func (m *module) Register() {
-    // 定时任务示例：每 10 分钟执行
+    // 定时任务示例：每 10 分钟执行（业务入口在 internal/core）
     registry.RegisterJob(registry.Job{
         Name: "example.simple",
         Spec: "*/10 * * * *",
-        Run:  RunExample,
+        Run:  core.RunExample,
     })
 
     // 一次性命令示例：-mode=cmd -cmd.name=example-simple -cmd.args=ver:v1
@@ -42,13 +42,13 @@ func (m *module) Register() {
 - 必须实现 `job.ICommandJob` 接口
   - 方法签名：`Run(args ...string) error`
 - 定时任务/命令在**模块 `Register()` 方法** 中经 `registry.RegisterJob/RegisterCommand` 登记，新代码插 `// NOTE:` 锚之前（NOTE 恒在登记区末尾）。
-- **防并发默认由 crontab 运行器外层装饰器承担**：crontab 注册的每个任务执行前自动获取分布式锁，任务体无需自理：
+- **防重入默认由 crontab 运行器外层装饰器承担**（跨实例=分布式锁，同进程=任务名级互斥），任务体无需自理：
   - 锁键：`jobTask:{任务名}`（registry 任务名原样，如 `jobTask:example.simple`）
-  - 拿不到锁=本轮跳过（另一实例在执行该任务）
+  - 上一轮未结束或拿不到锁=本轮跳过（本进程上一轮仍在跑，或另一实例在执行该任务）
   - Redis/locker 未启用=无锁照跑 + crontab 启动时告警一条（多实例部署需启用 locker）
   - 仅**特殊键语义**（跨任务互斥、与命令共键等——先例 `lang:reload` 用 `jobTask:lang:reload`）才在任务体内自理 `global.Locker()` 加锁：键 `jobTask:{业务域}:{动作}`、获取失败 `return nil`（跳过）而非返回错误、`defer` 释放
 - 锁 TTL 语义（gomooth/locker v0.2.0 redislock；`global.Locker()` 默认无选项装配）：**有 TTL，默认 30s**（`redislock` `defaultTimeout`），且看门狗默认开启、每 10s（timeout/3）自动续期——持有者存活期间锁不过期（超长任务安全，进程在续期就在）；持有者崩溃后锁最长 30s 自然释放（`Close()` 不主动清锁、依赖 TTL 过期），无需人工清理崩溃残留锁
-- 在定时任务内部用 `context.Background()` 创建上下文
+- 任务体使用传入的 ctx（单轮超时经 ctx 取消传达）；不要在任务内部另建 `context.Background()`（超时对它无效）
 
 ## 命令约定
 

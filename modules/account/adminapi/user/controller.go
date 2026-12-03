@@ -21,7 +21,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 		return
 	}
 
-	records, total, err := new(svc.Service).Paginate(ctx, &in)
+	records, total, err := new(svc.Service).Paginate(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -44,7 +44,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 		return
 	}
 
-	record, err := new(svc.Service).Create(ctx, &in)
+	record, err := new(svc.Service).Create(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -68,7 +68,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 	}
 
 	id := valutil.Int(ctx.Param("id"))
-	record, err := new(svc.Service).Modify(ctx, uint(id), &in)
+	record, err := new(svc.Service).Modify(ctx.Request.Context(), uint(id), &in)
 	if nil != err {
 		rru.WithError(err)
 		return

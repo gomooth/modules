@@ -105,7 +105,7 @@ func SetupTestWithOptions(opts SetupOptions) error {
 	}
 
 	// 2. 解析配置
-	if err := global.ParseConfig(configPath); err != nil {
+	if _, err := global.ParseConfig(configPath); err != nil {
 		return err
 	}
 
@@ -134,6 +134,11 @@ func SetupTestWithOptions(opts SetupOptions) error {
 	// 已全部在注册表；真重名装配错误只在首装（表未齐）时发生、照常报错
 	// ——区分「已初始化幂等」与「配置重名」，不吞真实装配错误
 	if opts.WithDB && persistentConnsMissing() {
+		// 进程级隔离（首装时一次）：派生本进程独占库与 Redis db——跨包
+		// 并行测试对共享库/缓存键的互删与内容互串结构性消除
+		if err := isolateTestProcess(); err != nil {
+			return err
+		}
 		if err := global.InitDataBase(); err != nil {
 			return err
 		}
@@ -242,6 +247,9 @@ func Cleanup() {
 		// 测试环境记录但不影响清理流程
 		_ = err
 	}
+	// 进程隔离收尾（Release 之后——连接已关，独立管理连接 DROP 派生库、
+	// 删派生 sqlite 文件）
+	cleanupIsolation()
 	log.Println("test cleanup completed")
 }
 

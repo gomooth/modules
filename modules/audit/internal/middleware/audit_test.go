@@ -214,6 +214,9 @@ func TestDigestOfBodyShapeRouting(t *testing.T) {
 			`{"password":"x"}`, `{"password":"****"}`},
 		{"JSON body + JSON CT（原路径不回归）", http.MethodPost, "application/json", "",
 			`{"password":"x"}`, `{"password":"****"}`},
+		{"JSON body + query（query 段并入快照）", http.MethodPost, "application/json",
+			"oldPassword=q",
+			`{"password":"x"}`, "oldPassword=****&{\"password\":\"****\"}"},
 		{"JSON 数组 body + form CT", http.MethodPost,
 			"application/x-www-form-urlencoded", "",
 			`[{"password":"x"}]`, `[{"password":"****"}]`},
@@ -222,6 +225,9 @@ func TestDigestOfBodyShapeRouting(t *testing.T) {
 		{"k=v body + form CT（原 form 路径不回归）", http.MethodPost,
 			"application/x-www-form-urlencoded", "",
 			"account=bob&password=x", "account=bob&password=****"},
+		{"k=v body + query（query 段并入快照）", http.MethodPost,
+			"application/x-www-form-urlencoded", "oldPassword=q",
+			"account=bob&password=x", "oldPassword=****&account=bob&password=****"},
 		{"GET 走 query 键掩", http.MethodGet, "", "oldPassword=x", "",
 			"oldPassword=****"},
 		{"body nil（multipart/大 body 跳过预读）退回 query", http.MethodPost,
@@ -513,7 +519,7 @@ func TestWriterDropWhenFull(t *testing.T) {
 func TestAuditFlushOnRelease(t *testing.T) {
 	db, err := global.Database().Get(dao.DBName())
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.AuditLog{}))
+	require.NoError(t, dao.SetupAuditTablesForTest())
 	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE '/audit-flush%'") }
 	cleanup()
 	t.Cleanup(cleanup)
@@ -572,7 +578,7 @@ func (l *lockedBuffer) String() string {
 func TestAuditFlushRespectsCtx(t *testing.T) {
 	db, err := global.Database().Get(dao.DBName())
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.AuditLog{}))
+	require.NoError(t, dao.SetupAuditTablesForTest())
 	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE '/audit-flush-ctx%'") }
 	cleanup()
 	t.Cleanup(cleanup)
@@ -632,7 +638,7 @@ func TestAuditFlushRespectsCtx(t *testing.T) {
 func TestWriterTickerFlush(t *testing.T) {
 	db, err := global.Database().Get(dao.DBName())
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.AuditLog{}))
+	require.NoError(t, dao.SetupAuditTablesForTest())
 	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE '/audit-mount%'") }
 	cleanup()
 	t.Cleanup(cleanup)

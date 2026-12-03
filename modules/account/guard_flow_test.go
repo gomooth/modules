@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gomooth/pkg/http/httpcontext"
 	"github.com/gomooth/pkg/http/jwt"
 	"github.com/gomooth/pkg/http/middleware"
 	"github.com/gomooth/utils/userutil"
@@ -34,15 +35,8 @@ func createGuardFlowUser(t *testing.T, account, password, nickname string, role 
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, migrate(ctx))
-	db, _ := global.Database().Get("platform")
 	cleanup := func() {
-		var ids []uint
-		db.Unscoped().Model(&model.User{}).Where("account = ?", account).Pluck("id", &ids)
-		if len(ids) > 0 {
-			db.Unscoped().Where("user_id IN ?", ids).Delete(&model.UserRole{})
-			db.Unscoped().Where("user_id IN ?", ids).Delete(&model.UserStat{})
-			db.Unscoped().Where("id IN ?", ids).Delete(&model.User{})
-		}
+		require.NoError(t, dao.RemoveUserByAccountForTest(account))
 	}
 	cleanup()
 	t.Cleanup(cleanup)
@@ -67,6 +61,7 @@ func createGuardFlowUser(t *testing.T, account, password, nickname string, role 
 // → 无 token 拒 → 带 token 全链。自建一次性管理员（user_roles 组合索引修复
 // 后 RoleSuper 不再被单列唯一锁死），用后清理。
 func TestAdminGuardFlow(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	// fresh-clone sqlite 开箱形态 redis 未启用：JWT 会话 store 不可用
 	//（登录→带 token 受保护链路的核心行为无法测，组件未启用是生产语义），
 	// 该形态 skip——组件启用环境跑真断言
@@ -74,7 +69,8 @@ func TestAdminGuardFlow(t *testing.T) {
 		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需有状态会话 store")
 	}
 	loginAccount := "admin-guard-flow-test@t.com"
-	// CurrentRole() 读 CheckedGenre（admin 登录校验 RoleSuper）
+	// 管理端登录资格以用户持有的角色行为准（不读 CheckedGenre——它只是
+	// 展示用的当前选择角色）：须绑定 RoleSuper 角色行
 	createGuardFlowUser(t, loginAccount, "guard-pass-123", "守卫链测试", int8(RoleSuper))
 
 	gin.SetMode(gin.TestMode)
@@ -117,6 +113,7 @@ func TestAdminGuardFlow(t *testing.T) {
 // HTTP 登录，再以登出（DELETE /user/auth/tokens，挂 UserGuard 的受保护组）
 // 验证全链。
 func TestUserGuardFlow(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	// fresh-clone sqlite 开箱形态 redis 未启用：JWT 会话 store 不可用
 	//（登录→带 token 受保护链路的核心行为无法测，组件未启用是生产语义），
 	// 该形态 skip——组件启用环境跑真断言
@@ -167,6 +164,7 @@ func TestUserGuardFlow(t *testing.T) {
 // 登录双 token → access 过 guard → 刷新一次性轮换 → 旧 refresh 重放 401；
 // 复位缓存切 stateful：登录响应无 refreshToken 字段、access 过滑动 guard。
 func TestSessionModeFlow(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
 		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需会话/refresh store")
 	}
@@ -256,6 +254,7 @@ func TestSessionModeFlow(t *testing.T) {
 // 曾可经 refresh 无限续命缺陷的回归护栏）：登录 → 封禁 → 刷新 401 → refresh
 // store 该用户族清空（键/成员存在性断言，不碰 TTL/score 域）。
 func TestRefreshBannedUserRejected(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	ctx := context.Background()
 	if !config.Current().Data.Redis.Enabled {
 		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需 refresh store")
@@ -312,6 +311,7 @@ func TestRefreshBannedUserRejected(t *testing.T) {
 // （防误伤对端）：user 面签发的 refresh 打 admin 面刷新端点 → 401 → user 面
 // refresh store 该用户键仍存在（存在性断言）。
 func TestRefreshCrossFaceRejected(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	ctx := context.Background()
 	if !config.Current().Data.Redis.Enabled {
 		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需 refresh store")
@@ -373,6 +373,7 @@ func TestRefreshCrossFaceRejected(t *testing.T) {
 // TestLogoutRevokesRefresh 登出应连带吊销 refresh（防登出后凭残留 refresh
 // 续命）：登录双 token → 登出 → 旧 refresh 刷新 401 + store 键已清。
 func TestLogoutRevokesRefresh(t *testing.T) {
+	flushLoginRateLimitKeys(t)
 	ctx := context.Background()
 	if !config.Current().Data.Redis.Enabled {
 		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需 refresh store")
@@ -425,4 +426,121 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 	exists, err := global.AdminSessionStoreClient.Exists(ctx, fmt.Sprintf("jwt:refresh:%d", userID)).Result()
 	require.NoError(t, err)
 	assert.Zero(t, exists, "登出应连带清 refresh store 键")
+}
+
+// TestAccessCrossFaceRejected 访问令牌面绑定：token 携带签发面 face claim，
+// 守卫校验面匹配——admin 面签发的 access token 打用户端口受保护路由应 401
+// （Roles 恒含 RoleUser 使角色段天然放行，面绑定是唯一防线）；对称方向
+// user token 打 admin 端口由角色段+面绑定双保险同 401。
+func TestAccessCrossFaceRejected(t *testing.T) {
+	flushLoginRateLimitKeys(t)
+	if !config.Current().Data.Redis.Enabled {
+		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需会话/刷新 store")
+	}
+	adminAccount := "cross-face-admin@t.com"
+	userAccount := "cross-face-user@t.com"
+	createGuardFlowUser(t, adminAccount, "cross-pass-123", "跨面管理员", int8(RoleSuper))
+	createGuardFlowUser(t, userAccount, "cross-pass-123", "跨面用户", int8(RoleUser))
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(middleware.HttpContext())
+	adminapi.Register(router)
+	userapi.Register(router)
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	login := func(t *testing.T, path, account string) string {
+		resp, err := http.Post(srv.URL+path, "application/json",
+			strings.NewReader(`{"account":"`+account+`","password":"cross-pass-123"}`))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusCreated, resp.StatusCode, "登录应成功")
+		var body struct {
+			AccessToken string `json:"accessToken"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		require.NotEmpty(t, body.AccessToken)
+		return body.AccessToken
+	}
+
+	adminToken := login(t, "/admin/account/auth/tokens", adminAccount)
+	userToken := login(t, "/user/account/auth/tokens", userAccount)
+
+	// admin token → 用户端口受保护路由（登出）：面不匹配应 401
+	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/user/account/auth/tokens", nil)
+	require.NoError(t, err)
+	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(adminToken))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode,
+		"admin 面签发的 token 不应通过用户端口 guard（面绑定）")
+
+	// user token → 管理端口受保护路由：角色段+面绑定双保险应 401
+	req2, err := http.NewRequest(http.MethodGet, srv.URL+"/admin/account/users", nil)
+	require.NoError(t, err)
+	req2.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(userToken))
+	resp2, err := http.DefaultClient.Do(req2)
+	require.NoError(t, err)
+	resp2.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp2.StatusCode,
+		"user 面签发的 token 不应通过管理端口 guard")
+
+	// 同面回归：user token 走用户端口自身受保护路由应通
+	req3, err := http.NewRequest(http.MethodDelete, srv.URL+"/user/account/auth/tokens", nil)
+	require.NoError(t, err)
+	req3.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(userToken))
+	resp3, err := http.DefaultClient.Do(req3)
+	require.NoError(t, err)
+	resp3.Body.Close()
+	assert.Equal(t, http.StatusNoContent, resp3.StatusCode, "同面 token 的登出应走通 UserGuard 链")
+}
+
+// TestAccessWithoutFaceClaimRejected 面绑定一次性失效语义钉子：面绑定
+// 引入前签发的 token（无 face claim）即使签名合法也应被面校验拒绝——
+// 防将来「缺 face 即放行」式宽容回潮。
+func TestAccessWithoutFaceClaimRejected(t *testing.T) {
+	flushLoginRateLimitKeys(t)
+	if !config.Current().Data.Redis.Enabled {
+		t.Skip("redis 未启用（sqlite 开箱形态）——本用例需会话 store")
+	}
+	loginAccount := "faceless-token-test@t.com"
+	createGuardFlowUser(t, loginAccount, "faceless-pass-123", "无面令牌测试", int8(RoleUser))
+
+	// 手工构造无 face claim 的合法签名 token（面绑定引入前的存量形态）
+	tk, err := jwt.NewTokenBuilder([]byte(global.Config().App.Secret),
+		httpcontext.User{ID: userIDByAccount(t, loginAccount), Account: loginAccount,
+			Roles: []httpcontext.IRole{attr.RoleUser}}).
+		WithIssuer(global.Config().App.ID).
+		WithExpiration(helper.AccessTokenTTL()).
+		Build()
+	require.NoError(t, err)
+	tokenStr, err := tk.ToString(context.Background())
+	require.NoError(t, err)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(middleware.HttpContext())
+	userapi.Register(router)
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequest(http.MethodDelete, srv.URL+"/user/account/auth/tokens", nil)
+	require.NoError(t, err)
+	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(tokenStr))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode,
+		"无 face claim 的存量形态 token 应被面校验拒绝（重登即得新形态）")
+}
+
+// userIDByAccount 查测试用户 ID（建表与清理随 createGuardFlowUser）。
+func userIDByAccount(t *testing.T, account string) uint {
+	t.Helper()
+	db, _ := global.Database().Get("platform")
+	var u model.User
+	require.NoError(t, db.Where("account = ?", account).First(&u).Error)
+	return u.ID
 }

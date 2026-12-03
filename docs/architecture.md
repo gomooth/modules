@@ -21,7 +21,7 @@
 │   │   │   │                #   request/response + 业务逻辑；互不依赖；
 │   │   │   │                #   与 <面>/<域>/ 镜像——域完整栈 = 面包 + 镜像能力包）
 │   │   │   ├── model/ dao/ cache/ attr/ filter/ ecode/
-│   │   │   └── helper/ middleware/（openapi/：面专属件——签名/鉴权；面级件限流/缓存归端口 openapiport 装配）
+│   │   │   └── helper/ middleware/（openapi/：面专属件——签名/鉴权；HTTP 缓存件：受保护路由挂守卫链尾、公开路由经 registry 面级件挂载）
 │   │   ├── facade.go        # IFacade 接口 + var Facade 单例 + 私有实现（跨模块唯一契约）
 │   │   ├── seed.go          # 管理员种子（经 registry.BootHook 挂载）
 │   │   ├── migrate.go       # 模块迁移闭包（RegisterMigration 登记，模型即 DDL 权威）
@@ -44,12 +44,12 @@
 │       ├── userport/        # :8000 用户端（JWT，会话 DB10）
 │       ├── adminport/       # :8001 管理端（JWT，会话 DB11，键空间隔离）
 │       ├── openapiport/     # :8002 三方开放面（AppID+签名）
-│       ├── crontab/         # cron 运行器（registry.Jobs，logger/失败落库包装）
+│       ├── crontab/         # cron 运行器（registry.Jobs；防重入 + 日志/失败落库/超时包装）
 │       └── queuer/          # 消费运行器（[consumer].engine 决定 redis/kafka）
 ├── shared/                  # 跨领域横切（零 gorm：持久化归平台 store / 模块）
 │   ├── lang/                # i18n 纯逻辑（加载器+lang:reload 命令，表经 langstore；词条 lang/langs/）
 │   ├── health/              # 健康检查领域 + api/（每端口挂载）
-│   └── ecode/               # 通用码 3xxx/4xxx
+│   └── ecode/               # 通用语义码 100xx/101xx（族平台 10 段）
 └── storage/                 # 配置/日志/静态资源
 ```
 
@@ -134,28 +134,31 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 |---|---|
 | 所有端口都要 / 协议相关（trace id、header 解析） | `internal/httpserver/`，入 Setup 链并更新链注释与形状测试 |
 | 单领域使用（鉴权、签名，含面专属件） | `modules/<m>/internal/middleware/`（可子目录分面）+ 挂载点 `Use`（配置门控） |
-| 端口面级件（整面生效的限流/缓存） | 随端口 setup closure 装配（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（`internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware` 注册、端口取挂（HTTPCache 先例）。模块面壳禁挂面级件（archtest 守护测试强制） |
+| 端口面级件（整面生效的限流/匿名缓存） | 随端口 setup closure 装配（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（`internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware` 注册、端口取挂（先例：公开路由 HTTP 缓存）。模块面壳禁挂面级件（archtest 守护测试强制） |
 | 「机制归平台、实现按模块变」 | 挂载点自挂模式（实现归模块、配置门控、面挂载点生效）——不设平台注入位 |
 | 跨模块业务横切 | 先问能否做成 facade 只读服务或组合件工厂（鉴权 guard 即此形态，`account.Facade.UserGuard()` 等）；属协议性才下沉 httpserver，否则是「模块间只准 facade」的违例信号 |
 
-端口 HTTP 缓存即「registry 注册面级件」样板：实现 `account/internal/middleware`
-（JWTOption 带模块依赖，平台零模块 import 守护挡直挂）、门控 `[server.<port>].cache.enabled`、
-经 `registry.RegisterPortMiddleware` 注册、端口 setup closure 取挂（先于 Runner
-的 Routes 挂载循环——根除字母序丢缓存）。开放面限流/请求缓存为零模块依赖形态：
-实现在 `internal/server/openapiport/middleware.go`、随端口 setupEngine 装配
-（Redis 未启用降级直通）；签名/鉴权件仍属 account（域 router 挂载，跨模块经
-facade 出口——域内聚布局见 modules/account 模块 README）。
+端口 HTTP 缓存分两条通道，实现都在 `account/internal/middleware`、配置门控 `[server.<port>].cache`：
+受保护路由的缓存件挂在鉴权守卫链尾（用户端/管理端 `helper.UserGuard()/AdminGuard()`、开放面
+`openapi.Guard()`——请求已过鉴权，身份直接取上下文，命中不跳过鉴权）；公开路由（规则声明
+`scope = "public"`）由引擎级的匿名缓存件处理，经 `registry.RegisterPortMiddleware` 注册、
+端口 setup closure 取挂（先于 Runner 的 Routes 挂载循环）。安全闸：守卫链首环写入「受保护路由」
+标记，引擎级匿名缓存件按处理链是否含标记环跳过受保护路由——误配的公开规则对受保护路由不生效。
+开放面限流为零模块依赖形态：实现在 `internal/server/openapiport/middleware.go`、随端口 setupEngine
+装配（Redis 未启用降级直通）；签名/鉴权件仍属 account（域 router 挂载，跨模块经 facade 出口——
+域内聚布局见 modules/account 模块 README）。
 
 ## 启动流程
 
 ```
 cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Register 登记面/任务/命令/消费者/钩子/迁移 + Release 挂链
   → bootstrap.Boot(cnf)
-    → initialize：ParseConfig → InitLogger → InitDataBase（DB→Locker→Redis→Cache）
+    → initialize：ParseConfig → InitLogger → 配置告警输出（进应用日志）→ InitDataBase（DB→Locker→Redis→Cache）
     → registerPlatformMigrations（平台 store 表）→ MigrateData（registry.Migrations 统一执行）
     → registry.BootHooks()（管理员种子等）
     → app.Manager 注册运行器（-mode 决定：all=user+admin+openapi+cron+consumer）
     → apps.Run(ctx)（信号 → 逆序 Shutdown）
+    → mqhelper.ShutdownProducer（消息生产者：晚于一切在途工作）
     → global.Release（LIFO：模块释放钩子 + cache→redis→locker→db）
 ```
 
@@ -165,20 +168,21 @@ cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Re
 `modules/<m>/migrate.go` 经 `registry.RegisterMigration` 登记（操作模型即 DDL
 权威，无迁移侧副本）；平台 store（failedstore/langstore）由 bootstrap 统一
 登记。`global.MigrateData` 在 `auto_migrate` 门控下按注册顺序统一执行。
-迁移经 `database.AutoMigrateWithComment` 走统一入口：MySQL 表注释、
-sqlite 跳注释、**禁建外键**（has-many 关联不落 FK 约束，仅存 id 软引用）、
-索引一律 gorm 自动命名（sqlite 索引名为库级全局，显式命名跨表撞名）（守护测试：`TestAccountMigrationRegisteredAndRunnable`、`TestMigrationRegistration`、`TestPlatformMigrateTablesConstant`、`TestAutoMigrateAddsOnUpdateForMySQL`、`TestAutoMigrateOnUpdateSqliteNoop`、`TestAutoMigrateSkipsForeignKey`、`TestModuleManifestMatchesTree`）。
+迁移经 `database.AutoMigrateWithComment` 走统一入口：MySQL 表注释与时间列补丁、
+PostgreSQL 表注释 + `updated_at` 触发器 + 自增序列对齐、sqlite 跳注释与补丁、
+**禁建外键**（has-many 关联不落 FK 约束，仅存 id 软引用）、
+索引一律 gorm 自动命名（sqlite 索引名为库级全局、PostgreSQL 为 schema 级全局，显式命名跨表撞名）（守护测试：`TestAccountMigrationRegisteredAndRunnable`、`TestMigrationRegistration`、`TestPlatformMigrateTablesConstant`、`TestAutoMigrateAddsOnUpdateForMySQL`、`TestAutoMigrateOnUpdateSqliteNoop`、`TestAutoMigrateSkipsForeignKey`、`TestAutoMigratePostgreSQLTableAndComments`、`TestAutoMigratePostgreSQLUpdatedAtTrigger`、`TestAutoMigratePostgreSQLAlignsSequence`、`TestModuleManifestMatchesTree`）。
 
-cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.timeout 可包裹超时）→ `global.Release`（未守护）。
+cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.timeout 可包裹超时）→ 关闭消息生产者 → `global.Release`（未守护）。
 
 ## 模块解剖与扩展点
 
 - **新增模块**：`mooth new-module <name> --faces user,admin,job`（独立仓 gomooth/mooth）；
   生成整棵子树 + 重生成 `modules/modules.go` 清单——不改任何手写文件（未守护——mooth 仓域行为）。
 - **新增面**：`mooth add-face <module> --face <f>`（未守护——mooth 仓域行为）。
-- **ecode 号段**：通用 3xxx/4xxx（4 位语义码）在 `shared/ecode`；模块码五位制
-  10001–99999（模块序号×1000，如 account 11xxx、example 10xxx），声明在各模块 README 首行；
-  新模块由 mooth 扫描递增 13+ 起（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`、`TestScanCodeCountsDetectsDuplicate`、`TestSystemReadmeDeclaresEcodeSegment`）。
+- **ecode 号段**：通用语义码在 `shared/ecode`（族平台 10 段 10000-10999，如 100xx/101xx）；模块码五位制
+  11001–99999（模块序号×1000，模序 11-99，如 account 11xxx、example 14xxx），声明在各模块 README 首行；
+  新模块由 mooth 扫描自最低空段递增（当前下一空段 15）（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`、`TestScanCodeCountsDetectsDuplicate`、`TestSystemReadmeDeclaresEcodeSegment`）。
 - **会话隔离**：[server.user].session.db（默认 10）与 [server.admin].session.db（默认 11）——
   同一用户两端登录互不顶号、注销不连坐（守护测试：`TestSessionStorePortIsolation`、`TestServerPortSplit`）。
 
@@ -193,5 +197,6 @@ cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.t
 | Redis | `global.RedisClient()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 分布式锁 | `global.Locker()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 缓存 | `global.StringCacheManager()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
+| 缓存存储 Redis | `global.CacheRedisClient()`（缓存库专用连接，键空间对齐 `[data.cache].redis`，与主 Redis 可分库——需与缓存键空间对齐的消费者用此而非 `RedisClient()`） | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 会话客户端 | `global.SessionStoreClient`（user DB10）/ `global.AdminSessionStoreClient`（DB11） | nil——stateful 链对 nil 的明确错误见 `docs/notes.md`（守护测试：`TestStatefulStoresRedisDisabled`） |
 | 释放钩子 | `global.RegisterRelease(fn)` / `global.Release(ctx)`（幂等，LIFO） | Release 后注册 panic（守护测试：`TestRelease_Idempotent`、`TestRelease_LIFOOrder`、`TestRegisterRelease_AfterReleasePanics`） |

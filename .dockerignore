@@ -1,0 +1,17 @@
+# 构建上下文瘦身：镜像构建只需要源码与 go.mod/go.sum（.git 保留——
+# 版本注入的 git describe 取值依赖）。本地运行态与私有资产不入上下文：
+# storage/（本地配置含密钥、sqlite 库与日志）、构建产物、AI 约定资产。
+storage/
+logs/
+.dist
+.*.dist
+.claude/
+.ai-docs/
+.superpowers/
+.idea/
+main
+mooth
+*.test
+*.out
+coverage.out
+.DS_Store
