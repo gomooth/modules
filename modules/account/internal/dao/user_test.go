@@ -2,6 +2,8 @@ package dao
 
 import (
 	"context"
+	"log"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,8 +15,19 @@ import (
 	"server-api/testhelper"
 )
 
-// TestMain 统一初始化集成测试环境。无数据库时跳过整个包，而非视为失败。
-func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+// TestMain 手写形态（先例：含建表前置——RunMain 无 init 钩子）。进程
+// 隔离派生库为空库，表存在假设不再成立——包级统一自建（helper 收敛
+// 三处清单）。无数据库时跳过整包。
+func TestMain(m *testing.M) {
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		log.Printf("skip %s tests: setup failed: %v", "dao", err)
+		os.Exit(0)
+	}
+	SetupAccountTablesForTest()
+	code := m.Run()
+	testhelper.Cleanup()
+	os.Exit(code)
+}
 
 // TestCreateAndBindThirdUser_ReviveSoftDeletedUser 验证核心修复：
 // 当 account 已存在但被软删除时，CreateAndBindThirdUser 应复活原记录（更新字段并清空 deleted_at），

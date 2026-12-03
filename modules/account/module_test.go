@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"server-api/internal/registry"
 	"server-api/modules"
 	"server-api/modules/account"
 )
@@ -14,6 +15,10 @@ import (
 // TestModuleRegisteredViaManifest 验证清单装配链路：RegisterAll 幂等、
 // Facade 单例就位。
 func TestModuleRegisteredViaManifest(t *testing.T) {
+	// RegisterAll 装配 rbac 等模块会登记 registry 注入位（如角色段），
+	// 注册态不清理会泄漏到同包下一轮迭代的「默认态」断言——注册即挂清理。
+	t.Cleanup(registry.ResetForTest)
+
 	modules.RegisterAll()
 	modules.RegisterAll() // 幂等：重复登记不 panic
 

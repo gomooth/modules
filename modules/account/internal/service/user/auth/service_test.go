@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"log"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -18,7 +20,19 @@ import (
 	"server-api/testhelper"
 )
 
-func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+// TestMain 手写形态（先例：含建表前置——RunMain 无 init 钩子）。进程
+// 隔离派生库为空库，表存在假设不再成立——包级统一自建（helper 收敛
+// 三处清单）。无数据库时跳过整包。
+func TestMain(m *testing.M) {
+	if err := testhelper.SetupTestWithDB(); err != nil {
+		log.Printf("skip %s tests: setup failed: %v", "auth", err)
+		os.Exit(0)
+	}
+	dao.SetupAccountTablesForTest()
+	code := m.Run()
+	testhelper.Cleanup()
+	os.Exit(code)
+}
 
 // TestLoginSuccessAndWrongPassword 登录服务行为测试（service 层此前零测试）。
 // 建用户 → 正确密码登录成功 → 错误密码返回认证错误。
