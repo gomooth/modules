@@ -2,6 +2,8 @@ package menus
 
 import (
 	"github.com/gomooth/pkg/http/httpmodel"
+
+	"server-api/modules/rbac/internal/attr"
 )
 
 // CreateRequest 创建菜单参数。
@@ -22,6 +24,9 @@ func (in *CreateRequest) Validate() error {
 	}
 	if in.State != 0 && in.State != 1 {
 		return errStateInvalid
+	}
+	if _, err := attr.ParseMenuType(in.Type); err != nil {
+		return errMenuTypeInvalid
 	}
 	return nil
 }

@@ -1,12 +1,16 @@
 package roles
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/httpcontext"
 	"github.com/gomooth/utils/valutil"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
 
+	"server-api/modules/account"
+	"server-api/modules/rbac/internal/ecode"
 	menusSvc "server-api/modules/rbac/internal/service/admin/menus"
 	svc "server-api/modules/rbac/internal/service/admin/roles"
 	"server-api/shared/lang"
@@ -200,6 +204,15 @@ func (c *Controller) ReplaceUserRoles(ctx *gin.Context) {
 		return
 	}
 
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
+	if err := ensureUserExists(ctx, int64(userID)); nil != err {
+		rru.WithError(err)
+		return
+	}
+
 	if err := new(svc.Service).ReplaceUserRoles(ctx, uint(userID), in.RoleIDs); nil != err {
 		rru.WithError(err)
 		return
@@ -241,4 +254,16 @@ type profilePayload struct {
 	Permissions interface{} `json:"permissions"`
 	IsSuper     bool        `json:"isSuper"`
 	Menus       interface{} `json:"menus"`
+}
+
+// ensureUserExists 换绑目标用户存在性校验（经 account facade 只读查询）。
+func ensureUserExists(ctx context.Context, userID int64) error {
+	briefs, err := account.Facade.UserBriefs(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if len(briefs) == 0 {
+		return xerror.NewXCode(ecode.RbacUserNotFound)
+	}
+	return nil
 }

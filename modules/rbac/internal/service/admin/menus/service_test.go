@@ -4,18 +4,33 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gomooth/xerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"server-api/internal/config"
 	"server-api/internal/global"
 	"server-api/modules/rbac/internal/attr"
 	"server-api/modules/rbac/internal/core"
 	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/model"
+	"server-api/modules/rbac/internal/service/admin/departments"
 	"server-api/testhelper"
 )
 
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+
+// cacheBehaviorGate 缓存行为用例需 Cache 组件（sqlite 开箱形态 disabled 时
+// 菜单树缓存降级直查——缓存命中期断言无从成立，该形态 skip；降级路径的行
+// 为验证归无缓存组件形态的直查行为覆盖）。与 core 包 cachePermCheckGate
+// 同款（同包测试函数不可跨包引用，本包自持）。
+func cacheBehaviorGate(t *testing.T) {
+	t.Helper()
+	if !config.Current().Data.Cache.Enabled {
+		t.Skip("cache 未启用（sqlite 开箱形态）——缓存行为用例需 Cache 组件")
+	}
+}
 
 // seedMenus 菜单域种子：目录m1>页面m11 + 独立根页面m12；角色 A 授 m1+m11；
 // 用户 801 持 A。
@@ -27,9 +42,14 @@ func seedMenus(t *testing.T) (m1, m11, m12, roleAID uint) {
 		&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
 		&model.Menu{}, &model.RoleMenu{}, &model.Department{}, &model.UserDepartment{}, &model.RoleDepartment{},
 	))
+	// 收窄清理：按本用例起步后的 id 段清理（覆盖种子与用例体内新建的行），
+	// 不触碰其他用例的菜单数据；绑定与角色按各自种子键清理。
+	var menuFloor, roleMenuFloor uint
+	db.Raw("SELECT COALESCE(MAX(id), 0) FROM menus").Scan(&menuFloor)
+	db.Raw("SELECT COALESCE(MAX(id), 0) FROM role_menus").Scan(&roleMenuFloor)
 	cleanup := func() {
-		db.Exec("DELETE FROM role_menus")
-		db.Exec("DELETE FROM menus")
+		db.Exec("DELETE FROM role_menus WHERE id > ?", roleMenuFloor)
+		db.Exec("DELETE FROM menus WHERE id > ?", menuFloor)
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 801")
 		db.Exec("DELETE FROM roles WHERE title = 'svc-menus-a'")
 		// 菜单树缓存键按版本号派生：删表不失效缓存，跨轮/跨进程会命中
@@ -134,7 +154,8 @@ func TestMenusOfUser(t *testing.T) {
 		super = &model.Role{Title: "super", State: 1, DataScope: attr.DataScopeAll}
 		require.NoError(t, dao.NewRole().Create(ctx, super))
 	}
-	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 802, super.ID))
+	_, berr := dao.NewRbacUserRole().BindFirstOrCreate(ctx, 802, super.ID)
+	require.NoError(t, berr)
 	t.Cleanup(func() { db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 802 AND role_id = ?", super.ID) })
 
 	menus, err = new(Service).MenusOfUser(ctx, 802)
@@ -142,9 +163,50 @@ func TestMenusOfUser(t *testing.T) {
 	assert.True(t, len(menus) >= 2, "super 全量启用菜单（含未分配）")
 }
 
+// TestCreateMenuVisibleCreateInvalidatesCache 新建菜单后管理面菜单树立即可见
+// （Create 成功后失效全树缓存——缓存期新建读旧值属历史缺陷行为）。
+func TestCreateMenuVisibleCreateInvalidatesCache(t *testing.T) {
+	cacheBehaviorGate(t)
+	seedMenus(t)
+	ctx := context.Background()
+	svc := new(Service)
+
+	// 预热：缓存期建立
+	tree, err := svc.Tree(ctx)
+	require.NoError(t, err)
+	require.Len(t, tree, 2)
+
+	created, err := svc.Create(ctx, &CreateRequest{ParentID: 0, Title: "新建立即可见", Type: 1, Sort: 9, State: 1})
+	require.NoError(t, err)
+	require.NotZero(t, created.ID)
+
+	// 新建后立即读树：须含新菜单（失效调用缺失时缓存命中期读旧值）
+	tree, err = svc.Tree(ctx)
+	require.NoError(t, err)
+	found := false
+	var walk func(nodes []MenuNode)
+	walk = func(nodes []MenuNode) {
+		for _, n := range nodes {
+			if n.Title == "新建立即可见" {
+				found = true
+			}
+			walk(n.Children)
+		}
+	}
+	walk(tree)
+	assert.True(t, found, "新建菜单应立即出现在菜单树中")
+
+	// departments.Create 同步补失效调用（部门行无缓存读者，行为无树断言）
+	deptSvc := new(departments.Service)
+	dcreated, err := deptSvc.Create(ctx, &departments.CreateRequest{ParentID: 0, Title: "部门-缓存失效同款", Sort: 1, State: 1})
+	require.NoError(t, err)
+	assert.NotZero(t, dcreated.ID)
+}
+
 // TestMenusCacheAndInvalidate 菜单缓存行为（版本号失效：库变更绕过 dao
 // 直改→缓存期读旧值→失效后读新值）。
 func TestMenusCacheAndInvalidate(t *testing.T) {
+	cacheBehaviorGate(t)
 	seedMenus(t)
 	ctx := context.Background()
 	db, _ := global.Database().Get(dao.DBName())
@@ -166,4 +228,17 @@ func TestMenusCacheAndInvalidate(t *testing.T) {
 	tree, err = new(Service).Tree(ctx)
 	require.NoError(t, err)
 	assert.Len(t, tree, 1, "失效后新树（停用菜单退出）")
+}
+
+// TestCreateRequestValidateType 菜单类型值域校验：1-3 合法，非法值拒绝并返回业务码。
+func TestCreateRequestValidateType(t *testing.T) {
+	for _, legal := range []uint8{1, 2, 3} {
+		in := &CreateRequest{Title: "合法菜单", Type: legal, State: 1}
+		assert.NoError(t, in.Validate(), "type=%d 应放行", legal)
+	}
+
+	in := &CreateRequest{Title: "合法菜单", Type: 99, State: 1}
+	err := in.Validate()
+	assert.Error(t, err, "非法菜单类型应拒绝")
+	assert.True(t, xerror.IsErrorCode(err, ecode.MenuTypeInvalid.Code()), "应返回菜单类型非法业务码，got %v", err)
 }

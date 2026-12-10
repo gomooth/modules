@@ -8,9 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/global"
+
+	"github.com/gomooth/xerror"
+
 	"server-api/modules/rbac/internal/attr"
 	"server-api/modules/rbac/internal/core"
 	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/model"
 	"server-api/testhelper"
 )
@@ -69,7 +73,8 @@ func ensureSuper(t *testing.T) {
 		super = &model.Role{Title: "super", State: 1, DataScope: attr.DataScopeAll}
 		require.NoError(t, dao.NewRole().Create(ctx, super))
 	}
-	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 853, super.ID))
+	_, berr := dao.NewRbacUserRole().BindFirstOrCreate(ctx, 853, super.ID)
+	require.NoError(t, berr)
 }
 
 // TestDeptCRUD 部门树 CRUD：树形列表/创建/修改/删除（无子部门才可删）。
@@ -192,4 +197,48 @@ func TestTreeScopeFiltered(t *testing.T) {
 	tree, err = svc.Tree(ctx, 851)
 	require.NoError(t, err)
 	assert.Empty(t, tree, "无角色用户=空树（fail-secure）")
+}
+
+// TestReplaceUserDepartmentsValidateMultiPrimary 绑定请求校验：主部门至多一条（零条放行）。
+func TestReplaceUserDepartmentsValidateMultiPrimary(t *testing.T) {
+	in := &ReplaceUserDepartmentsRequest{Departments: []UserDepartmentItem{
+		{DepartmentID: 1, IsPrimary: true},
+		{DepartmentID: 2, IsPrimary: true},
+	}}
+	err := in.Validate()
+	assert.Error(t, err, "两条主部门应拒绝")
+	assert.True(t, xerror.IsErrorCode(err, ecode.DeptPrimaryInvalid.Code()), "应返回主部门绑定非法业务码，got %v", err)
+
+	// 零条主部门放行（现状语义保持）
+	ok := &ReplaceUserDepartmentsRequest{Departments: []UserDepartmentItem{
+		{DepartmentID: 1}, {DepartmentID: 2, IsPrimary: true},
+	}}
+	assert.NoError(t, ok.Validate())
+	// 单条主部门放行
+	ok1 := &ReplaceUserDepartmentsRequest{Departments: []UserDepartmentItem{{DepartmentID: 3, IsPrimary: true}}}
+	assert.NoError(t, ok1.Validate())
+}
+
+// TestDeleteDeptWithDisabledChild 删除防御：仅存停用子部门同样拒绝（原实现只查启用部门，停用子部门漏判）。
+func TestDeleteDeptWithDisabledChild(t *testing.T) {
+	_, _, _, _ = seedDepts(t)
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+
+	parent := &model.Department{ParentID: 0, Title: "dept-svc-停用子父", Sort: 1, State: 1}
+	require.NoError(t, dao.NewDepartment().Create(ctx, parent))
+	child := &model.Department{ParentID: parent.ID, Title: "dept-svc-停用子", Sort: 1, State: 0}
+	require.NoError(t, dao.NewDepartment().Create(ctx, child))
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM departments WHERE title LIKE 'dept-svc-停用子%'")
+	})
+
+	err := new(Service).Delete(ctx, parent.ID)
+	assert.Error(t, err, "存在停用子部门也应拒绝删除")
+	assert.True(t, xerror.IsErrorCode(err, ecode.DeptHasChildren.Code()), "错误码保持部门存在子部门，got %v", err)
+
+	// 清理防御通过后行仍在
+	got, err := dao.NewDepartment().First(ctx, parent.ID)
+	require.NoError(t, err)
+	assert.NotNil(t, got)
 }

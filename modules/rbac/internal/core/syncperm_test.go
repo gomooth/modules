@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gomooth/locker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,4 +87,184 @@ func TestSyncPermissions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Created, "新路由增量 1")
+}
+
+// stubPermDAO 只覆写关注方法的 DAO 桩（其余方法不触达）。
+type stubPermDAO struct {
+	dao.IPermission
+	firstErr     error
+	createCalled int
+}
+
+func (s *stubPermDAO) FirstByAPIPoint(ctx context.Context, method, path string) (*model.Permission, error) {
+	return nil, s.firstErr
+}
+
+func (s *stubPermDAO) Create(ctx context.Context, p *model.Permission) error {
+	s.createCalled++
+	return nil
+}
+
+func (s *stubPermDAO) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+// TestSyncPermissionsReadErrorAborts 读错误中止：定位查询的非 NotFound 错误
+// 必须原样上抛并中止同步——吞错当「不存在」会把网络抖动放大成整表重复新建。
+func TestSyncPermissionsReadErrorAborts(t *testing.T) {
+	stub := &stubPermDAO{firstErr: assert.AnError}
+	orig := newPermDAO
+	newPermDAO = func() dao.IPermission { return stub }
+	t.Cleanup(func() { newPermDAO = orig })
+
+	stats, err := SyncPermissions(context.Background(), func(r *gin.Engine) {
+		r.GET("/sync-test/read-err", func(c *gin.Context) {})
+	})
+	assert.Error(t, err, "读错误应中止同步")
+	assert.Equal(t, 0, stub.createCalled, "读错误时不得新建权限点")
+	assert.Equal(t, 0, stats.Created)
+}
+
+// TestSyncPermissionsConvergeLegacy 存量重复行收敛（同步入口语义）：
+// 预置同点 3 行、绑定落在较大 id 上；同步后只剩最小 id 行、绑定全在
+// 保留行上、输出含收敛与迁移计数——绑在较大 id 上的角色不静默失去权限点。
+func TestSyncPermissionsConvergeLegacy(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}))
+
+	const path = "/sync-test/legacy-dup"
+	cleanup := func() {
+		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'sync-conv-%')")
+		db.Exec("DELETE FROM permissions WHERE path = ?", path)
+		db.Exec("DELETE FROM roles WHERE title LIKE 'sync-conv-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	ids := make([]uint, 0, 3)
+	for i := 0; i < 3; i++ {
+		p := &model.Permission{Type: attr.PermissionTypeAPI, Title: "dup", Method: "GET", Path: path, State: 1}
+		require.NoError(t, db.Create(p).Error)
+		ids = append(ids, p.ID)
+	}
+	keep, extraA, extraB := ids[0], ids[1], ids[2]
+
+	roleA := &model.Role{Title: "sync-conv-a", State: 1}
+	roleB := &model.Role{Title: "sync-conv-b", State: 1}
+	require.NoError(t, db.Create(roleA).Error)
+	require.NoError(t, db.Create(roleB).Error)
+	require.NoError(t, db.Create(&model.RolePermission{RoleID: roleA.ID, PermissionID: extraA}).Error)
+	require.NoError(t, db.Create(&model.RolePermission{RoleID: roleB.ID, PermissionID: extraB}).Error)
+
+	stats, err := SyncPermissions(ctx, func(r *gin.Engine) {
+		r.GET(path, func(c *gin.Context) {})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), stats.Merged, "收敛多余行 2 行")
+	assert.Equal(t, int64(2), stats.MovedBindings, "迁移绑定 2 条")
+
+	var alive []model.Permission
+	require.NoError(t, db.Where("path = ? AND deleted_at IS NULL", path).Find(&alive).Error)
+	require.Len(t, alive, 1)
+	assert.Equal(t, keep, alive[0].ID, "只保留最小 id 行")
+
+	var binds []model.RolePermission
+	require.NoError(t, db.Where("role_id IN ? AND deleted_at IS NULL", []uint{roleA.ID, roleB.ID}).Find(&binds).Error)
+	require.Len(t, binds, 2)
+	for _, b := range binds {
+		assert.Equal(t, keep, b.PermissionID, "绑定应全在保留行上（角色权限不丢）")
+	}
+}
+
+// TestSyncPermissionsConcurrent 并发同步同一新路由只落一行：8 执行者同进程
+// 并发调用，同步入口互斥使其串行——无互斥时 check-then-create 竞态落多行。
+func TestSyncPermissionsConcurrent(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Permission{}))
+
+	const path = "/sync-test/conc"
+	cleanup := func() {
+		db.Exec("DELETE FROM permissions WHERE path = ?", path)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	mount := func(r *gin.Engine) {
+		r.GET(path, func(c *gin.Context) {})
+	}
+
+	const workers = 8
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	gate := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-gate // 起跑闸：8 执行者对齐后同时发起，最大化竞态窗口
+			_, errs[i] = SyncPermissions(ctx, mount)
+		}(i)
+	}
+	close(gate)
+	wg.Wait()
+	for i, err := range errs {
+		// 互斥下两种合法终态：拿到锁执行成功；锁被他持报错退出
+		// （跨进程分布式锁语义，同进程并发同样成立）
+		assert.True(t, err == nil || errors.Is(err, ErrSyncOccupied), "worker %d err=%v", i, err)
+	}
+
+	var cnt int64
+	require.NoError(t, db.Model(&model.Permission{}).Where("path = ? AND deleted_at IS NULL", path).Count(&cnt).Error)
+	assert.Equal(t, int64(1), cnt, "并发同步同一路由应只落一行")
+}
+
+// occupiedLocker 恒被他持的锁桩。
+type occupiedLocker struct {
+	locker.ILocker
+}
+
+func (occupiedLocker) TryLock(ctx context.Context, key string) error {
+	return locker.ErrLockOccupied
+}
+
+// TestSyncPermissionsLockOccupied 互斥锁被他持（另一实例同步进行中）：
+// 本轮报错退出，不得并发写入。
+func TestSyncPermissionsLockOccupied(t *testing.T) {
+	orig := syncLockerFn
+	syncLockerFn = func() (locker.ILocker, error) { return occupiedLocker{}, nil }
+	t.Cleanup(func() { syncLockerFn = orig })
+
+	_, err := SyncPermissions(context.Background(), func(r *gin.Engine) {
+		r.GET("/sync-test/locked", func(c *gin.Context) {})
+	})
+	assert.ErrorIs(t, err, ErrSyncOccupied, "锁被他持应报错退出")
+}
+
+// errLockUnreachable 锁桩返回的基础设施故障。
+var errLockUnreachable = errors.New("locker unreachable")
+
+// failedLocker 恒故障的锁桩（模拟 locker 基础设施不可达）。
+type failedLocker struct {
+	locker.ILocker
+}
+
+func (failedLocker) TryLock(ctx context.Context, key string) error {
+	return errLockUnreachable
+}
+
+// TestSyncPermissionsLockFailure 基础设施故障与锁被他持区分：前者原样上抛，
+// 不得映射成「同步已在执行中」误导排障方向。
+func TestSyncPermissionsLockFailure(t *testing.T) {
+	orig := syncLockerFn
+	syncLockerFn = func() (locker.ILocker, error) { return failedLocker{}, nil }
+	t.Cleanup(func() { syncLockerFn = orig })
+
+	_, err := SyncPermissions(context.Background(), func(r *gin.Engine) {
+		r.GET("/sync-test/lock-failure", func(c *gin.Context) {})
+	})
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, ErrSyncOccupied), "基础设施故障不得报成同步已占用")
+	assert.True(t, errors.Is(err, errLockUnreachable), "故障应原样上抛，got %v", err)
 }

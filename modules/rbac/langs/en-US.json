@@ -13,5 +13,12 @@
   "101012": "department has children, cannot delete",
   "101013": "invalid data scope",
   "101014": "invalid department title",
-  "101015": "invalid department state"
+  "101015": "invalid department state",
+  "101016": "Permission sync is already running, please retry later",
+  "101017": "invalid menu type",
+  "101018": "user not found",
+  "101019": "at most one primary department is allowed",
+  "101020": "invalid permission type",
+  "101021": "reserved role super is protected and cannot be modified this way",
+  "101022": "cannot remove the last holder of the super role"
 }

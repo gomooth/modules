@@ -2,6 +2,8 @@ package roles
 
 import (
 	"github.com/gomooth/pkg/http/httpmodel"
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 
 	"server-api/modules/rbac/internal/attr"
 )
@@ -55,4 +57,14 @@ type ReplacePermissionsRequest struct {
 // ReplaceUserRolesRequest 用户-角色全量替换。
 type ReplaceUserRolesRequest struct {
 	RoleIDs []uint `json:"roleIds"`
+}
+
+// Validate 请求校验：角色 id 必须为正（空列表=清空绑定，放行）。
+func (in *ReplaceUserRolesRequest) Validate() error {
+	for _, id := range in.RoleIDs {
+		if id == 0 {
+			return xerror.NewXCode(xcode.RequestParamError)
+		}
+	}
+	return nil
 }

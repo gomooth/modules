@@ -4,9 +4,11 @@ import (
 	"context"
 
 	"github.com/gomooth/framework/dbquery"
+	"github.com/gomooth/xerror"
 
 	"server-api/modules/rbac/internal/attr"
 	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/filter"
 	"server-api/modules/rbac/internal/model"
 )
@@ -25,7 +27,7 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
 	if in.FilterType != nil {
 		t, err := attr.ParsePermissionType(*in.FilterType)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, xerror.NewXCode(ecode.PermissionTypeInvalid)
 		}
 		f.Type = &t
 	}

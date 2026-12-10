@@ -21,6 +21,12 @@ import (
 type IRole interface {
 	First(ctx context.Context, id uint) (*model.Role, error)
 	FirstByTitle(ctx context.Context, title string) (*model.Role, error)
+	// FirstByTitleUnscoped 按角色名定位（含软删行——种子纠正需区分
+	// 「行不存在」与「行被软删」两态）；不存在返回 gorm.ErrRecordNotFound。
+	FirstByTitleUnscoped(ctx context.Context, title string) (*model.Role, error)
+	// Restore 复活软删角色并回启用态（软删行占用标题唯一索引，恢复只能
+	// 走复活而非新建——新建必撞唯一索引）。
+	Restore(ctx context.Context, id uint) error
 	Create(ctx context.Context, r *model.Role) error
 	Save(ctx context.Context, r *model.Role) error
 	Delete(ctx context.Context, id uint) (int64, error)
@@ -67,6 +73,31 @@ func (u *role) FirstByTitle(ctx context.Context, title string) (*model.Role, err
 		return nil, wrapDBErr(err)
 	}
 	return &r, nil
+}
+
+// FirstByTitleUnscoped 含软删行定位（不存在返回 gorm.ErrRecordNotFound 原始值，
+// 便于调用方区分「行不存在」与「行被软删」两态——种子纠正的分支依据）。
+func (u *role) FirstByTitleUnscoped(ctx context.Context, title string) (*model.Role, error) {
+	var r model.Role
+	err := u.db.WithContext(ctx).Unscoped().Where("title = ?", title).First(&r).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		return nil, wrapDBErr(err)
+	}
+	return &r, nil
+}
+
+// Restore 复活软删角色（清软删标记并回启用态）。
+func (u *role) Restore(ctx context.Context, id uint) error {
+	err := u.db.WithContext(ctx).Unscoped().Model(&model.Role{}).
+		Where("id = ?", id).
+		Updates(map[string]any{"deleted_at": nil, "state": 1}).Error
+	if err != nil {
+		return wrapDBErr(err)
+	}
+	return nil
 }
 
 func (u *role) Create(ctx context.Context, r *model.Role) error {

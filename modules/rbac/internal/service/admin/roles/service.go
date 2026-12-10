@@ -39,8 +39,12 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
 	return out, total, nil
 }
 
-// Create 创建角色（标题唯一冲突经唯一索引+兜底判定 → 业务错误码）。
+// Create 创建角色（标题唯一冲突经唯一索引+兜底判定 → 业务错误码；
+// 保留名 super 拒绝新建）。
 func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error) {
+	if in.Title == core.RoleSuper {
+		return nil, xerror.NewXCode(ecode.RoleSuperProtected)
+	}
 	record := &model.Role{
 		Title:     in.Title,
 		Remark:    in.Remark,
@@ -69,11 +73,15 @@ func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
 	return toEntity(record), nil
 }
 
-// Modify 修改角色（标题改判唯一冲突）。
+// Modify 修改角色（标题改判唯一冲突；保留名 super 只放行备注与数据范围
+// 类字段——改标题或停用均拒绝）。
 func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*entity, error) {
 	record, err := dao.NewRole().First(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if record.Title == core.RoleSuper && (in.Title != core.RoleSuper || in.State == 0) {
+		return nil, xerror.NewXCode(ecode.RoleSuperProtected)
 	}
 
 	record.Title = in.Title
@@ -96,6 +104,13 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*enti
 // Delete 删除角色（软删；绑定与关联保留为悬挂软引用——绑定侧查询
 // join roles 已过滤软删行，悬挂不参与授权）。
 func (s *Service) Delete(ctx context.Context, id uint) error {
+	record, err := dao.NewRole().First(ctx, id)
+	if err != nil {
+		return err
+	}
+	if record.Title == core.RoleSuper {
+		return xerror.NewXCode(ecode.RoleSuperProtected)
+	}
 	if _, err := dao.NewRole().Delete(ctx, id); err != nil {
 		return err
 	}
@@ -113,9 +128,11 @@ func (s *Service) ReplacePermissions(ctx context.Context, roleID uint, permissio
 	return core.InvalidatePermSet(ctx)
 }
 
-// ReplaceUserRoles 用户-角色全量替换（dao 事务原子；缓存失效挂尾）。
+// ReplaceUserRoles 用户-角色全量替换（dao 事务原子；缓存失效挂尾；
+// 换绑后系统必须仍有至少一个有效 super 持有人——守卫在事务内判定：
+// 启用角色+有效绑定口径，并发换绑经行锁串行化后事务内重判）。
 func (s *Service) ReplaceUserRoles(ctx context.Context, userID uint, roleIDs []uint) error {
-	if err := dao.NewRbacUserRole().ReplaceUserRoles(ctx, userID, roleIDs); err != nil {
+	if err := dao.NewRbacUserRole().ReplaceUserRoles(ctx, userID, roleIDs, core.RoleSuper); err != nil {
 		return err
 	}
 	return core.InvalidatePermSet(ctx)
@@ -195,20 +212,6 @@ func toPermBrief(p *model.Permission) *permBrief {
 		Method:      p.Method,
 		Path:        p.Path,
 	}
-}
-
-// uniqueIDs 去重保序（存在性校验按集合语义——请求重复 id 不误报不存在）。
-func uniqueIDs(ids []uint) []uint {
-	seen := make(map[uint]struct{}, len(ids))
-	out := make([]uint, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	return out
 }
 
 // isDuplicateEntry 唯一索引冲突（底层驱动差异——按错误文本宽松判定，

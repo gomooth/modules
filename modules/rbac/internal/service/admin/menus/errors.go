@@ -7,6 +7,7 @@ import (
 )
 
 var (
-	errTitleInvalid = xerror.NewXCode(ecode.MenuTitleInvalid)
-	errStateInvalid = xerror.NewXCode(ecode.MenuStateInvalid)
+	errTitleInvalid    = xerror.NewXCode(ecode.MenuTitleInvalid)
+	errStateInvalid    = xerror.NewXCode(ecode.MenuStateInvalid)
+	errMenuTypeInvalid = xerror.NewXCode(ecode.MenuTypeInvalid)
 )

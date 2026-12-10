@@ -15,8 +15,8 @@ type Permission struct {
 
 	Type   attr.PermissionType `gorm:"not null;default:1;comment:权限点类型"`
 	Title  string              `gorm:"not null;size:128;default:'';comment:显示名"`
-	Method string              `gorm:"not null;size:16;default:'';comment:HTTP 方法（API 点）"`
-	Path   string              `gorm:"not null;size:255;default:'';comment:路由路径（API 点，含 :param 注册形态）"`
+	Method string              `gorm:"not null;size:16;default:'';comment:HTTP 方法（API 点）;index:idx_api_point,priority:1"`
+	Path   string              `gorm:"not null;size:255;default:'';comment:路由路径（API 点，含 :param 注册形态）;index:idx_api_point,priority:2,length:170"`
 	State  int8                `gorm:"not null;default:0;comment:状态（1 启用）"`
 
 	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`

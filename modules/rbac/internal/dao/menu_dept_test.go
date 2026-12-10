@@ -23,12 +23,19 @@ func seedMenuDept(t *testing.T) (roleAID uint) {
 		&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
 		&model.Menu{}, &model.RoleMenu{}, &model.Department{}, &model.UserDepartment{}, &model.RoleDepartment{},
 	))
+	// 收窄清理：按本用例起步后的 id 段清理（覆盖种子与用例体内新建的行），
+	// 不触碰其他用例的菜单/部门数据；绑定与角色按各自种子键清理。
+	var menuFloor, roleMenuFloor, deptFloor, roleDeptFloor uint
+	db.Raw("SELECT COALESCE(MAX(id), 0) FROM menus").Scan(&menuFloor)
+	db.Raw("SELECT COALESCE(MAX(id), 0) FROM role_menus").Scan(&roleMenuFloor)
+	db.Raw("SELECT COALESCE(MAX(id), 0) FROM departments").Scan(&deptFloor)
+	db.Raw("SELECT COALESCE(MAX(id), 0) FROM role_departments").Scan(&roleDeptFloor)
 	cleanup := func() {
-		db.Exec("DELETE FROM role_menus")
-		db.Exec("DELETE FROM menus")
+		db.Exec("DELETE FROM role_menus WHERE id > ?", roleMenuFloor)
+		db.Exec("DELETE FROM menus WHERE id > ?", menuFloor)
 		db.Exec("DELETE FROM user_departments WHERE user_id IN (801, 802)")
-		db.Exec("DELETE FROM role_departments")
-		db.Exec("DELETE FROM departments")
+		db.Exec("DELETE FROM role_departments WHERE id > ?", roleDeptFloor)
+		db.Exec("DELETE FROM departments WHERE id > ?", deptFloor)
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 801")
 		db.Exec("DELETE FROM roles WHERE title = 'md-role-a'")
 	}

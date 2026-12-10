@@ -36,6 +36,9 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error
 	if err := dao.NewMenu().Create(ctx, record); err != nil {
 		return nil, err
 	}
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return nil, err
+	}
 	return toEntity(record), nil
 }
 
