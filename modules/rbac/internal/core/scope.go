@@ -24,8 +24,8 @@ func (s ScopeContext) Unrestricted() bool {
 	return s.IsSuper || s.Strategy == attr.DataScopeAll
 }
 
-// ScopeOf 解析用户数据权限（多角色取最宽：全部>自定义>及下级>本部门——
-// 并集语义：用户持多角色时以最宽角色的策略为基准、自定义集取并集）。
+// ScopeOf 解析用户数据权限：各角色按各自 DataScope 解析部门集后取并集
+// （全部>自定义>及下级>本部门——Strategy 恒为最宽角色策略，供展示与判断）。
 func ScopeOf(ctx context.Context, userID uint) (ScopeContext, error) {
 	roles, err := RolesOfUserCached(ctx, userID)
 	if err != nil {
@@ -34,8 +34,6 @@ func ScopeOf(ctx context.Context, userID uint) (ScopeContext, error) {
 
 	out := ScopeContext{Strategy: attr.DataScopeSelfDept}
 	// 无角色=最窄（空集语义）
-	seenCustom := false
-
 	for _, r := range roles {
 		if r.Title == RoleSuper {
 			out.IsSuper = true
@@ -46,9 +44,6 @@ func ScopeOf(ctx context.Context, userID uint) (ScopeContext, error) {
 		if widerScope(out.Strategy, r.DataScope) {
 			out.Strategy = r.DataScope
 		}
-		if r.DataScope == attr.DataScopeCustom {
-			seenCustom = true
-		}
 	}
 
 	// 无角色=无数据权限（空集——部门绑定不构成授权）
@@ -56,59 +51,59 @@ func ScopeOf(ctx context.Context, userID uint) (ScopeContext, error) {
 		return out, nil
 	}
 
-	// 全部策略：无集
+	// 全部策略：无集（无限制）
 	if out.Strategy == attr.DataScopeAll {
 		return out, nil
 	}
 
-	// 部门集解析
+	// 部门集解析：各角色按各自策略并入同一集合（去重）
 	depts, err := dao.NewDepartment().All(ctx)
 	if err != nil {
 		return ScopeContext{}, err
 	}
-
-	switch out.Strategy {
-	case attr.DataScopeSelfDept:
-		// 绑定部门（多绑定全取——本部门的「本」含兼职绑定）
-		bound, err := boundDeptIDs(ctx, userID)
-		if err != nil {
-			return ScopeContext{}, err
+	bound, err := boundDeptIDs(ctx, userID)
+	if err != nil {
+		return ScopeContext{}, err
+	}
+	// 绑定部门（多绑定全取——本部门的「本」含兼职绑定）
+	set := make(map[uint]struct{}, len(bound))
+	ids := make([]uint, 0, len(bound))
+	add := func(id uint) {
+		if _, ok := set[id]; !ok {
+			set[id] = struct{}{}
+			ids = append(ids, id)
 		}
-		out.DeptIDs = bound
-		return out, nil
-
-	case attr.DataScopeSelfDeptAndChildren:
-		bound, err := boundDeptIDs(ctx, userID)
-		if err != nil {
-			return ScopeContext{}, err
-		}
-		set := make(map[uint]struct{}, len(bound))
-		ids := make([]uint, 0, len(bound))
-		for _, b := range bound {
-			if _, ok := set[b]; !ok {
-				set[b] = struct{}{}
-				ids = append(ids, b)
-			}
-			for _, d := range DescendantIDs(depts, b) {
-				if _, ok := set[d]; !ok {
-					set[d] = struct{}{}
-					ids = append(ids, d)
+	}
+	customSeen := false
+	for _, r := range roles {
+		switch r.DataScope {
+		case attr.DataScopeCustom:
+			customSeen = true
+		case attr.DataScopeSelfDeptAndChildren:
+			for _, b := range bound {
+				add(b)
+				for _, d := range DescendantIDs(depts, b) {
+					add(d)
 				}
 			}
+		case attr.DataScopeSelfDept:
+			for _, b := range bound {
+				add(b)
+			}
 		}
-		out.DeptIDs = ids
-		return out, nil
-
-	case attr.DataScopeCustom:
-		_ = seenCustom
-		ids, err := dao.NewRoleDepartment().DepartmentIDsOfUser(ctx, userID)
+	}
+	// 自定义集：按用户取各自定义角色的集合并集（一次性查询；角色-部门
+	// 行只存在于自定义角色，与逐角色解析等价）
+	if customSeen {
+		custom, err := dao.NewRoleDepartment().DepartmentIDsOfUser(ctx, userID)
 		if err != nil {
 			return ScopeContext{}, err
 		}
-		out.DeptIDs = ids
-		return out, nil
+		for _, id := range custom {
+			add(id)
+		}
 	}
-
+	out.DeptIDs = ids
 	return out, nil
 }
 

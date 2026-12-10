@@ -28,6 +28,7 @@ func TestSeedSuperIdempotent(t *testing.T) {
 	}
 	cleanup()
 	t.Cleanup(cleanup)
+	ensureAccountSuperHolder(t, 1, true)
 
 	require.NoError(t, SeedSuper(ctx))
 	require.NoError(t, SeedSuper(ctx)) // 幂等：重复启动语义

@@ -144,6 +144,11 @@ func (c *Controller) ReplaceUserDepartments(ctx *gin.Context) {
 		return
 	}
 
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
+
 	if err := new(svc.Service).ReplaceUserDepartments(ctx, uint(userID), in.Departments); nil != err {
 		rru.WithError(err)
 		return

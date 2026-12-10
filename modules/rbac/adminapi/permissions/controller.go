@@ -3,6 +3,8 @@ package permissions
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/utils/valutil"
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 
 	svc "server-api/modules/rbac/internal/service/admin/permissions"
 	"server-api/shared/lang"
@@ -34,6 +36,10 @@ func (c *Controller) Detail(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
 	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
 
 	entity, err := new(svc.Service).First(ctx, uint(id))
 	if nil != err {

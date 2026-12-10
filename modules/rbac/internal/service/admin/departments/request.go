@@ -49,3 +49,17 @@ type RoleScopeRequest struct {
 type TreeRequest struct {
 	httpmodel.SearchRequest
 }
+
+// Validate 请求校验：主部门至多一条（零条放行，保持现状语义）。
+func (in *ReplaceUserDepartmentsRequest) Validate() error {
+	primary := 0
+	for _, it := range in.Departments {
+		if it.IsPrimary {
+			primary++
+		}
+	}
+	if primary > 1 {
+		return errDeptPrimaryInvalid
+	}
+	return nil
+}

@@ -1,8 +1,32 @@
 # 模块安装前置声明（安装器据此对拍目标模板仓——特征缺失即拒绝安装
 # 并给出升级指引，杜绝装完编译红）
+# 锚粒度 = 模块编译（含测试）依赖的全部模板仓读取符号：只锚登记函数
+# 会被「模块实际调用的读取函数缺位」漏过（v0.7.2 的 AdminRoleChecks 教训）
 name = "rbac"
 requires = [
+    # internal/registry：登记函数 + 模块与测试实际调用的读取函数/类型
     "internal/registry/registry.go:func RegisterAdminRoleCheck",
     "internal/registry/registry.go:func RegisterAdminLoginGate",
+    "internal/registry/registry.go:func RegisterBootHook",
+    "internal/registry/registry.go:func RegisterMigration",
+    "internal/registry/registry.go:func RegisterRoutes",
+    "internal/registry/registry.go:func RegisterCommand",
+    "internal/registry/registry.go:func AdminRoleChecks",
+    "internal/registry/registry.go:func AdminLoginGates",
+    "internal/registry/registry.go:func BootHooks",
+    "internal/registry/registry.go:func Migrations",
+    "internal/registry/registry.go:func Routes(port Port)",
+    "internal/registry/registry.go:PortAdmin",
+    "internal/registry/registry.go:type Command struct",
+    "internal/registry/registry.go:func ResetForTest",
+    # internal/global：数据面访问器
+    "internal/global/database.go:func Database",
+    "internal/global/database.go:func Locker",
+    "internal/global/database.go:func StringCacheManager",
+    # internal/config：配置读取面
     "internal/config/project.go:Extras map[string]interface{}",
+    "internal/config/project.go:type ModuleConfig struct",
+    "internal/config/current.go:func Current",
+    # internal/database：迁移助手
+    "internal/database/database.go:func AutoMigrateWithComment",
 ]

@@ -4,18 +4,75 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	fwmod "github.com/gomooth/framework/module"
+	"github.com/gomooth/xerror"
 
+	"server-api/internal/config"
 	"server-api/internal/registry"
 	"server-api/modules/rbac/adminapi"
 	"server-api/modules/rbac/internal/core"
+	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/middleware"
 )
 
 // module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。
 type module struct{}
+
+// superSeedOptions super 种子配置（[modules.rbac] 私有段经 Extras）：
+// heal_super_role 启动纠正开关（缺省 true）；super_user_id 入口账号
+// （缺省 1，须在账号模块持有 super 角色才参与绑定）。
+type superSeedOptions struct {
+	Heal        bool
+	SuperUserID uint
+}
+
+// superHealOptions 私有配置读取（形态同 permcheck 的 strictMode：缺省值
+// 优先，类型异常按缺省处理并告警）。
+func superHealOptions() superSeedOptions {
+	opts := superSeedOptions{Heal: true, SuperUserID: 1}
+	m, ok := config.Current().Modules["rbac"]
+	if !ok {
+		return opts
+	}
+	switch v, ok := m.Extras["heal_super_role"].(bool); {
+	case ok:
+		opts.Heal = v
+	default:
+		if raw, exists := m.Extras["heal_super_role"]; exists {
+			slog.Warn("rbac: heal_super_role 配置类型异常（仅接受 bool），按默认 true 处理", "value", raw)
+		}
+	}
+	switch v := m.Extras["super_user_id"].(type) {
+	case uint:
+		opts.SuperUserID = v
+	case int:
+		if v > 0 {
+			opts.SuperUserID = uint(v)
+		} else {
+			slog.Warn("rbac: super_user_id 配置非法（仅接受正整数），按默认 1 处理", "value", v)
+		}
+	case int64:
+		if v > 0 {
+			opts.SuperUserID = uint(v)
+		} else {
+			slog.Warn("rbac: super_user_id 配置非法（仅接受正整数），按默认 1 处理", "value", v)
+		}
+	case float64:
+		if v > 0 {
+			opts.SuperUserID = uint(v)
+		} else {
+			slog.Warn("rbac: super_user_id 配置非法（仅接受正整数），按默认 1 处理", "value", v)
+		}
+	default:
+		if raw, exists := m.Extras["super_user_id"]; exists {
+			slog.Warn("rbac: super_user_id 配置类型异常（仅接受正整数），按默认 1 处理", "value", raw)
+		}
+	}
+	return opts
+}
 
 // Register 装配入口：登记面/任务/命令/消费者（由 modules/modules.go 清单调用）。
 func (m *module) Register() {
@@ -41,10 +98,14 @@ func (m *module) Register() {
 		Run: func(ctx context.Context, args map[string]string) error {
 			stats, err := core.SyncPermissions(ctx, core.MountAdminRoutes)
 			if err != nil {
+				if errors.Is(err, core.ErrSyncOccupied) {
+					return xerror.NewXCode(ecode.SyncOccupied)
+				}
 				return err
 			}
 			slog.InfoContext(ctx, "rbac: permissions synced",
-				"created", stats.Created, "exists", stats.Exists)
+				"created", stats.Created, "exists", stats.Exists,
+				"merged", stats.Merged, "moved_bindings", stats.MovedBindings)
 			return nil
 		},
 	})

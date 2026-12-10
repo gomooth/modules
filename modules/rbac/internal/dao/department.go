@@ -21,6 +21,8 @@ type IDepartment interface {
 	Paginate(ctx context.Context, option dbquery.IQuery[filter.Department]) ([]*model.Department, uint, error)
 	// All 启用部门全集（邻接表→内存建树的数据源；量级小）。
 	All(ctx context.Context) ([]model.Department, error)
+	// HasChildren 是否存在子部门（不论启用状态——删除防御口径）。
+	HasChildren(ctx context.Context, id uint) (bool, error)
 }
 
 type department struct {
@@ -91,6 +93,18 @@ func (u *department) All(ctx context.Context) ([]model.Department, error) {
 		return nil, wrapDBErr(err)
 	}
 	return depts, nil
+}
+
+// HasChildren 子部门存在性（不设状态条件：停用子部门同样阻断父级删除）。
+func (u *department) HasChildren(ctx context.Context, id uint) (bool, error) {
+	var count int64
+	err := u.db.WithContext(ctx).Model(&model.Department{}).
+		Where("parent_id = ?", id).
+		Count(&count).Error
+	if err != nil {
+		return false, wrapDBErr(err)
+	}
+	return count > 0, nil
 }
 
 func (u *department) buildFilter(f *filter.Department, db *gorm.DB) *gorm.DB {

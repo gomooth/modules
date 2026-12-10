@@ -46,6 +46,9 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error
 	if err := dao.NewDepartment().Create(ctx, record); err != nil {
 		return nil, err
 	}
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return nil, err
+	}
 	return toEntity(record), nil
 }
 
@@ -80,14 +83,12 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*enti
 // Delete 删除部门（**需无子部门**——防御性校验：有子级拒绝；绑定悬挂
 // 由 join 过滤兜底）。
 func (s *Service) Delete(ctx context.Context, id uint) error {
-	depts, err := dao.NewDepartment().All(ctx)
+	hasChildren, err := dao.NewDepartment().HasChildren(ctx, id)
 	if err != nil {
 		return err
 	}
-	for _, d := range depts {
-		if d.ParentID == id {
-			return xerror.NewXCode(ecode.DeptHasChildren)
-		}
+	if hasChildren {
+		return xerror.NewXCode(ecode.DeptHasChildren)
 	}
 	if _, err := dao.NewDepartment().Delete(ctx, id); err != nil {
 		return err

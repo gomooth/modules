@@ -44,7 +44,8 @@ func seedScope(t *testing.T) {
 		super = &model.Role{Title: "super", State: 1, DataScope: attr.DataScopeAll}
 		require.NoError(t, dao.NewRole().Create(ctx, super))
 	}
-	require.NoError(t, dao.NewRbacUserRole().BindFirstOrCreate(ctx, 901, super.ID))
+	_, berr := dao.NewRbacUserRole().BindFirstOrCreate(ctx, 901, super.ID)
+	require.NoError(t, berr)
 	t.Cleanup(func() { db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 901") })
 
 	// 部门树：d1(根) > d2 > d21 + d3
@@ -140,4 +141,64 @@ func deptID(t *testing.T, title string) uint {
 	}
 	t.Fatalf("部门 %s 不存在", title)
 	return 0
+}
+
+// TestScopeOfMultiRole 多角色混合：各角色按各自策略解析部门集后取并集。
+func TestScopeOfMultiRole(t *testing.T) {
+	seedScope(t)
+	ctx := context.Background()
+
+	bindRole := func(userID uint, title string, scope attr.DataScope) *model.Role {
+		r := &model.Role{Title: title, State: 1, DataScope: scope}
+		require.NoError(t, dao.NewRole().Create(ctx, r))
+		require.NoError(t, dao.NewRbacUserRole().Creates(ctx, []*model.RbacUserRole{{UserID: userID, RoleID: r.ID}}))
+		return r
+	}
+
+	d2 := deptID(t, "scope-研发")
+	d21 := deptID(t, "scope-后端")
+	d3 := deptID(t, "scope-市场")
+
+	// 「及下级（绑 d2）」+「自定义 {d3}」→ d2+d21+d3
+	bindRole(910, "scope-混合-及下级", attr.DataScopeSelfDeptAndChildren)
+	require.NoError(t, dao.NewUserDepartment().Creates(ctx, []*model.UserDepartment{{UserID: 910, DepartmentID: d2, IsPrimary: true}}))
+	rc := bindRole(910, "scope-混合-自定义", attr.DataScopeCustom)
+	require.NoError(t, dao.NewRoleDepartment().Creates(ctx, []*model.RoleDepartment{{RoleID: rc.ID, DepartmentID: d3}}))
+
+	sc, err := ScopeOf(ctx, 910)
+	require.NoError(t, err)
+	assert.Equal(t, attr.DataScopeCustom, sc.Strategy)
+	assert.ElementsMatch(t, []uint{d2, d21, d3}, sc.DeptIDs)
+
+	// 「本部门（绑 d2）」+「自定义 {d3}」→ d2+d3
+	bindRole(911, "scope-混合-本部门", attr.DataScopeSelfDept)
+	require.NoError(t, dao.NewUserDepartment().Creates(ctx, []*model.UserDepartment{{UserID: 911, DepartmentID: d2, IsPrimary: true}}))
+	rc2 := bindRole(911, "scope-混合-自定义2", attr.DataScopeCustom)
+	require.NoError(t, dao.NewRoleDepartment().Creates(ctx, []*model.RoleDepartment{{RoleID: rc2.ID, DepartmentID: d3}}))
+
+	sc, err = ScopeOf(ctx, 911)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uint{d2, d3}, sc.DeptIDs)
+
+	// 「自定义空集」+「及下级（绑 d2）」→ 不收窄（=只有及下级）
+	bindRole(912, "scope-混合-空自定义", attr.DataScopeCustom)
+	bindRole(912, "scope-混合-及下级2", attr.DataScopeSelfDeptAndChildren)
+	require.NoError(t, dao.NewUserDepartment().Creates(ctx, []*model.UserDepartment{{UserID: 912, DepartmentID: d2, IsPrimary: true}}))
+
+	sc, err = ScopeOf(ctx, 912)
+	require.NoError(t, err)
+	// Strategy 恒为最宽角色策略（自定义>及下级），空集不收窄部门集
+	assert.Equal(t, attr.DataScopeCustom, sc.Strategy)
+	assert.ElementsMatch(t, []uint{d2, d21}, sc.DeptIDs)
+
+	// 任一角色为「全部」→ 无限制
+	bindRole(913, "scope-混合-本部门2", attr.DataScopeSelfDept)
+	bindRole(913, "scope-混合-全部", attr.DataScopeAll)
+
+	sc, err = ScopeOf(ctx, 913)
+	require.NoError(t, err)
+	assert.False(t, sc.IsSuper)
+	assert.Equal(t, attr.DataScopeAll, sc.Strategy)
+	assert.True(t, sc.Unrestricted())
+	assert.Empty(t, sc.DeptIDs)
 }

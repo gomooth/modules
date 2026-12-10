@@ -2,6 +2,8 @@ package dao
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/framework/dbrepo"
@@ -24,6 +26,9 @@ type IPermission interface {
 	PermissionsOfUser(ctx context.Context, userID uint) ([]model.Permission, error)
 	// ListByIDs 按 id 集批量查询。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Permission, error)
+	// ConvergeDuplicateAPIPoints 存量重复权限点收敛（同 (method, path, type)
+	// 组内保留最小 id）：迁移绑定后软删多余行，返回（收敛行数, 迁移绑定数）。
+	ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int64, error)
 }
 
 type permission struct {
@@ -53,12 +58,17 @@ func (u *permission) First(ctx context.Context, id uint) (*model.Permission, err
 	return p, nil
 }
 
-// FirstByAPIPoint 按 method+path 定位 API 权限点（sync 命令 upsert 依据）。
+// FirstByAPIPoint 按 method+path 定位 API 权限点（sync 命令 upsert 依据）：
+// 不存在返回 (nil, nil)（正常新建分支），真实读错误（连接失败等）原样上抛
+// ——调用方据此中止而非吞错新建。
 func (u *permission) FirstByAPIPoint(ctx context.Context, method, path string) (*model.Permission, error) {
 	var p model.Permission
 	err := u.db.WithContext(ctx).
 		Where("method = ? AND path = ? AND type = ?", method, path, attr.PermissionTypeAPI).
 		First(&p).Error
+	if isRecordNotFound(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, wrapDBErr(err)
 	}
@@ -140,6 +150,96 @@ func (u *permission) getSortMapping() *dbquery.SortMapping {
 		}),
 		dbquery.WithDefaultSort("created_at"),
 	)
+}
+
+// ConvergeDuplicateAPIPoints 存量重复权限点收敛：仅 API 类型权限点按
+// (method, path) 分组，组内保留最小 id；指向多余行的角色绑定先迁移改指保留行（保留行上
+// 同角色已有活绑定则去重软删；保留行上仅有该角色已软删绑定时先复活再迁
+// （DB 唯一键不区分软删），再软删多余行。迁移先于软删：绑在较大 id 上的
+// 角色不得因收敛静默失去权限点。
+func (u *permission) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int64, error) {
+	var rows []model.Permission
+	if err := u.db.WithContext(ctx).
+		Select("id", "method", "path", "type").
+		Where("type = ?", attr.PermissionTypeAPI).
+		Order("id ASC").
+		Find(&rows).Error; err != nil {
+		return 0, 0, wrapDBErr(err)
+	}
+
+	type group struct {
+		keep   uint
+		extras []uint
+	}
+	groups := map[string]*group{}
+	var order []string
+	for _, r := range rows {
+		key := fmt.Sprintf("%d|%s|%s", r.Type, r.Method, r.Path)
+		g, ok := groups[key]
+		if !ok {
+			groups[key] = &group{keep: r.ID}
+			order = append(order, key)
+			continue
+		}
+		g.extras = append(g.extras, r.ID)
+	}
+
+	var merged, moved int64
+	now := time.Now()
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		merged, moved = 0, 0
+		for _, key := range order {
+			g := groups[key]
+			if len(g.extras) == 0 {
+				continue
+			}
+			for _, extra := range g.extras {
+				// ① 复活迁移：保留行上该角色的绑定已软删（DB 唯一键仍占用）
+				// 时，先复活该行再计入迁移——直接改指会撞 uk_role_permission，
+				// 角色会两头落空
+				res := tx.Exec(
+					"UPDATE role_permissions SET deleted_at = NULL, updated_at = ? "+
+						"WHERE permission_id = ? AND deleted_at IS NOT NULL "+
+						"AND role_id IN (SELECT role_id FROM (SELECT role_id FROM role_permissions WHERE permission_id = ? AND deleted_at IS NULL) dup)",
+					now, g.keep, extra,
+				)
+				if res.Error != nil {
+					return res.Error
+				}
+				moved += res.RowsAffected
+
+				// ② 与保留行同角色（活绑定）的去重绑定软删
+				if err := tx.Exec(
+					"UPDATE role_permissions SET deleted_at = ? "+
+						"WHERE permission_id = ? AND deleted_at IS NULL "+
+						"AND role_id IN (SELECT role_id FROM (SELECT role_id FROM role_permissions WHERE permission_id = ? AND deleted_at IS NULL) dup)",
+					now, extra, g.keep,
+				).Error; err != nil {
+					return err
+				}
+
+				// ③ 其余活绑定改指保留行
+				res = tx.Exec(
+					"UPDATE role_permissions SET permission_id = ?, updated_at = ? "+
+						"WHERE permission_id = ? AND deleted_at IS NULL",
+					g.keep, now, extra,
+				)
+				if res.Error != nil {
+					return res.Error
+				}
+				moved += res.RowsAffected
+			}
+			if err := tx.Delete(&model.Permission{}, g.extras).Error; err != nil {
+				return err
+			}
+			merged += int64(len(g.extras))
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, wrapDBErr(err)
+	}
+	return merged, moved, nil
 }
 
 // ListByIDs 按 id 集批量查询（空集返回空）。
