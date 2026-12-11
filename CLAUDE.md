@@ -40,7 +40,12 @@ mooth add-cmd <name> --name <module:action>
 # 模块退役/清单修复（remove 依赖非零会拒绝并列调用方；数据面不碰库）
 mooth remove-module <name>            # 删整树+重生成清单（--dry-run 预演）
 mooth regen-manifest                  # 清单损坏/漂移修复（幂等可重跑）
-# mooth 全量用法（十命令、生成后收尾、验证闭环）见 .claude/skills/mooth/，AI 自动触发或 /mooth
+# 发布市场模块（维护侧）：归并模块 CHANGELOG.md 未发布条目为版本节、
+# 写 version 声明、打模块 tag（<name>/vX.Y.Z）；变更记录纪律——新条目
+# 收进模块 CHANGELOG.md 的「## 未发布」节
+mooth release-module <name> --bump major|minor|patch   # 语义化升版发布
+mooth release-module <name> --version <X.Y.Z>          # 指定版本发布
+# mooth 全量用法（全命令、生成后收尾、验证闭环）见 .claude/skills/mooth/，AI 自动触发或 /mooth
 # 配置
 # 配置文件：storage/config/config.toml
 # 远程配置：./main -conf=https://www.domain.com/app/config.toml
