@@ -3,6 +3,7 @@
 # 锚粒度 = 模块编译（含测试）依赖的全部模板仓读取符号：只锚登记函数
 # 会被「模块实际调用的读取函数缺位」漏过（v0.7.2 的 AdminRoleChecks 教训）
 name = "rbac"
+version = "0.1.0"
 requires = [
     # internal/registry：登记函数 + 模块与测试实际调用的读取函数/类型
     "internal/registry/registry.go:func RegisterAdminRoleCheck",
