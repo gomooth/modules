@@ -43,9 +43,11 @@ quick-server-template 的成品模块供给仓（完整模板同构 clone 形态
   tidy/build/test 全量验证 → 锚自检 → **全绿才落一笔基线推进提交**；
   `mooth sync-market --check` 漂移守护（基线纪律分叉=非零退出，落后=报告）
 - 发布模块前先跑一次同步，tag message 记「基线 = 模板仓@<短sha>」
-- 市场新增自有文件（新模块、仓私有测试、README 改写）先进 `.mooth-market`
+- 市场新增自有文件（新模块、仓私有测试、README 改写）先进 `.mooth/market.toml`
   的 overlay 清单再提交——同步永不触碰这些路径；`modules/` 下模块树有硬
-  保护，overlay 清单损坏时同步中止报告，绝不静默删除
+  保护，overlay 清单损坏时同步中止报告，绝不静默删除。现散在仓根的
+  `.mooth-index.toml` / `.mooth-market.toml` 由下一次 `mooth sync-market`
+  迁入 `.mooth/`
 - 同步失败保留现场、不落提交：修复后重跑，或 `git clean -fd &&
   git checkout -- .` 重置（前者清未跟踪落盘、后者还原跟踪改动）后重跑
 - 本仓 CI 口径：`make fmt/vet/test` 全绿 + archtest 全红线守护

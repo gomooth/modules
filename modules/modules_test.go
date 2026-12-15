@@ -54,8 +54,21 @@ func TestRegisterAllWiresRegistry(t *testing.T) {
 	require.NotEmpty(t, registry.BootHooks(), "启动钩子应为非空（account 管理员种子）")
 }
 
-// TestMarketIndexMatchesTree 目录索引对拍哨兵：仓根 .mooth-index.toml
-// 的条目名集合与 modules/ 目录集合全等——索引与树任一侧漂移即红
+// marketIndexPath 目录索引读取路径（新旧布局双兼容）：优先 `.mooth/index.toml`
+// （新布局，市场自有文件收拢于 .mooth/）；缺失则回落仓根 `.mooth-index.toml`
+// （旧布局，由下一次 `mooth sync-market` 迁入 `.mooth/`）。仅路径解析双轨，
+// 对拍断言口径不变：索引与树任一侧漂移在两种布局下都即红。
+func marketIndexPath() string {
+	const newLayoutPath = "../.mooth/index.toml"
+	if _, err := os.Stat(newLayoutPath); err == nil {
+		return newLayoutPath
+	}
+	return "../.mooth-index.toml"
+}
+
+// TestMarketIndexMatchesTree 目录索引对拍哨兵：.mooth/index.toml（新布局，
+// 旧布局回落仓根 .mooth-index.toml）的条目名集合与 modules/ 目录集合
+// 全等——索引与树任一侧漂移即红
 // （树有目录而索引无条目=漏登记；索引有条目而树无目录=索引幻觉；
 // 新增/删除模块须同步索引，与 mooth list-modules 的对拍口径一致）。
 func TestMarketIndexMatchesTree(t *testing.T) {
@@ -67,8 +80,8 @@ func TestMarketIndexMatchesTree(t *testing.T) {
 			Factory      bool   `toml:"factory"`
 		} `toml:"module"`
 	}
-	data, err := os.ReadFile("../.mooth-index.toml")
-	require.NoError(t, err, "读目录索引失败（仓根 .mooth-index.toml 须存在）")
+	data, err := os.ReadFile(marketIndexPath())
+	require.NoError(t, err, "读目录索引失败（.mooth/index.toml 或仓根 .mooth-index.toml 须存在）")
 	md, err := toml.Decode(string(data), &idx)
 	require.NoError(t, err, "目录索引解析失败")
 	require.Empty(t, md.Undecoded(), "目录索引含未知键（严格解析防拼写漂移）")
@@ -89,7 +102,7 @@ func TestMarketIndexMatchesTree(t *testing.T) {
 
 	for name := range treeDirs {
 		if !indexed[name] {
-			t.Errorf("modules/%s 目录未登记进 .mooth-index.toml（漏登记——补 [[module]] 条目）", name)
+			t.Errorf("modules/%s 目录未登记进目录索引（漏登记——补 [[module]] 条目）", name)
 		}
 	}
 	for name := range indexed {
@@ -233,8 +246,8 @@ func TestModuleDeclarationsAndChangelogs(t *testing.T) {
 			Factory      bool   `toml:"factory"`
 		} `toml:"module"`
 	}
-	data, err := os.ReadFile("../.mooth-index.toml")
-	require.NoError(t, err, "读目录索引失败（仓根 .mooth-index.toml 须存在）")
+	data, err := os.ReadFile(marketIndexPath())
+	require.NoError(t, err, "读目录索引失败（.mooth/index.toml 或仓根 .mooth-index.toml 须存在）")
 	md, err := toml.Decode(string(data), &idx)
 	require.NoError(t, err, "目录索引解析失败")
 	require.Empty(t, md.Undecoded(), "目录索引含未知键（严格解析防拼写漂移）")
