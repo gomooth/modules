@@ -8,6 +8,11 @@ import (
 	"log/slog"
 )
 
+// RouteProfile 当前登录者 profile 路由（面路由注册与守卫本人自助放行共用，
+// 两处取同一常量免字面分叉；完整路由模板 = facepath.Prefix("admin", "rbac")
+// + RouteProfile）。
+const RouteProfile = "/profile"
+
 // RunRbac rbac 定时任务/命令的公共入口（骨架）。
 func RunRbac(ctx context.Context) error {
 	slog.DebugContext(ctx, "rbac core run")

@@ -35,10 +35,10 @@ func seedGuard(t *testing.T) {
 		registry.ResetForTest()
 	})
 	// 自持迁移：本包用例需要的表按 model 即 DDL 权威自建
-	// （测试进程不跑模块迁移 BootHook）。
+	// （测试进程不跑模块迁移 BootHook；profile 的菜单树按 role_menus 绑定过滤）。
 	require.NoError(t, db.AutoMigrate(
 		&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}, &model.RbacUserPermission{},
-		&model.Menu{},
+		&model.Menu{}, &model.RoleMenu{},
 	))
 
 	super, err := dao.NewRole().FirstByTitle(ctx, core.RoleSuper)

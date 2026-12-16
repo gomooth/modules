@@ -2,6 +2,8 @@ package roles
 
 import (
 	"github.com/gin-gonic/gin"
+
+	"server-api/modules/rbac/internal/core"
 )
 
 // Register Roles管理路由分组（域包导出；由 gen-api 自动挂载进面壳 main.go——
@@ -28,7 +30,7 @@ func Register(router gin.IRouter) {
 		ra.GET("/users/:userID/permissions", api.UserPermissions)
 		ra.PUT("/users/:userID/permissions", api.ReplaceUserPermissions)
 
-		// 当前登录者 profile（前端路由判定数据源）
-		router.GET("/profile", api.Profile)
+		// 当前登录者 profile（前端路由判定数据源；守卫按同一常量放行本人自助访问）
+		router.GET(core.RouteProfile, api.Profile)
 	}
 }

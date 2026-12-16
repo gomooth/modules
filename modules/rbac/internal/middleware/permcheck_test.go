@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -146,4 +147,69 @@ func configExtrasForTest() map[string]any {
 		cfg.Modules["rbac"] = m
 	}
 	return m.Extras
+}
+
+// TestIsSelfServiceRoute 本人自助路由判定：放行键 = method + 完整路由模板
+// 精确相等。c.FullPath 只在引擎匹配路由后填充（裸 CreateTestContext 恒空），
+// 故经真实路由匹配探测；登记态按子测试各自复位（复跑幂等）。
+func TestIsSelfServiceRoute(t *testing.T) {
+	const (
+		profile = "/admin/rbac/profile"
+		tokens  = "/admin/account/auth/tokens"
+	)
+	// probe 以 method 把探测路径（含被请求的 path）挂上引擎后请求 path，
+	// 回报处理器内的判定结果；处理器未被触达即致命（否则否定断言空转）。
+	probe := func(t *testing.T, method, path string) bool {
+		t.Helper()
+		gin.SetMode(gin.TestMode)
+		r := gin.New()
+		var got, reached bool
+		h := func(c *gin.Context) { got = isSelfServiceRoute(c); reached = true; c.Status(http.StatusOK) }
+		paths := map[string]struct{}{profile: {}, profile + "/": {}, tokens: {}, tokens + "/refresh": {}, path: {}}
+		for p := range paths {
+			r.Handle(method, p, h)
+		}
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
+		require.True(t, reached, "探测请求 %s %s 须命中已注册路由", method, path)
+		return got
+	}
+
+	t.Run("内置_profile_仅GET精确模板", func(t *testing.T) {
+		assert.True(t, probe(t, http.MethodGet, profile))
+		assert.False(t, probe(t, http.MethodPost, profile), "同模板异 method 不命中内置项")
+		assert.False(t, probe(t, http.MethodGet, profile+"/"), "尾斜杠是另一模板")
+	})
+
+	t.Run("内置_profile_随端口隔离模式取前缀", func(t *testing.T) {
+		cfg := config.Current()
+		orig := cfg.Server.Admin.Isolation
+		cfg.Server.Admin.Isolation = "domain"
+		t.Cleanup(func() { cfg.Server.Admin.Isolation = orig })
+
+		assert.True(t, probe(t, http.MethodGet, "/rbac/profile"), "域名隔离下前缀无端口段")
+		assert.False(t, probe(t, http.MethodGet, profile), "域名隔离下带端口段的模板不命中")
+	})
+
+	t.Run("平台登记位_管理端三元组精确匹配", func(t *testing.T) {
+		registry.RegisterSelfServiceRoute(registry.PortAdmin, http.MethodDelete, tokens)
+		t.Cleanup(registry.ResetForTest)
+
+		assert.True(t, probe(t, http.MethodDelete, tokens))
+		assert.False(t, probe(t, http.MethodDelete, tokens+"/refresh"), "更长模板不命中登记项")
+		assert.False(t, probe(t, http.MethodGet, tokens), "同模板异 method 不命中登记项")
+	})
+
+	t.Run("平台登记位_非管理端端口不生效", func(t *testing.T) {
+		registry.RegisterSelfServiceRoute(registry.PortUser, http.MethodDelete, tokens)
+		t.Cleanup(registry.ResetForTest)
+
+		assert.False(t, probe(t, http.MethodDelete, tokens), "用户端端口的登记不得放行管理端请求")
+	})
+
+	t.Run("未匹配路由_FullPath空_恒不命中", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, profile, nil)
+		require.Empty(t, c.FullPath(), "前置：裸上下文无路由匹配")
+		assert.False(t, isSelfServiceRoute(c), "无路由模板不得按 URL 路径放行")
+	})
 }
