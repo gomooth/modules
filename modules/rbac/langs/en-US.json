@@ -20,5 +20,15 @@
   "101019": "at most one primary department is allowed",
   "101020": "invalid permission type",
   "101021": "reserved role super is protected and cannot be modified this way",
-  "101022": "cannot remove the last holder of the super role"
+  "101022": "cannot remove the last holder of the super role",
+  "101023": "Cannot remove the super administrator role from the current account",
+  "101024": "Only super administrators may assign or adjust the super administrator role",
+  "101025": "Only super administrators may grant permissions they do not hold",
+  "101026": "Only super administrators may assign roles they do not hold",
+  "101027": "Cannot move a menu under itself or its descendants",
+  "101028": "The menu has sub-menus; delete them first",
+  "101029": "The page entry permission must be granted together with the page",
+  "101030": "Permission title must be 1–64 characters",
+  "101031": "Invalid permission state",
+  "101032": "This permission is a page entry; its menu ownership follows the page"
 }

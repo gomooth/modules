@@ -25,8 +25,8 @@ func superRouter(t *testing.T) *gin.Engine {
 	return NewRouter(811)
 }
 
-// assertBizError 断言 HTTP 状态码与响应体业务码。（模块校验/守卫类业务码
-// 映射 400/403；框架参数错误码为 400。）
+// assertBizError 断言 HTTP 状态码与响应体业务码。（模块校验/值域类业务码映射
+// 400、资源不存在类 404、守卫类 403；框架参数错误码为 400。）
 
 func assertBizError(t *testing.T, code int, body string, wantHTTP, wantBizCode int) {
 	t.Helper()
@@ -109,5 +109,5 @@ func TestHTTPDeleteDeptWithDisabledChild(t *testing.T) {
 	require.NoError(t, dao.NewDepartment().Create(ctx, child))
 
 	code, body := Do(r, http.MethodDelete, fmt.Sprintf("/admin/rbac/departments/%d", parent.ID), nil)
-	assertBizError(t, code, body, http.StatusInternalServerError, ecode.DeptHasChildren.Code())
+	assertBizError(t, code, body, http.StatusBadRequest, ecode.DeptHasChildren.Code())
 }
