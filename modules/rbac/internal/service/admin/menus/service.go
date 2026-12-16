@@ -60,7 +60,10 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error
 	if err := core.InvalidatePermSet(ctx); err != nil {
 		return nil, err
 	}
-	return toEntity(record), nil
+	entity := toEntity(record)
+	// 事件只在落库成功后发出（写失败不发审计）
+	emitAudit(ctx, objTypeMenu, record.ID, actionMenuCreate, nil, entity)
+	return entity, nil
 }
 
 // First 菜单详情。
@@ -85,6 +88,8 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*enti
 	if err := ensureEntryPermissionExists(ctx, in.PermissionID); err != nil {
 		return nil, err
 	}
+	// 修改前快照读出即固化，供落库后的领域审计
+	before := toEntity(record)
 	record.ParentID = in.ParentID
 	record.Title = in.Title
 	record.Type = attr.MenuType(in.Type)
@@ -99,12 +104,19 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*enti
 	if err := core.InvalidatePermSet(ctx); err != nil {
 		return nil, err
 	}
-	return toEntity(record), nil
+	entity := toEntity(record)
+	emitAudit(ctx, objTypeMenu, id, actionMenuModify, before, entity)
+	return entity, nil
 }
 
 // Delete 删除菜单（软删；有未删子节点拒绝——自上而下逐个删；绑定悬挂由
-// join 过滤兜底——同 L1 绑定语义）。
+// join 过滤兜底——同 L1 绑定语义）。目标读出即固化删除前快照（供领域审计；
+// 不存在的菜单按菜单不存在拒绝）。
 func (s *Service) Delete(ctx context.Context, id uint) error {
+	record, err := dao.NewMenu().First(ctx, id)
+	if err != nil {
+		return err
+	}
 	children, err := dao.NewMenu().CountChildren(ctx, id)
 	if err != nil {
 		return err
@@ -115,7 +127,12 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 	if _, err := dao.NewMenu().Delete(ctx, id); err != nil {
 		return err
 	}
-	return core.InvalidatePermSet(ctx)
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return err
+	}
+	// 事件只在软删成功后发出（删除失败不得落「已删除」审计）
+	emitAudit(ctx, objTypeMenu, id, actionMenuDelete, toEntity(record), nil)
+	return nil
 }
 
 // MenusOfUser 用户菜单树（profile 出口；super=全量启用菜单——含未分配，父

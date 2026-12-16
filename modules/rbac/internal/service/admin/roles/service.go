@@ -62,7 +62,10 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error
 	if err := core.InvalidatePermSet(ctx); err != nil {
 		return nil, err
 	}
-	return toEntity(record), nil
+	entity := toEntity(record)
+	// 事件只在落库成功后发出（写失败不发审计）
+	emitAudit(ctx, objTypeRole, record.ID, actionRoleCreate, nil, entity)
+	return entity, nil
 }
 
 // First 角色详情。
@@ -85,6 +88,8 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*enti
 		return nil, xerror.NewXCode(ecode.RoleSuperProtected)
 	}
 
+	// 修改前快照读出即固化，供落库后的领域审计
+	before := toEntity(record)
 	record.Title = in.Title
 	record.Remark = in.Remark
 	record.State = in.State
@@ -99,7 +104,9 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*enti
 	if err := core.InvalidatePermSet(ctx); err != nil {
 		return nil, err
 	}
-	return toEntity(record), nil
+	entity := toEntity(record)
+	emitAudit(ctx, objTypeRole, id, actionRoleModify, before, entity)
+	return entity, nil
 }
 
 // Delete 删除角色（软删；绑定与关联保留为悬挂软引用——绑定侧查询
@@ -115,7 +122,12 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 	if _, err := dao.NewRole().Delete(ctx, id); err != nil {
 		return err
 	}
-	return core.InvalidatePermSet(ctx)
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return err
+	}
+	// 事件只在软删成功后发出（删除失败不得落「已删除」审计）
+	emitAudit(ctx, objTypeRole, id, actionRoleDelete, toEntity(record), nil)
+	return nil
 }
 
 // Authorization 角色授权快照（菜单 id 集 + 权限点 id 集，各升序；授权界面回显）。
@@ -139,6 +151,9 @@ func (s *Service) ReplaceAuthorization(ctx context.Context, actorID, roleID uint
 		in.MenuIDs, in.PermissionIDs, core.RoleSuper); err != nil {
 		return err
 	}
+	// 审计 before 快照 = 替换前授权现状（注入缝之前读——快照对位预检所见现状；
+	// 读失败按未知记录，见 authorizationSnapshot）
+	before := authorizationSnapshot(ctx, roleID)
 	if beforeReplaceAuthorizationTxHook != nil {
 		beforeReplaceAuthorizationTxHook()
 	}
@@ -146,7 +161,13 @@ func (s *Service) ReplaceAuthorization(ctx context.Context, actorID, roleID uint
 		in.MenuIDs, in.PermissionIDs, core.RoleSuper); err != nil {
 		return err
 	}
-	return core.InvalidatePermSet(ctx)
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return err
+	}
+	// 审计 after 快照 = 替换后实际授权现状（dao 按请求集全量落库，回读取权威口径）
+	emitAudit(ctx, objTypeRole, roleID, actionRoleReplaceAuthorization,
+		before, authorizationSnapshot(ctx, roleID))
+	return nil
 }
 
 // beforeReplaceAuthorizationTxHook 预检通过后、事务执行前的注入缝，仅测试设置
@@ -161,13 +182,22 @@ func (s *Service) ReplaceUserRoles(ctx context.Context, actorID, userID uint, ro
 	if err := dao.NewRbacUserRole().PrecheckReplaceUserRoles(ctx, actorID, userID, roleIDs, core.RoleSuper); err != nil {
 		return err
 	}
+	// 审计 before 快照 = 替换前实际绑定集（注入缝之前读——快照对位预检所见现状；
+	// 读失败按未知记录，见 userRolesSnapshot）
+	before := userRolesSnapshot(ctx, userID)
 	if beforeReplaceUserRolesTxHook != nil {
 		beforeReplaceUserRolesTxHook()
 	}
 	if err := dao.NewRbacUserRole().ReplaceUserRoles(ctx, actorID, userID, roleIDs, core.RoleSuper); err != nil {
 		return err
 	}
-	return core.InvalidatePermSet(ctx)
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return err
+	}
+	// 对象是被调整角色集的用户（object_type=user，object_id=目标用户 id）
+	emitAudit(ctx, objTypeUser, userID, actionRoleReplaceUserRoles,
+		before, userRolesSnapshot(ctx, userID))
+	return nil
 }
 
 // beforeReplaceUserRolesTxHook 预检通过后、事务执行前的注入缝，仅测试设置
@@ -210,6 +240,9 @@ func (s *Service) ReplaceUserPermissions(ctx context.Context, actorID, userID ui
 		permissionIDs, core.RoleSuper); err != nil {
 		return err
 	}
+	// 审计 before 快照 = 替换前实际直授集（注入缝之前读——快照对位预检所见现状；
+	// 读失败按未知记录，见 userPermissionsSnapshot）
+	before := userPermissionsSnapshot(ctx, userID)
 	if beforeReplaceUserPermissionsTxHook != nil {
 		beforeReplaceUserPermissionsTxHook()
 	}
@@ -217,7 +250,13 @@ func (s *Service) ReplaceUserPermissions(ctx context.Context, actorID, userID ui
 		permissionIDs, core.RoleSuper); err != nil {
 		return err
 	}
-	return core.InvalidatePermSet(ctx)
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return err
+	}
+	// 对象是被调整直授集的用户（object_type=user，object_id=目标用户 id）
+	emitAudit(ctx, objTypeUser, userID, actionRoleReplaceUserPermissions,
+		before, userPermissionsSnapshot(ctx, userID))
+	return nil
 }
 
 // beforeReplaceUserPermissionsTxHook 预检通过后、事务执行前的注入缝，仅测试设置

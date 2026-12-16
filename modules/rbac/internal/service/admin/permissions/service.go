@@ -75,13 +75,17 @@ func (s *Service) Sync(ctx context.Context) (*SyncResult, error) {
 		}
 		return nil, err
 	}
-	return &SyncResult{
+	result := &SyncResult{
 		Created:       stats.Created,
 		Updated:       stats.Updated,
 		Exists:        stats.Exists,
 		Merged:        stats.Merged,
 		MovedBindings: stats.MovedBindings,
-	}, nil
+	}
+	// 事件只在同步成功后发出（全局动作：before 为 null、after 为本次统计、
+	// 对象 id 固定 "0"，见 syncObjectID）
+	emitAudit(ctx, objTypePermission, syncObjectID, actionPermissionSync, nil, result)
+	return result, nil
 }
 
 // Modify 修改权限点：名称与启停（全量替换）+ 归属菜单（menuId 三态：省略/null
@@ -92,6 +96,13 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionReque
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
+
+	// 目标读出即固化修改前快照（供领域审计；Update 指定列不回填结构体）
+	record, err := dao.NewPermission().First(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	before := toEntity(record)
 
 	if in.MenuID != nil {
 		menuDAO := dao.NewMenu()
@@ -122,11 +133,14 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionReque
 		return nil, err
 	}
 
-	record, err := dao.NewPermission().First(ctx, id)
+	// 回读权威行（快照取库上实况）
+	fresh, err := dao.NewPermission().First(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return toEntity(record), nil
+	entity := toEntity(fresh)
+	emitAudit(ctx, objTypePermission, permissionObjectID(id), actionPermissionModify, before, entity)
+	return entity, nil
 }
 
 // toEntity model → entity。
