@@ -9,6 +9,7 @@ type Entity struct {
 
 	CheckedGenre  uint8  `json:"checkedGenre"`
 	Account       string `json:"account"`
+	Email         string `json:"email"`
 	Nickname      string `json:"nickname"`
 	Gender        uint8  `json:"gender"`
 	GenderText    string `json:"genderText"`

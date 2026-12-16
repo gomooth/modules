@@ -19,7 +19,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 - **上手与排障第一步 `mooth doctor`**（模板仓根执行，只读零写入；`--json` 输出
   稳定 schema 供机器消费）：版本配套 / config 完整性 / 引擎接线 / 编译一次看清，
   fail 时退出码 1。
-- **版本配套权威源 = 仓根 `.mooth-layout`**（`TEMPLATE_LAYOUT_V6`）：mooth 每条
+- **版本配套权威源 = 仓根 `.mooth/layout`**（`TEMPLATE_LAYOUT_V6`）：mooth 每条
   命令前置对拍，漂移在第一秒硬报错并给重装指令；收尾自动依次 `go build ./...`
   与 `go vet ./...`（失败不回滚、指路 doctor）。
 
@@ -27,7 +27,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 
 | 需求 | 命令 |
 |------|------|
-| 从零起新项目（仓外命令，本仓尚不存在时） | `mooth init <目录>`（空目录亦可；`--tag` 钉版、`--branch` 走分支、`--source` 离线；详见 references/init.md） |
+| 从零起新项目（仓外命令，本仓尚不存在时） | `mooth init <目录>`（空目录亦可；不携带模板 CHANGELOG；`--tag` 钉版、`--branch` 走分支、`--source` 离线；详见 references/init.md） |
 | 新领域（新模块树） | `mooth new-module <n> --faces user,admin` |
 | 既有模块加面 | `mooth add-face <n> --face consumer` |
 | 模块加消费者（topic 级） | `mooth add-consumer <m> --topic <topic> [--engine kafka] [--kafka-group <g>]` |
@@ -37,8 +37,8 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 | 面内加业务域（增删改查 API） | `mooth gen-api -c user -m <m> -d <d> -e all` |
 | 有表结构 SQL，要 model/dao/filter/attr/cache | `mooth gen-repo -m <m> -d platform -s <f> -t <t>` |
 | 复合任务（有表结构要 API） | **先 `gen-repo` 后 `gen-api`**（数据先行——service 实现时 model/dao 已在位） |
-| 装市场成品模块（如 rbac） | `mooth add-module <name>`（特征闸防装出编译红的工程；详见 docs/module-market.md） |
-| 升级已装市场模块 | `mooth upgrade-module <name>`（树干净才动；脏树出路 `--merge`/`--force`；破坏性变更拒绝；详见 docs/module-market.md） |
+| 装市场成品模块（如 rbac） | `mooth add-module <name>`（缺省最新发布版；特征闸防装出编译红的工程；详见 docs/module-market.md） |
+| 升级已装市场模块 | `mooth upgrade-module <name>`（缺省升到最新发布版；树干净才动；脏树出路 `--merge`/`--force`；破坏性变更拒绝；详见 docs/module-market.md） |
 | 删掉模块（试错重来/退役） | `mooth remove-module <m>`（先跑 `--dry-run` 看预演更稳） |
 | 清单损坏/漂移，修复 modules/modules.go | `mooth regen-manifest`（幂等，可安全重跑） |
 | 改既有业务逻辑 | **不用 mooth**——直接编辑模块代码 |
@@ -49,7 +49,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
   依赖非零拒绝删除并列出调用方（先解除引用再退役）；`--dry-run` 预演零写入。
   数据面不碰库：已建表残留需自行 drop；ecode 号段随删除自动释放（README 声明随树消失）。
   引擎接线处置：退役模块是某引擎登记的最后一个使用方时，连带拆除该引擎接线
-  （归属记录在仓根 `.mooth-engines.toml`，随项目入库；还有其他使用方则接线保留）。
+  （归属记录在 `.mooth/engines.toml`，随项目入库；还有其他使用方则接线保留）。
   上手期试错场景推荐「--dry-run 看一眼 → 真删 → new-module 同名重来」。
 - `regen-manifest`：无参数。任何时候可安全重跑；remove 后清单重生成失败时
   （如剩余模块恰为 V3 形态），它就是修复入口——两命令互为救生索。
@@ -111,7 +111,7 @@ go build -C ../mooth -o mooth . && ../mooth/mooth gen-api -c user -m order -d pr
 ## 排障
 
 - mooth 下载/运行报 sumdb 404（goproxy.cn 镜像对新伪版本传播延迟）→ `GONOSUMDB=github.com/gomooth` 前缀重试，属瞬态
-- 子命令不存在 / 生成物 archtest 红 → mooth 与模板版本漂移：`mooth doctor` 对拍（权威源 `.mooth-layout`；第一秒硬报错给重装指令 `go install github.com/gomooth/mooth@latest`）
+- 子命令不存在 / 生成物 archtest 红 → mooth 与模板版本漂移：`mooth doctor` 对拍（权威源 `.mooth/layout`；第一秒硬报错给重装指令 `go install github.com/gomooth/mooth@latest`）
 - 生成代码「不生效」→ gen-api/gen-repo 的挂载与登记已命令内闭环且失败即报错，
   先查命令输出报错（锚缺失/缺面/缺 migrate.go 均有指路）；再查引擎接线后配置切换
 

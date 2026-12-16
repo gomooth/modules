@@ -16,6 +16,7 @@ import (
 	"server-api/internal/global"
 	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
+	"server-api/internal/secrets"
 	"server-api/internal/server/adminport"
 	"server-api/internal/server/crontab"
 	"server-api/internal/server/openapiport"
@@ -46,6 +47,11 @@ func initialize(cnf Param, localname string) error {
 	// idgen_worker_id——见 docs/configuration.md）
 	if err := global.InitIDGen(global.Config().App.IDGenWorkerID); err != nil {
 		return fmt.Errorf("init idgen failed: %w", err)
+	}
+
+	// 初始化凭证加密（[app].encryption_key；留空 = 不启用，非法密钥启动即报）
+	if err := secrets.Init(global.Config().App.EncryptionKey); err != nil {
+		return fmt.Errorf("init secrets failed: %w", err)
 	}
 
 	// 初始化链路追踪（DB 之前：gorm/redis 的 span 插件需 provider 先就位；
@@ -94,6 +100,12 @@ func Boot(cnf Param) error {
 		if err := hook(ctx); err != nil {
 			return failRelease(fmt.Errorf("boot hook failed: %w", err))
 		}
+	}
+
+	// 执行形态作用域启动钩子（全量钩子之后；只跑本进程运行形态的作用域——
+	// 同一镜像分进程部署时，只属于 api 进程的启动职责不进 worker 进程）
+	if err := runScopedBootHooks(ctx, cnf.Mode); err != nil {
+		return failRelease(err)
 	}
 
 	// 初始化语言包

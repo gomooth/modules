@@ -28,6 +28,7 @@ logs
 .ai-docs
 .claude/*
 !.claude/rules
+!.claude/CLAUDE.md
 !.claude/skills
 .claude/skills/*
 !.claude/skills/mooth

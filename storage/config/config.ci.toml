@@ -133,6 +133,9 @@ session_mode = "stateless"
 access_token_ttl = 1800
 # 密钥：jwt 认证等
 secret = "go-quick-server-template"
+# 凭证加密密钥（[app].encryption_key）：仅供测试的随机值，不是秘密——测试进程据此默认按
+# 「已配置」启动（testhelper.SetupTestWithOptions 注入），依赖「未配置」的用例用 secrets.ResetForTest() 显式复位
+encryption_key = "l6dW/tB1sZt9mMQHZOelX9FyxqMJwG82s2aFKUkdIjU="
     # 管理后台配置
     [app.admin]
     # 初始帐号

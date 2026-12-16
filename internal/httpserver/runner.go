@@ -24,15 +24,28 @@ type Runner struct {
 
 	setup  func(*gin.Engine)
 	server *http.Server
+
+	// shutdownTimeout 优雅关停预算：构造期定值（不参与热重载），<=0 取缺省 10 秒。
+	// 需小于全局关停预算（framework manager 缺省 30 秒）——端口预算吃满时全局已先过期；
+	// 高负载部署下预算过小会把优雅关停砍断成错误、进程以失败退出
+	shutdownTimeout time.Duration
 }
 
+// DefaultShutdownTimeout 端口优雅关停超时缺省值。
+const DefaultShutdownTimeout = 10 * time.Second
+
 // NewRunner 构造端口运行器（配置此刻已加载：bootstrap 在 initialize 之后注册 apps）。
-func NewRunner(name string, port registry.Port, addr string, setup func(*gin.Engine)) *Runner {
+// shutdownTimeout 传 0 取缺省（见 DefaultShutdownTimeout）。
+func NewRunner(name string, port registry.Port, addr string, setup func(*gin.Engine), shutdownTimeout time.Duration) *Runner {
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = DefaultShutdownTimeout
+	}
 	return &Runner{
-		name:  name,
-		port:  port,
-		addr:  addr,
-		setup: setup,
+		name:            name,
+		port:            port,
+		addr:            addr,
+		setup:           setup,
+		shutdownTimeout: shutdownTimeout,
 	}
 }
 
@@ -80,11 +93,11 @@ func (r *Runner) Start() error {
 	return nil
 }
 
-// Shutdown 优雅关闭（5s 超时）。
+// Shutdown 优雅关闭（[server].shutdown_timeout 预算，构造期定值、缺省 10 秒）。
 func (r *Runner) Shutdown() error {
 	defer slog.Info(r.name + " stop")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), r.shutdownTimeout)
 	defer cancel()
 
 	if err := r.server.Shutdown(ctx); err != nil {

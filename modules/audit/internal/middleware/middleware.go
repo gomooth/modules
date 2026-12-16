@@ -224,7 +224,8 @@ const auditDigestMaxBytes = 512
 // 词族裁定（过掩=安全侧）：pass 覆盖 password/passwd/passphrase 全族
 // （passport 等含 pass 常规词一并掩，边界见 mask_test 表）；private 覆盖
 // privateKey 等私钥族；credential 覆盖单复数；pwd 补齐惯用缩写；
-// accesskey 覆盖 AWS 形态凭证键。
+// accesskey 覆盖 AWS 形态凭证键；kubeconfig 覆盖外部集群接入的凭证文件键
+// （内含客户端证书、私钥与令牌——凭证文件原文不得落 BodyDigest）。
 var sensitiveKeyWords = []string{
 	"pass",
 	"pwd",
@@ -235,6 +236,7 @@ var sensitiveKeyWords = []string{
 	"accesskey",
 	"credential",
 	"private",
+	"kubeconfig",
 }
 
 // normalizeKey 键名归一化：trim 空白 + lower + 去掉 `_`/`-`（形态折叠）。

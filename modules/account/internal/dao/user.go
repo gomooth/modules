@@ -3,6 +3,7 @@ package dao
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gomooth/xerror"
@@ -25,11 +26,15 @@ type IUser interface {
 	CreateAndBindThirdUser(ctx context.Context, genres []int8, record *model.User, stat *model.UserStat, thirdUserID uint) error
 	UpdateLoginAudit(ctx context.Context, id uint, at time.Time, ip string) error
 	UpdatePassword(ctx context.Context, id uint, password string) error
+	SoftDelete(ctx context.Context, id uint) error
+	AccountExistsUnscoped(ctx context.Context, account string) (bool, error)
 }
 
-// UserChanges 修改用户的按列变更集；Password 为空表示不改密。
+// UserChanges 修改用户的按列变更集；Password 为空表示不改密；Email 为指针
+// 三态：nil=不写列（不改）、指针空串=清空、指针非空=覆盖。
 type UserChanges struct {
 	Account, Nickname, AvatarURL string
+	Email                        *string
 	State                        int8
 	CheckedGenre                 uint8
 	Password                     string
@@ -107,6 +112,9 @@ func (u *user) Update(ctx context.Context, id uint, changes UserChanges, genres 
 			"avatar_url":    changes.AvatarURL,
 			"state":         changes.State,
 			"checked_genre": changes.CheckedGenre,
+		}
+		if changes.Email != nil {
+			columns["email"] = *changes.Email
 		}
 		if len(changes.Password) > 0 {
 			columns["password"] = changes.Password
@@ -280,4 +288,52 @@ func (u *user) UpdatePassword(ctx context.Context, id uint, password string) err
 		return xerror.WrapWithXCode(err, xcode.DBFailed)
 	}
 	return nil
+}
+
+// SoftDelete 单表软删用户（置 deleted_at）：角色行与统计行原样保留。账号占用
+// 不随软删释放（users.account 唯一索引跨软删行生效，见 AccountExistsUnscoped），
+// 同账号重建须走复活路径而非新建。
+func (u *user) SoftDelete(ctx context.Context, id uint) error {
+	if id == 0 {
+		return xerror.NewXCode(xcode.DBRecordNotFound)
+	}
+
+	if err := u.db.WithContext(ctx).Delete(&model.User{}, id).Error; nil != err {
+		return xerror.WrapWithXCode(err, xcode.DBFailed)
+	}
+	return nil
+}
+
+// AccountExistsUnscoped 账号是否已被占用（含软删行）：users.account 唯一索引
+// 不因软删释放，建号前的占用判定必须跨软删行——只看默认 scope 会把软删账号
+// 判成可用，重建即撞唯一键。
+func (u *user) AccountExistsUnscoped(ctx context.Context, account string) (bool, error) {
+	var n int64
+	if err := u.db.WithContext(ctx).Unscoped().Model(&model.User{}).
+		Where("account = ?", account).
+		Count(&n).Error; nil != err {
+		return false, xerror.WrapWithXCode(err, xcode.DBFailed)
+	}
+	return n > 0, nil
+}
+
+// uniqueConstraintMarkers 唯一约束冲突错误的方言特征串（小写归一后匹配）：
+// MySQL「Duplicate entry」、SQLite「UNIQUE constraint failed」、PostgreSQL
+// 「duplicate key value violates unique constraint」与 SQLSTATE 23505。
+var uniqueConstraintMarkers = []string{"duplicate entry", "unique constraint", "duplicate key", "23505"}
+
+// IsUniqueConstraintErr 判定错误是否为唯一约束冲突（三方言通用，原始驱动
+// 错误与 DAO 包装后的错误均可）：调用方据此把撞键折叠成「数据已存在」类业务
+// 码，其余数据库错误原样上抛。消息小写归一后含任一特征串即判真。
+func IsUniqueConstraintErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range uniqueConstraintMarkers {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }

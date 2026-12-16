@@ -8,6 +8,11 @@ type Param struct {
 	ConfigFilename  string
 	RegisterServers []ServerType
 
+	// Mode 运行形态（-mode 原值，如 all / admin / worker / cronjob）：决定本
+	// 进程执行哪些形态作用域启动钩子（映射见 modeScopes）；空值与未知形态
+	// 都不执行。一次性命令路径不读它（不跑启动钩子）。
+	Mode string
+
 	CMDParam *CMDBootParam
 }
 

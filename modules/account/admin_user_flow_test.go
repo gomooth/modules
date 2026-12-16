@@ -1,6 +1,7 @@
 package account
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,8 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/config"
+	"server-api/internal/global"
 	"server-api/modules/account/adminapi"
 	"server-api/modules/account/internal/dao"
+	"server-api/modules/account/internal/helper"
 	"server-api/modules/account/userapi"
 )
 
@@ -121,10 +124,20 @@ func adminFlowCreate(t *testing.T, srv *httptest.Server, token, account, genres 
 	return created.ID
 }
 
-// removeUserByAccount 按账号硬删测试用户及其角色、统计行（清理失败即用例失败）。
+// removeUserByAccount 按账号硬删测试用户及其角色、统计行，并撤销踢下线
+// 封禁标记：管理端修改接口的禁用/降权触发会经全局会话客户端向共享 Redis
+// 槽位写短期标记（TTL 覆盖 access 残余窗口），行删除不覆盖它——派生库自增
+// ID 每个测试进程都从小号起，残留标记会误伤后续进程同号新用户（守卫链 401）。
+// 清理失败即用例失败。
 func removeUserByAccount(t *testing.T, account string) {
 	t.Helper()
+	db, _ := global.Database().Get("platform")
+	var id uint
+	_ = db.Raw("SELECT id FROM users WHERE account = ?", account).Scan(&id).Error
 	require.NoError(t, dao.RemoveUserByAccountForTest(account))
+	if id != 0 {
+		helper.UnblockAdminUser(context.Background(), id)
+	}
 }
 
 // 非法角色值经管理端建用户接口被拒绝：400 且拒绝原因是角色值域校验。

@@ -251,3 +251,144 @@ func TestAdminSectionResetAcrossIterations(t *testing.T) {
 		assert.Len(t, AdminLoginGates(), 1, "第 %d 轮注册后登录闸可取回", i+1)
 	}
 }
+
+// TestBootHooksScopedFiltersByScope 形态作用域启动钩子按 scope 精确过滤：
+// admin 与 consumer 各登记一个钩子后，各自 scope 只取到自己的钩子（函数值
+// 不可比较——经行为标记断言取到的是谁）、未登记的 scope 返回空、ResetForTest
+// 后清空（复跑迭代不累积）。
+func TestBootHooksScopedFiltersByScope(t *testing.T) {
+	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
+	t.Cleanup(ResetForTest)
+
+	var adminHits, consumerHits int
+	RegisterBootHookScoped("admin", func(ctx context.Context) error {
+		adminHits++
+		return nil
+	})
+	RegisterBootHookScoped("consumer", func(ctx context.Context) error {
+		consumerHits++
+		return nil
+	})
+
+	adminHooks := BootHooksScoped("admin")
+	require.Len(t, adminHooks, 1, "admin scope 只含 admin 钩子")
+	require.NoError(t, adminHooks[0](context.Background()))
+	assert.Equal(t, 1, adminHits, "admin scope 取到的应是 admin 钩子")
+	assert.Zero(t, consumerHits, "admin scope 不应含 consumer 钩子")
+
+	consumerHooks := BootHooksScoped("consumer")
+	require.Len(t, consumerHooks, 1, "consumer scope 只含 consumer 钩子")
+	require.NoError(t, consumerHooks[0](context.Background()))
+	assert.Equal(t, 1, consumerHits, "consumer scope 取到的应是 consumer 钩子")
+	assert.Equal(t, 1, adminHits, "consumer scope 不应含 admin 钩子")
+
+	assert.Empty(t, BootHooksScoped("user"), "未登记的 scope 返回空")
+
+	ResetForTest()
+	assert.Empty(t, BootHooksScoped("admin"), "复位后 admin scope 应为空")
+	assert.Empty(t, BootHooksScoped("consumer"), "复位后 consumer scope 应为空")
+}
+
+// TestRegisterBootHookScopedIgnoresInvalid 形态作用域钩子的非法登记项不入列：
+// nil 钩子、空 scope 直接返回——空 scope 不对应任何运行形态（没有任何 -mode
+// 会映射出空串作用域），入列即永不出队的死登记；nil 钩子执行期才 panic，都应
+// 挡在登记处。
+func TestRegisterBootHookScopedIgnoresInvalid(t *testing.T) {
+	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
+	t.Cleanup(ResetForTest)
+
+	RegisterBootHookScoped("admin", nil)
+	RegisterBootHookScoped("", func(ctx context.Context) error { return nil })
+
+	assert.Empty(t, BootHooksScoped("admin"), "nil 钩子不应入列")
+	assert.Empty(t, BootHooksScoped(""), "空 scope 不应入列")
+}
+
+// TestModeAndScopeConstants 运行形态名与形态作用域常量是 -mode 的对外契约：命令行
+// 取值、部署脚本与 compose 的 command 都写字面值，单形态名与其钩子作用域同值——
+// 常量值被改动即静默破坏既有部署，钉死。
+func TestModeAndScopeConstants(t *testing.T) {
+	assert.Equal(t, "user", ScopeUser)
+	assert.Equal(t, "admin", ScopeAdmin)
+	assert.Equal(t, "openapi", ScopeOpenAPI)
+	assert.Equal(t, "cronjob", ScopeCronjob)
+	assert.Equal(t, "consumer", ScopeConsumer)
+
+	assert.Equal(t, "all", ModeAll)
+	assert.Equal(t, "worker", ModeWorker)
+	assert.Equal(t, "cmd", ModeCmd)
+	assert.Equal(t, "command", ModeCommand)
+	assert.Equal(t, "cron", ModeCron)
+	assert.Equal(t, "job", ModeJob)
+
+	// 单形态名 = 其作用域名
+	assert.Equal(t, ScopeUser, ModeUser)
+	assert.Equal(t, ScopeAdmin, ModeAdmin)
+	assert.Equal(t, ScopeOpenAPI, ModeOpenAPI)
+	assert.Equal(t, ScopeCronjob, ModeCronjob)
+	assert.Equal(t, ScopeConsumer, ModeConsumer)
+}
+
+// TestRegisterAdminRoleHookRejectsIncomplete 管理端默认角色钩子的完整性闸：
+// IsSuper 必填，缺失的钩子（零值、仅带可选能力）不登记，也不得顶掉在册
+// 完整钩子（覆盖语义只认完整实现）。
+func TestRegisterAdminRoleHookRejectsIncomplete(t *testing.T) {
+	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
+	t.Cleanup(ResetForTest)
+	RegisterAdminRoleHook(AdminRoleHook{}) // IsSuper 缺失
+	RegisterAdminRoleHook(AdminRoleHook{CheckDefaultRole: func(context.Context, uint) (bool, error) { return true, nil }})
+	_, ok := AdminRoleHookFunc()
+	assert.False(t, ok, "IsSuper 缺失的钩子不得登记")
+
+	// 在册完整钩子不被后登记的不完整钩子顶掉
+	RegisterAdminRoleHook(AdminRoleHook{IsSuper: func(context.Context, uint) (bool, error) { return true, nil }})
+	RegisterAdminRoleHook(AdminRoleHook{}) // 后登记不完整：不得覆盖
+	h, ok := AdminRoleHookFunc()
+	require.True(t, ok, "完整钩子应仍在册")
+	got, err := h.IsSuper(context.Background(), 1)
+	assert.NoError(t, err)
+	assert.True(t, got, "后登记的不完整钩子不得顶掉在册完整钩子")
+}
+
+// TestAdminRoleHookLastRegistrationWinsAndReset 管理端默认角色钩子的单值语义：
+// 后登记覆盖先登记、复位后回出厂形态（未登记）。
+func TestAdminRoleHookLastRegistrationWinsAndReset(t *testing.T) {
+	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
+	t.Cleanup(ResetForTest)
+	mk := func(v bool) func(context.Context, uint) (bool, error) {
+		return func(context.Context, uint) (bool, error) { return v, nil }
+	}
+	RegisterAdminRoleHook(AdminRoleHook{IsSuper: mk(true)})
+	RegisterAdminRoleHook(AdminRoleHook{IsSuper: mk(false)})
+	h, ok := AdminRoleHookFunc()
+	require.True(t, ok)
+	got, err := h.IsSuper(context.Background(), 7)
+	assert.NoError(t, err)
+	assert.False(t, got, "后登记覆盖先登记")
+	ResetForTest()
+	_, ok = AdminRoleHookFunc()
+	assert.False(t, ok, "复位后回出厂形态")
+}
+
+// TestSelfServiceRoutesRegisterAndReset 本人自助路由登记位：method/path 空
+// 不入列、三元组重复忽略、按登记序只取本端口、返回副本不回写、Reset 后清空。
+func TestSelfServiceRoutesRegisterAndReset(t *testing.T) {
+	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
+	t.Cleanup(ResetForTest)
+	RegisterSelfServiceRoute(PortAdmin, "", "/x")     // method 空：不入列
+	RegisterSelfServiceRoute(PortAdmin, "DELETE", "") // path 空：不入列
+	RegisterSelfServiceRoute(PortAdmin, "DELETE", "/admin/account/auth/tokens")
+	RegisterSelfServiceRoute(PortAdmin, "DELETE", "/admin/account/auth/tokens") // 重复忽略
+	RegisterSelfServiceRoute(PortAdmin, "PUT", "/admin/account/auth/passwords")
+	RegisterSelfServiceRoute(PortUser, "PUT", "/user/account/auth/passwords")
+
+	got := SelfServiceRoutes(PortAdmin)
+	assert.Equal(t, []SelfServiceRoute{
+		{Port: PortAdmin, Method: "DELETE", Path: "/admin/account/auth/tokens"},
+		{Port: PortAdmin, Method: "PUT", Path: "/admin/account/auth/passwords"},
+	}, got, "按登记序、去重、只取本端口")
+	got[0].Method = "PATCH"
+	assert.Equal(t, "DELETE", SelfServiceRoutes(PortAdmin)[0].Method, "返回副本不回写")
+	ResetForTest()
+	assert.Empty(t, SelfServiceRoutes(PortAdmin), "复位后清空")
+}

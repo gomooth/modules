@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"testing"
@@ -389,6 +390,42 @@ func TestUpdateLeavesLoginAuditColumnsUntouched(t *testing.T) {
 	assertUpdatedAtRefreshed(t, got.UpdatedAt, backdated, "带密码修改资料应自动维护 updated_at")
 }
 
+// TestUpdateEmailColumn 邮箱列三态落库：Email=nil 不写列（原值保留）、
+// 指针空串清空、指针非空覆盖。
+func TestUpdateEmailColumn(t *testing.T) {
+	ctx := context.Background()
+	account := "email-column-upd"
+	cleanupUserRowsByAccount(account)
+	t.Cleanup(func() { cleanupUserRowsByAccount(account) })
+
+	record := &model.User{Account: account, Nickname: "邮箱列", Password: "x", State: 1, Email: "a@b.com"}
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)}, record,
+		&model.UserStat{FromPlatformID: attr.UserFromPlatformAccount}))
+	db, err := global.Database().Get(DBName())
+	require.NoError(t, err)
+	changes := UserChanges{Account: account, Nickname: "邮箱列", State: 1, CheckedGenre: uint8(attr.RoleUser)}
+
+	// Email=nil：不写列，既有邮箱保留
+	require.NoError(t, NewUser().Update(ctx, record.ID, changes, []int8{int8(attr.RoleUser)}))
+	var got model.User
+	require.NoError(t, db.Where("id = ?", record.ID).First(&got).Error)
+	assert.Equal(t, "a@b.com", got.Email, "Email=nil 不得改动既有邮箱")
+
+	// 指针空串：清空
+	empty := ""
+	changes.Email = &empty
+	require.NoError(t, NewUser().Update(ctx, record.ID, changes, []int8{int8(attr.RoleUser)}))
+	require.NoError(t, db.Where("id = ?", record.ID).First(&got).Error)
+	assert.Empty(t, got.Email, "Email 指向空串应清空邮箱列")
+
+	// 指针非空：覆盖
+	next := "c@d.com"
+	changes.Email = &next
+	require.NoError(t, NewUser().Update(ctx, record.ID, changes, []int8{int8(attr.RoleUser)}))
+	require.NoError(t, db.Where("id = ?", record.ID).First(&got).Error)
+	assert.Equal(t, "c@d.com", got.Email, "Email 指向非空值应覆盖邮箱列")
+}
+
 // 按列更新方法的入参防线：主键为空拒绝、空密码拒绝。
 func TestColumnUpdateRejectsInvalidInput(t *testing.T) {
 	ctx := context.Background()
@@ -404,4 +441,70 @@ func TestColumnUpdateRejectsInvalidInput(t *testing.T) {
 
 	err = NewUser().UpdatePassword(ctx, 1, "")
 	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "空密码应拒绝，实际: %v", err)
+}
+
+// TestSoftDeleteAndAccountExistsUnscoped 软删与含软删行的账号占用查询：软删后
+// 默认 scope 读不到（DBRecordNotFound），AccountExistsUnscoped 仍计入侵——
+// users.account 唯一索引不因软删释放，账号占用判定必须跨软删行（否则同账号
+// 重建会撞唯一键）。
+func TestSoftDeleteAndAccountExistsUnscoped(t *testing.T) {
+	ctx := context.Background()
+	account := "softdel-exists-1"
+	cleanupUserRowsByAccount(account)
+	t.Cleanup(func() { cleanupUserRowsByAccount(account) })
+
+	record := &model.User{Account: account, Nickname: "软删", Password: "x", State: 1}
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)}, record,
+		&model.UserStat{FromPlatformID: attr.UserFromPlatformAccount}))
+
+	// 软删前：默认 scope 可读，占用为真
+	_, err := NewVWUser().First(ctx, record.ID)
+	require.NoError(t, err)
+	exists, err := NewUser().AccountExistsUnscoped(ctx, account)
+	require.NoError(t, err)
+	assert.True(t, exists, "存在的账号应判占用")
+
+	require.NoError(t, NewUser().SoftDelete(ctx, record.ID))
+
+	_, err = NewVWUser().First(ctx, record.ID)
+	assert.True(t, xerror.IsXCode(err, xcode.DBRecordNotFound), "软删后默认 scope 应读不到，实际: %v", err)
+
+	exists, err = NewUser().AccountExistsUnscoped(ctx, account)
+	require.NoError(t, err)
+	assert.True(t, exists, "软删行应计入账号占用（Unscoped）")
+
+	// 不存在的账号 → 不占用
+	exists, err = NewUser().AccountExistsUnscoped(ctx, "softdel-exists-none")
+	require.NoError(t, err)
+	assert.False(t, exists, "不存在的账号不应判占用")
+
+	// 主键为空拒绝
+	err = NewUser().SoftDelete(ctx, 0)
+	assert.True(t, xerror.IsXCode(err, xcode.DBRecordNotFound), "主键为空应拒绝，实际: %v", err)
+}
+
+// TestIsUniqueConstraintErrDialects 唯一约束冲突识别跨方言：MySQL（Duplicate
+// entry）、SQLite（UNIQUE constraint failed）、PostgreSQL（duplicate key /
+// SQLSTATE 23505）三形态均判真且大小写不敏感；其它错误与 nil 判假。
+func TestIsUniqueConstraintErrDialects(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"mysql", errors.New("Duplicate entry 'x' for key 'users.account'"), true},
+		{"sqlite", errors.New("UNIQUE constraint failed: users.account"), true},
+		{"postgres", errors.New("ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)"), true},
+		{"postgres sqlstate only", errors.New("sqlstate: 23505"), true},
+		{"lowercase normalized", errors.New("duplicate entry"), true},
+		{"wrapped by dao", xerror.WrapWithXCode(errors.New("Error 1062: Duplicate entry 'x' for key 'users.account'"), xcode.DBFailed), true},
+		{"wrapped other", xerror.WrapWithXCode(errors.New("connection refused"), xcode.DBFailed), false},
+		{"other", errors.New("other"), false},
+		{"nil", nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, IsUniqueConstraintErr(c.err), "err=%v", c.err)
+		})
+	}
 }

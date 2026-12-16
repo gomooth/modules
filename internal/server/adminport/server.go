@@ -33,6 +33,7 @@ func New(_ context.Context) app.IApp {
 				// OrderFeature）——采集外置，缓存命中请求也落审计行
 				httpserver.MountPortMiddlewares(r, registry.PortAdmin)
 			},
+			config.Current().ShutdownTimeout(),
 		),
 	}
 }

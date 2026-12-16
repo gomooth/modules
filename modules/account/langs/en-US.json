@@ -12,5 +12,10 @@
   "11011": "Session store requires redis (enable [data.redis] and restart)",
   "11012": "Missing nonce (Nonce header)",
   "11013": "Replayed request (nonce already used)",
-  "11014": "Incorrect original password"
+  "11014": "Incorrect original password",
+  "11015": "Invalid email address",
+  "11016": "Cannot disable or delete the current account",
+  "11017": "Cannot delete or disable a super administrator account",
+  "11018": "Account name already used (including deleted accounts), please choose another",
+  "11019": "Not allowed to modify or disable a super administrator account"
 }

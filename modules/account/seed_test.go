@@ -12,12 +12,24 @@ import (
 
 	"server-api/internal/global"
 	"server-api/modules/account/internal/dao"
+	"server-api/modules/account/internal/helper"
 	"server-api/modules/account/internal/model"
 	adminuser "server-api/modules/account/internal/service/admin/user"
+	sharedaudit "server-api/shared/audit"
 )
 
-// deleteSeedRows 硬删 ID=1 的用户及其角色、统计行（三表 Unscoped）。
-// 表尚未建（进程独占测试库为空库，迁移在其后执行）时跳过。
+// superActorCtx 带超管操作者身份的 ctx（固定主键 1：恒超管）：改固定主键 1 的
+// 种子账号（恒超管目标）须经超管操作者发起（管理端修改防线），种子用例以
+// 种子账号自身作为操作者。
+func superActorCtx() context.Context {
+	return sharedaudit.WithActor(context.Background(), sharedaudit.Actor{UserID: 1, Account: "seed-admin"})
+}
+
+// deleteSeedRows 硬删 ID=1 的用户及其角色、统计行（三表 Unscoped），并撤销
+// 其踢下线封禁标记：降权用例的修改触发会经全局会话客户端向共享 Redis 槽位
+// 写短期标记（TTL 覆盖 access 残余窗口），行删除不覆盖它——种子账号固定主键
+// 1，残留标记会让守卫链对 ID=1 的请求假 401。表尚未建（进程独占测试库为空
+// 库，迁移在其后执行）时跳过建表相关删除。
 func deleteSeedRows() error {
 	db, err := global.Database().Get("platform")
 	if err != nil {
@@ -39,6 +51,7 @@ func deleteSeedRows() error {
 			return err
 		}
 	}
+	helper.UnblockAdminUser(context.Background(), 1)
 	return nil
 }
 
@@ -78,7 +91,7 @@ func TestSeedAdminSurvivesModifyOfSeedAdmin(t *testing.T) {
 	replaceSuperRoleRowWithFixedID(t)
 	before := superRoleRowID(t)
 
-	_, err := new(adminuser.Service).Modify(context.Background(), 1, &adminuser.ModifyRequest{
+	_, err := new(adminuser.Service).Modify(superActorCtx(), 1, &adminuser.ModifyRequest{
 		Account: "seed-admin", Nickname: "改名", Genres: []uint8{uint8(RoleSuper)}, State: 1,
 	})
 	require.NoError(t, err)
@@ -87,23 +100,32 @@ func TestSeedAdminSurvivesModifyOfSeedAdmin(t *testing.T) {
 	require.NoError(t, SeedAdmin("seed-admin", "seed-pass-123"), "修改过种子账号后再次执行种子应成功")
 }
 
-// 种子账号经 service 层改成普通用户角色后再次执行种子：超管角色行补回，
-// 普通用户角色行恰 1 条。
+// 种子账号的角色集被改成普通用户后再次执行种子：超管角色行补回，普通用户
+// 角色行恰 1 条。损伤经直改库模拟——修改通道防线已拒绝保留账号去 super
+// （admin user Modify 11017），service 层不再能产生该状态；种子自愈面向的
+// 是库外改动（存量库历史数据、直改库）。
 func TestSeedAdminRestoresSuperRoleAfterModify(t *testing.T) {
 	clearSeedRows(t)
 	require.NoError(t, migrate(context.Background()))
 	require.NoError(t, SeedAdmin("seed-admin", "seed-pass-123"))
 
-	_, err := new(adminuser.Service).Modify(context.Background(), 1, &adminuser.ModifyRequest{
+	// 修改通道拒绝保留账号去 super（防线钉在 admin user Modify 用例），
+	// 故直改库模拟降权后的角色集
+	_, err := new(adminuser.Service).Modify(superActorCtx(), 1, &adminuser.ModifyRequest{
 		Account: "seed-admin", Nickname: "降权", Genres: []uint8{uint8(RoleUser)}, State: 1,
 	})
+	require.Error(t, err, "保留账号去 super 的修改应被拒绝")
+
+	db, err := global.Database().Get("platform")
 	require.NoError(t, err)
+	require.NoError(t, db.Unscoped().Where("user_id = ?", 1).Delete(&model.UserRole{}).Error,
+		"直改库清空角色行应成功")
+	require.NoError(t, db.Create(&model.UserRole{UserID: 1, Genre: uint8(RoleUser)}).Error,
+		"直改库写入普通用户角色行应成功")
 
 	require.NoError(t, SeedAdmin("seed-admin", "seed-pass-123"), "角色被改后再次执行种子应成功")
 	superRoleRowID(t) // 超管角色行应已补回（查不到即失败）
 
-	db, err := global.Database().Get("platform")
-	require.NoError(t, err)
 	var n int64
 	require.NoError(t, db.Model(&model.UserRole{}).Where("user_id = ? AND genre = ?", 1, uint8(RoleUser)).Count(&n).Error)
 	assert.EqualValues(t, 1, n, "普通用户角色行应恰 1 条")

@@ -1,10 +1,45 @@
 # Changelog
 
-本文件记录模板仓对外可见的变更。使用者经 `mooth upgrade-template` 升级时，报告会引用此处条目。发版（tag）必附条目，破坏性变更显式标注。
+本文件记录模板仓对外可见的变更，发版（tag）必附条目，破坏性变更显式标注。本文件不随 `mooth init` 进入你的项目；`mooth upgrade-template` 在升级报告里展示两版之间的增量，破坏性变更单列。
 
-## v0.5.2（2026-12-09）
+## 未发布
 
-数据完整性、安全加固与运行可靠性版：修复出厂形态下会丢数据、锁死登录或留下注入面的缺陷，补上请求体上限与安全响应头两道协议级防线；兑现停机次序、定时任务防重入与单轮超时、消息失败安置与毒消息处理、三端口 HTTP 缓存、PostgreSQL 14+ 迁移与测试矩阵、管理端注入位可组合及配置面告警。依赖升版：`mq v0.9.2`、`mq-redis v0.9.2`。
+### 新增
+
+- 用户邮箱全链路：`users` 表新增 `email` 列；管理端建用户可选填邮箱，改用户支持不改/清空/覆盖（`email` 不传或传 null=不改、传空串=清空、传值=覆盖）；格式非法返回 400（业务码 11015）；用户列表/详情与账号简介（`UserBrief`）携带 `account`/`email`；列表 `keyword` 检索扩为账号/昵称/邮箱三列模糊匹配（`%`/`_` 按字面匹配）
+- 管理端禁用、删除、收回超管身份即时踢下线：操作落库后该账号在管理端口的既有登录态即刻失效——无状态会话形态经短期封禁标记实现（未启用 Redis 时降级为等 access token 自然过期），有状态会话由会话存储清理直接踢下线
+- 用户软删除端点 `DELETE /admin/account/users/:id`：单表标记删除，列表不再出现，账号名随之进入保留
+- 用户域领域审计：管理端建/改/删用户发出领域审计事件（经 `shared/audit` 契约），audit 模块消费者落库
+- `registry` 两个注入位：`RegisterAdminRoleHook`（管理端默认角色钩子，角色模块据此接管自动建号/超管判定，`IsSuper` 必填、其余三函数可选）与 `RegisterSelfServiceRoute`（本人自助路由登记——登出、改密等，供授权模块按端口 + method + 路由模板精确放行；account 已登记登出与改密两条）
+
+### 变更
+
+- 账号管理防线（以下操作均被业务码拒绝）：禁用当前登录账号、或删除当前登录的非超管账号（11016）；删除超管账号、或禁用保留账号 id 1（11017）——超管之间可互相禁用（id 1 除外）；创建/修改撞到已软删账号的账号名（11018）；非超管修改/禁用超管账号或授予超管身份（11019）
+- 账号名占用不随软删释放的既有约定不变：新增的撞软删行拒绝（11018）只落在管理端建号/改名路径，按账号名复活软删用户的建号路径（如第三方登录）既有行为不变
+- 管理端守卫链在面绑定与角色段之间插入短期封禁段（仅无状态会话形态）：授权模块登记的角色校验件起始位后移一件，校验语义不变
+- 控制器校验错误出口：`Validate()` 返回的错误已携带业务码时原样透传，不再一律折为通用参数错误码
+
+### 配套
+
+- `gomooth/pkg` v0.15.2
+- 关闭自动迁移（`auto_migrate = false`）的部署须手工执行 `ALTER TABLE users ADD COLUMN email VARCHAR(255) NOT NULL DEFAULT ''`，并重建视图 `DROP VIEW vw_users; CREATE VIEW vw_users AS SELECT u.* FROM users AS u;`（视图列清单在建视图时固化，漏重建则管理端用户列表邮箱为空、邮箱关键词检索报未知列）；自动迁移开启的部署无需额外步骤（`vw_users` 视图每次启动随迁移自动重建）
+
+## v0.5.3（2026-12-16）
+
+升级通道结构版：mooth 仓根落点收进 `.mooth/` 命名空间（永久双读旧路径，`mooth upgrade-template` 成功时自动迁移存量项目）；`mooth upgrade-template` 引入文件所有权策略——`CHANGELOG.md`、`CLAUDE.md`、`README.md`、`LICENSE.md` 与 `.claude/rules/project/` 归项目所有、升级永不覆盖，`.gitignore` 双边修改先自动三方合并，升级报告展示上游变更记录（破坏性变更单列）；模板 `CLAUDE.md` 一分为二，平台说明归 `.claude/CLAUDE.md`。配套 mooth v0.12.0。
+
+### 破坏性变更
+
+- **仓根 mooth 落点收拢到 `.mooth/`**：`.mooth-origin`、`.mooth-layout`、`.mooth-engines.toml`、升级备份与 gen-api 备份目录全部迁入 `.mooth/`（`.mooth/origin`、`.mooth/layout`、`.mooth/engines.toml`、`.mooth/upgrade/backup/`、`.mooth/gen-backup/`）。存量项目零手工迁移：`mooth upgrade-template` 成功时自动迁入被跟踪文件；旧版 mooth 读不到新布局标记时只告警放行——升级模板后请同步升级 mooth
+- **`CLAUDE.md` 一分为二，`CHANGELOG.md` 不再随 `mooth init` 出生**：平台说明迁入 `.claude/CLAUDE.md`（平台权威，随升级更新），根 `CLAUDE.md` 归项目说明；`CHANGELOG.md`、`README.md`、`LICENSE.md` 与 `.claude/rules/project/` 同为项目权威文件，`mooth upgrade-template` 对它们永不接收、永不复活，模板的变更记录改经升级报告展示。存量项目升级后：根 `CLAUDE.md` 里的平台内容可删除，`CHANGELOG.md` 里的模板版本节可删除
+
+### 配套要求
+
+- mooth ≥ v0.12.0（`.mooth/` 布局、文件所有权策略表、升级报告展示变更记录）
+
+## v0.5.2（2026-12-11）
+
+数据完整性、安全加固与运行可靠性版：修复出厂形态下会丢数据、锁死登录或留下注入面的缺陷，补上请求体上限与安全响应头两道协议级防线；兑现停机次序、定时任务防重入与单轮超时、消息失败安置与毒消息处理、三端口 HTTP 缓存、PostgreSQL 14+ 迁移与测试矩阵、管理端注入位可组合及配置面告警；并入下游项目通用层吸收——worker 运行形态与形态作用域启动钩子、平台凭证加密、启动配置环境变量覆盖与 secrets 文件引用、领域审计事件落库，并修复 redis 消息生产者不遵守配置库号与密码的静默丢消息缺陷。依赖升版：`mq v0.9.2`、`mq-redis v0.9.2`。
 
 ### 破坏性变更
 
@@ -43,9 +78,15 @@
 - **消费失败安置与补偿扩展**：`registry.Consumer` 新增原生处理器字段 `Handler mq.IHandler`（与 `Handle` 互斥、须恰填其一，透传引擎原始消息）；实现 `mq.DeadLetterHandler` 时重试耗尽优先执行业务死信补偿，成功后平台写入「已处理、已补偿」留痕记录（默认列表不展示、不重放），失败或 panic 回落平台落库；`failed_listeners` 新增 `engine` 来源引擎列并在 `failed:list` 中输出；新增 `failedstore.FailureReason` 统一格式化失败原因与调用栈
 - **PostgreSQL 14+ 完整支持与 CI 测试作业**：`database.AutoMigrateWithComment` 按方言分派——PostgreSQL 建表后经 `COMMENT ON TABLE` 落表注释，自动创建共享触发器函数 `gorm_set_updated_at()` 与每表 `BEFORE UPDATE` 触发器（需 PostgreSQL 14+ 的 `CREATE OR REPLACE TRIGGER`），并对齐自增主键序列（导出 `database.AlignSequence`）；未适配方言不再携带 MySQL 表选项。`testhelper` 新增 PostgreSQL 进程级独立 schema 隔离（`test_t<pid>`，退出时 `DROP SCHEMA CASCADE`）；`.gitlab-ci.yml` 新增手动触发的 `test:postgres` 作业；文档补齐三种数据库支持口径与方言语义差异
 - **模块私有配置段核对告警**：装配层在模块注册后将已注册模块名交给配置解析器，启动与热重载时对无对应模块的 `[modules.<name>]` 段名及未消费的嵌套键（四段及以上且三段前缀未进模块私有配置表）点名告警
+- **worker 运行形态与形态作用域启动钩子**：`-mode=worker` 为定时任务+消息消费的组合形态（后台 worker 进程，分进程部署的异步合一形态）；运行形态名收敛为 `registry.Mode*` 常量单点；新增 `registry.RegisterBootHookScoped`——只属于某一形态的启动职责（如常驻同步器只随 api 进程）按形态登记，其余进程不执行；全形态都要跑的启动职责仍走普通启动钩子
+- **平台凭证加密机制**：`internal/secrets`（AES-256-GCM，密文带 `enc:v1:` 版本前缀）。密钥取 `[app].encryption_key`（32 字节随机数 base64），留空 = 不启用——保存或使用凭证的接口返回「未配置凭证加密密钥」，**绝不静默退化为明文落库**；留空仅启动期告警；不支持热重载，已有加密数据后请勿更换密钥
+- **启动配置环境变量覆盖与 secrets 文件引用**：启动必需项支持 `环境变量 > 配置文件 > 内置默认`（compose / Docker secrets 注入），覆盖 `[app]` 五项、platform 连接（driver/dsn）、五处 redis 段（addr/password/db）；变量前缀经 `QST_ENV_PREFIX` 配置（缺省 `QST`，克隆项目可保留自有品牌变量名）；值形如 `file:<路径>` 时读文件内容（Docker secrets 约定），文件缺失或为空启动报错；非空才覆盖，纯空白等价未设置
+- **启动期告警 `[app].secret` 空值**：空 secret 能通过启动期其余全部检查，进程看似健康、直到首次登录签发 JWT 才失败——现校验期告警点名配置键
+- **领域审计事件**：各模块 service 在写路径经 `shared/audit.Emit` / `EmitChange` 发出领域审计事件（操作者、对象、前后状态快照），经 MQ topic `audit.domain` 由 audit 模块消费者落库 `domain_audit_logs`；操作者由 account 守卫链尾注入请求 ctx（`shared/audit.Actor`）；审计关闭时与 HTTP 级采集同一门控；消费失败进重试与失败落库，事件丢失必须可见。审计掩码词表补 `kubeconfig`
 
 ### 修复
 
+- **空表自增起点抬到 2，用户 id 1 保留给种子管理员**：三种数据库迁移统一把空表自增起点抬到 2（MySQL `AUTO_INCREMENT = 2`、sqlite 补序列行且只抬不降、PostgreSQL 空表序列复位为 2），`AlignSequence` 语义同步。此前空库上种子管理员创建前若有业务用户注册，会抢到 id 1，种子自举按显式 id 1 插入即撞主键、启动失败且无法自愈；现在业务数据从 id 2 起，id 1 恒留给种子管理员，启动种子占用检查仍会告警存量库 id 1 已被占用的情形（处置办法见 rbac 模块文档）
 - **编辑过种子管理员后重启必失败**：修改接口全删重插角色行、换掉主键，种子自举按固定主键定位而撞唯一索引——自举改按唯一键定位角色行，修改保留角色行主键
 - **经管理端接口创建的超管登不进管理端**：创建不写「当前选择角色」而登录资格读它——登录资格改查角色行；创建时当前选择角色取提交角色中的最大值
 - **角色值域无校验**：非法角色值可入库，该账号登录即报错，对现有超管塞入非法值可把管理端锁死——建用户 / 改用户校验角色值域，非法值返回 400
@@ -67,7 +108,9 @@
 - **PostgreSQL 兼容缺陷三处**：种子管理员以固定主键 1 落库后调用 `database.AlignSequence` 对齐序列（此前 PostgreSQL 首启后经接口建首个用户撞主键返回 500）；`failedstore.ListFailures` 去掉 MySQL 反引号别名 ``consume_group AS `group` ``，改经字段 tag 映射（此前 PostgreSQL 上 `failed:list` 报语法错）；审计日志 `Save` 写入前对 `route`（191）、`ua`（256）、`body_digest`（512）做合法 UTF-8 清洗并按字符数截断（此前超长值或非法字节序列在 PostgreSQL 上导致整批审计丢批）
 - **审计日志含 NUL 字节在 PostgreSQL 上整批丢弃**：`Save` 写入前对全部文本列剔除 NUL 字节（`\x00` 属合法 UTF-8，此前的 UTF-8 清洗保留它，PostgreSQL 文本列拒绝 0x00 并报 22021），并对 `account` 列同样清洗非法 UTF-8（请求路径 `%00`、登录 JSON 的 `\u0000` 均可触发）
 - **HTTP 缓存专有 Redis 客户端停机不关闭**：缓存客户端按端口惰性建连、进程内复用，此前停机释放路径不关闭；现随 account 模块 `Release` 统一关闭并清空（`middleware.CloseHTTPCache`）
+- **端口优雅关停超时可配置**（`[server].shutdown_timeout`，整数秒，缺省 10，不可热重载）：收到停机信号后每个端口等待在途请求排空的预算。此前写死 5 秒，高负载部署下优雅关停被 5 秒预算砍断会以退出码 1 结束进程，对 systemd/k8s 呈现为崩溃；现缺省由 5 秒提为 10 秒，且该值须小于全局关停预算（缺省 30 秒），高负载部署可按需调大
 - **测试基建隔离与保真度**：依赖数据库的用例统一经生产迁移入口建表（新增 `testhelper.MigrateTablesForTest` 与 `SetupAuditTablesForTest`）；词条缓存用例改走 `SetupTestWithDB` 并补收尾 `TestMain`（修复空白 SQLite 下 `no such table: langs` 与派生库泄漏）；分块合并中途失败用例改用同名目录构造读取失败，CI 以 root 运行时不再跳过
+- **redis 消息生产者遵守配置的库号与密码**：此前生产者恒连 DB 0 且不带认证（引擎的 `ProducerConfig.Password/DB` 字段不生效、装配层未透传连接选项），与按配置取库的消费引擎不同库——库号非零时消息**静默丢失**、设密码的 Redis 上生产者启动即失败。现经连接选项透传，生产与消费同库同认证（专项断言：库号与密码两维度）
 
 ### 升级注意
 

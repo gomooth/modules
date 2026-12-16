@@ -44,7 +44,7 @@ func TestAdminAPIRouteTable(t *testing.T) {
 		"/admin/account/auth/tokens/refresh":              {"POST"},
 		"/admin/account/auth/passwords":                   {"PUT"},
 		"/admin/account/users":                            {"GET", "POST"},
-		"/admin/account/users/:id":                        {"PUT"},
+		"/admin/account/users/:id":                        {"DELETE", "PUT"},
 		"/admin/account/files/by-base64/:genre/:business": {"POST"},
 		"/admin/account/files/by-chunk/:genre/:business":  {"POST"},
 		"/admin/account/files/by-simple/:genre/:business": {"POST"},

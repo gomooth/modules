@@ -63,6 +63,17 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 - 上限按请求体的字节数计，base64 上传的编码膨胀（约 4/3）计入（未守护）。
 - 分块上传每块各受此限；合并后的文件上限另计（见 `docs/notes.md`「分块上传」）（未守护）。
 
+## 端口优雅关停超时
+
+`[server].shutdown_timeout`（端口优雅关停超时，三端口共用一个键；收到停机信号后每个端口等待在途请求排空的预算）：
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `shutdown_timeout` | `10`（秒） | 单端口优雅关停预算（秒）；未配置或 `<= 0` 取 10（守护测试：`TestShutdownTimeoutFallsBackToDefault`）；**构造期定值，不支持热重载**（改后需重启） |
+
+- 预算耗尽仍有未完成请求时 `http.Server.Shutdown` 返回错误，进程以非零退出码结束——对 systemd/k8s 呈现为停机失败。高负载部署（慢请求排空慢）可调大该值。
+- 该值须小于全局关停预算（framework 管理器对整个逆序关闭的 30 秒缺省预算）——端口预算不小于全局预算时，端口预算永远等不到到期全局关停已先超时。
+
 ## HTTP 缓存
 
 `[server.user].cache` / `[server.admin].cache` / `[server.openapi.cache]`（三端口同构；缺省关、显式开；整段挂载期构造，**改后需重启**）：
@@ -176,13 +187,23 @@ db_connect = "platform"
 引擎的连接地址未配置时启动即报错**（如 engine=redis 而 `[consumer.redis].addr` 为
 空——含「未登记任何该引擎消费者」的裸裁剪部署；此前静默跳过的行为已改为显式报错）
 （守护测试：`TestGetProducerNoEngine`、`TestGetProducerWithoutAddrs`、`TestRedisEngineWired`、`TestNonRedisEnginesNotWiredByDefault`）。
-不用某引擎的克隆者裁剪方式见 `docs/mq.md`「装配与裁剪」。
+不用某引擎的裁剪方式见 `docs/mq.md`「装配与裁剪」。
 
 ## pprof 调试服务
 
 `[app].pprof_enabled`（默认 false）+ `[app].pprof_addr`（默认 127.0.0.1:6060）：
 开启后本机可访问 `/debug/pprof/`（未守护——启动监听行为），含 Go 1.27 的 `goroutineleak`
 （永久阻塞 goroutine 检测）等运行期诊断端点（守护测试：`TestPProfEndpoints`）。
+
+## 凭证加密
+
+`[app].encryption_key`：32 字节随机数的 base64（生成：`openssl rand -base64 32`），启用平台级凭证加密（AES-256-GCM）。留空 = 不启用：平台照常启动，保存或使用凭证的接口返回「未配置凭证加密密钥」（`secrets.ErrNotConfigured`）——绝不静默退化为明文落库；留空仅启动期告警（守护测试：`TestValidateWarnsOnEmptyEncryptionKey`）。
+
+- 密文带版本前缀（`enc:v1:`），算法换代时递增（未守护）
+- **不支持热重载**（密钥启动期注入 secrets，重载不重新注入——改后须重启）
+- **已有加密数据后请勿更换密钥**：换密钥后已保存的凭证无法解密（GCM 认证失败）
+- 非法密钥（非 base64、解码后非 32 字节）启动即报错（守护测试：`TestInitRejectsInvalidKey`、`TestInitRejectsNon32ByteKey`）
+- 测试进程默认按配置注入（testhelper 步骤 2.1）；依赖「未配置」的用例用 `secrets.ResetForTest()` 显式复位
 
 ## 链路追踪
 
@@ -221,7 +242,7 @@ db_connect = "platform"
 `watch_config_enabled` 的重载是原子整体替换：**可热段**（CORS 白名单、限流/幂等/审计开关、请求体上限、静态资源段——每请求读当前配置的件消费）改后即时生效；**不可热段**（构造期/装配期定型）改后须重启，重载时日志告警「fields requiring restart」列出变更字段（守护测试：`TestConfigReloadEnvChangeWarns`）。新配置段漏登记两表即红（守护测试：`TestHotReloadBoundaryCoversAllSections`）：
 
 - `[app.log]` **整段**（日志级别在 logger 构造期烤进 handler——热改不生效，须重启）
-- `app.env`、`app.id`、`app.secret`、`app.session_mode`、`app.access_token_ttl`、`app.idgen_worker_id`、`app.pprof_*`、`[app.trace]`、`[app.metrics]`、`[app.admin]`
+- `app.env`、`app.id`、`app.secret`、`app.session_mode`、`app.access_token_ttl`、`app.idgen_worker_id`、`app.encryption_key`、`app.pprof_*`、`[app.trace]`、`[app.metrics]`、`[app.admin]`
 - `server.<port>.addr` / `isolation` / `[server.<port>].session` / `[server.<port>].cache`（整段：连接、时长与规则挂载期构造）/ 限流限额 / 幂等窗口
 - `[data.persistent]`、`[data.redis]`、`[data.locker]`、`[data.cache]`（连接构造期）
 - `[consumer]` / `[producer]` 的 engine 与各引擎段（运行器接线期）
@@ -235,13 +256,30 @@ db_connect = "platform"
 
 ## 环境变量
 
-配置以文件为权威，**没有「环境变量 > 配置文件 > 默认值」的通用覆盖机制**（未守护）——仅测试基建认识一个约定变量：
+### 启动必需项覆盖（环境变量 > 配置文件 > 内置默认）
+
+启动必需项支持经环境变量覆盖（compose / Docker secrets 注入，不依赖配置中心）。覆盖变量形如 `<前缀>_<后缀>`：前缀经 `QST_ENV_PREFIX` 指定（去首尾空白，缺省 `QST`）——克隆项目可保留自有品牌的变量名（如 `DEPLOYX_SECRET`），同机多实例也不互扰。解析与热重载同入口生效，覆盖先于校验（校验看到的是最终值）。
+
+| 后缀 | 覆盖目标 | 校验 |
+|---|---|---|
+| `APP_ENV` | `[app].env` | — |
+| `SECRET` | `[app].secret` | — |
+| `ADMIN_ACCOUNT` / `ADMIN_PASSWORD` | `[app.admin]` 初始账号/密码 | — |
+| `IDGEN_WORKER_ID` | `[app].idgen_worker_id` | 0–1023，越界启动报错 |
+| `ENCRYPTION_KEY` | `[app].encryption_key` | — |
+| `DB_DRIVER` / `DB_DSN` | platform 连接的 type / dsn | 连接不存在且有 DSN 时按内置默认追加（缺省 type=mysql）；只给 driver 不追加 |
+| `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | 五处 redis 段（`[data.redis]`、`[data.locker.redis]`、`[data.cache.redis]`、`[consumer.redis]`、`[producer.redis]`） | 库号 ≥0，越界启动报错 |
+
+- **Docker secrets 约定**：任一覆盖变量值为 `file:<路径>` 时读取文件内容并去首尾空白；文件缺失或内容为空均启动报错，不静默成空串（守护测试：`TestResolveSecretFileMissing`、`TestResolveSecretRejectsEmptyFile`、`TestApplyEnvOverridesReadsSecretFile`、`TestApplyEnvOverridesSecretFileMissingErrors`）
+- **非空才覆盖**：未设置、空串或纯空白等价于「不覆盖」（守护测试：`TestApplyEnvOverridesEmptyDoesNotOverride`、`TestApplyEnvOverridesBlankDoesNotOverride`、`TestParseConfigAppliesEnv`、`TestParseConfigAppliesEnvBeforeValidate`）
+
+### 测试与约定变量
 
 ```bash
 export TEST_CONFIG_PATH=/path/to/config.toml   # 仅测试进程生效（testhelper 配置发现优先级之一）
 ```
 
-环境标识（`global.Env()` 的 prod/local/test 判定，驱动 CORS fail-secure、出厂密钥拦截、调试开关、`/endpoint` 挂载等）读 `[app].env` 配置值，不读 `APP_ENV` 环境变量。合法取值（大小写不敏感）：`prod`/`production`=生产、`local`/`localhost`=本地、`test`/`qa`=测试；**只有显式的本地与测试才是非生产**，其余取值（未配置、拼错如 `dev`/`staging`）一律按生产形态处理并在解析时告警，出厂密钥未更换则启动报错（守护测试：`TestEnvClassifies`、`TestEnvClass`、`TestValidate_UnrecognizedEnvWarns`、`TestValidate_DefaultSecretRejectedInProd`）。
+环境标识（`global.Env()` 的 prod/local/test 判定，驱动 CORS fail-secure、出厂密钥拦截、调试开关、`/endpoint` 挂载等）读 `[app].env` 配置值（可经 `<前缀>_APP_ENV` 覆盖）。合法取值（大小写不敏感）：`prod`/`production`=生产、`local`/`localhost`=本地、`test`/`qa`=测试；**只有显式的本地与测试才是非生产**，其余取值（未配置、拼错如 `dev`/`staging`）一律按生产形态处理并在解析时告警，出厂密钥未更换则启动报错（守护测试：`TestEnvClassifies`、`TestValidate_UnrecognizedEnvWarns`、`TestValidate_DefaultSecretRejectedInProd`）。
 
 ## 三个清理/监听开关的交互
 

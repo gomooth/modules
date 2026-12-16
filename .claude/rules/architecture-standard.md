@@ -28,7 +28,7 @@ paths:
 ## 子树分组触发线
 
 - 根 `internal/` 下同类前缀包 ≥2 → 分子树（先例 `internal/store/`）
-- 模板仓现在做（克隆者看最终形态）；模块自有持久化放 `modules/<m>/internal`，不进 `internal/store`
+- 平台层先行（使用方看最终形态）；模块自有持久化放 `modules/<m>/internal`，不进 `internal/store`
 
 ## middleware 与迁移归属
 

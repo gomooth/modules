@@ -1,11 +1,12 @@
 # 市场仓基线元数据（mooth sync-market 独占维护；baseline 行由同步手术式推进，注释保值）
 # overlay = 市场自有路径——同步永不触碰；新增自有跟踪文件先进此清单
 upstream = "https://github.com/gomooth/quick-server-template.git"
-baseline = "e97d69e97127b7976509e5895b8d4a42824998be"
+baseline = "f8849c5c2cb97118483b0f0e10275fa23fdd8b0b"
 overlay = [
     "README.md",
     "CLAUDE.md",
-    ".mooth-index.toml",        # 市场模块目录索引（list-modules 数据源+对拍哨兵）
+    ".mooth/index.toml",        # 市场模块目录索引（list-modules 数据源+对拍哨兵）
     "modules/modules_test.go",  # 市场形态装配计数守护（含 rbac）
     "modules/rbac",             # 成品模块树
+    ".mooth/.gitignore",  # .mooth/ 自留件白名单
 ]

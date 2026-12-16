@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,4 +108,25 @@ default_ttl = 900
 	assert.Equal(t, "127.0.0.1:6380", openapi.Addr)
 	assert.Equal(t, 9, openapi.DB)
 	assert.Equal(t, 900, openapi.DefaultTTL)
+}
+
+// TestShutdownTimeoutFallsBackToDefault [server].shutdown_timeout 缺省守护：
+// 未配置或 <=0 取 10 秒（docs/configuration.md「端口优雅关停超时」节锚）。
+func TestShutdownTimeoutFallsBackToDefault(t *testing.T) {
+	toml := `
+[server]
+    [server.user]
+    addr = "0.0.0.0:8000"
+`
+	cnf, _, err := ParseConfig([]byte(toml))
+	require.NoError(t, err)
+	assert.Equal(t, 0, cnf.Server.ShutdownTimeoutSeconds) // 原样透传，不落缺省
+	assert.Equal(t, 10*time.Second, cnf.ShutdownTimeout())
+
+	cnf.Server.ShutdownTimeoutSeconds = 0
+	assert.Equal(t, 10*time.Second, cnf.ShutdownTimeout())
+	cnf.Server.ShutdownTimeoutSeconds = -3
+	assert.Equal(t, 10*time.Second, cnf.ShutdownTimeout())
+	cnf.Server.ShutdownTimeoutSeconds = 30
+	assert.Equal(t, 30*time.Second, cnf.ShutdownTimeout())
 }

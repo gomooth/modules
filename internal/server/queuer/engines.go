@@ -8,6 +8,7 @@ package queuer
 import (
 	"github.com/gomooth/mq"
 	mqredis "github.com/gomooth/mq-redis"
+	goredis "github.com/redis/go-redis/v9"
 
 	"server-api/internal/config"
 	"server-api/internal/mqhelper"
@@ -34,11 +35,19 @@ func init() {
 func init() {
 	mqhelper.RegisterProducer("redis", func() (mq.IProducer, error) {
 		pc := config.Current().Producer.Redis
+		// 库号与密码必须经连接选项透传：mq-redis 的 NewProducer 只读
+		// ProducerConfig.Addr，Password/DB 字段不生效——不透传即恒连 DB 0 且不带
+		// 认证，与上方按配置取库的消费引擎不同库，消息静默丢失且无报错
+		// （对照：消费引擎由 NewEngine 内部完成同款透传）。
 		return mqredis.NewProducer(mqredis.ProducerConfig{
 			Addr:     pc.Addr,
 			Password: pc.Password,
 			DB:       pc.DB,
-		})
+		}, mqredis.WithProducerRedisConfig(&goredis.Options{
+			Addr:     pc.Addr,
+			Password: pc.Password,
+			DB:       pc.DB,
+		}))
 	})
 
 	// NOTE: 新生产引擎注册块加在此处之前

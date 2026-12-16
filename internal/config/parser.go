@@ -144,6 +144,12 @@ func ParseConfig(content []byte) (*ProjectConfig, []Warning, error) {
 	warnings := unrecognizedKeyWarnings(md)
 	warnings = append(warnings, unknownModuleWarnings(&cfg)...)
 
+	// 环境变量覆盖启动必需项（compose / Docker secrets 注入）——先于
+	// validate，校验看到的是最终值；热重载走本入口，同样生效
+	if err := ApplyEnvOverrides(&cfg); err != nil {
+		return nil, nil, err
+	}
+
 	cfgWarnings, err := cfg.validate()
 	if nil != err {
 		return nil, nil, err
@@ -181,6 +187,26 @@ func (cnf *ProjectConfig) validate() ([]Warning, error) {
 			return nil, xerror.Errorf(`[app].secret 为出厂默认值，而 [app].env = %q 不是可识别的取值（按生产环境处理）——生产环境必须更换密钥；本地或测试环境请显式配置 env（合法取值：prod/production、local/localhost、test/qa）`, cnf.App.Env)
 		}
 		return nil, xerror.Errorf("[app].secret 为出厂默认值——生产环境必须更换（默认值随模板公开，未更换即可伪造凭证）")
+	}
+
+	// 空 secret 早期暴露（告警而非报错：最小测试配置可以不带 secret，报错会
+	// 波及大量用例）：空 secret 能通过启动期的其余全部检查，进程看似健康，
+	// 直到首次登录签发 JWT 时才失败
+	if cnf.App.Secret == "" {
+		warnings = append(warnings, Warning{
+			Message: "[app].secret 为空：JWT 无法签发，登录会失败——请设置 [app].secret 后重启",
+			Keys:    []string{"app.secret"},
+		})
+	}
+
+	// 凭证加密密钥为空同样是告警而非报错：留空 = 不启用，凭证相关功能
+	// 不可用（secrets.Encrypt / Decrypt 返回 ErrNotConfigured）——启动期暴露，
+	// 免得到首次保存凭证时才发现
+	if cnf.App.EncryptionKey == "" {
+		warnings = append(warnings, Warning{
+			Message: "[app].encryption_key 为空：凭证相关功能不可用——请设置 [app].encryption_key 后重启（留空 = 不启用）",
+			Keys:    []string{"app.encryption_key"},
+		})
 	}
 
 	// 链路采样率缺省零值显式告警（sample_ratio 缺省 0.0=全丢弃——enabled

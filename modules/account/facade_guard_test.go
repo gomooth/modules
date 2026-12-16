@@ -22,8 +22,8 @@ import (
 )
 
 // TestAdminGuardInjectedSection 管理端守卫角色段登记位（链形状契约）：
-// 出厂链长度与形态不变；登记的角色校验件占角色段——起始位恒为链中第 5 件
-// （受保护标记、RESTFul、JWT、面绑定 faceGuard 之后），每多登记一件链长加一；
+// 出厂链长度与形态不变；登记的角色校验件占角色段——起始位恒为链中第 6 件
+// （受保护标记、RESTFul、JWT、面绑定 faceGuard、封禁段之后），每多登记一件链长加一；
 // 复位后回出厂形态。
 func TestAdminGuardInjectedSection(t *testing.T) {
 	// 注册即挂清理：消除复跑迭代间的跑序耦合（测试专用复位；生产禁用）
@@ -38,7 +38,7 @@ func TestAdminGuardInjectedSection(t *testing.T) {
 
 	base := helper.AdminGuard()
 	baseLen := len(base)
-	require.GreaterOrEqual(t, baseLen, 5, "守卫链应至少含受保护标记/RESTFul/JWT/面绑定/角色段五件")
+	require.GreaterOrEqual(t, baseLen, 6, "守卫链应至少含受保护标记/RESTFul/JWT/面绑定/封禁段/角色段六件")
 	assert.Empty(t, registry.AdminRoleChecks(), "默认态不应有登记")
 
 	// 登记一件：替换出厂角色段，链长度不变
@@ -49,10 +49,10 @@ func TestAdminGuardInjectedSection(t *testing.T) {
 
 	chain := helper.AdminGuard()
 	require.Len(t, chain, baseLen, "登记一件：替换出厂角色段，链长度应不变")
-	chain[4](newCtx())
-	assert.True(t, hit, "登记件应位于角色段位（链中第 5 件）且可执行")
+	chain[5](newCtx())
+	assert.True(t, hit, "登记件应位于角色段位（链中第 6 件）且可执行")
 
-	// 再登记一件：链长加一，两件按注册序占第 5、6 位（index 4、5，首环为受保护路由标记）
+	// 再登记一件：链长加一，两件按注册序占第 6、7 位（index 5、6，首环为受保护路由标记）
 	var secondHit bool
 	registry.RegisterAdminRoleCheck(func() gin.HandlerFunc {
 		return func(c *gin.Context) { secondHit = true }
@@ -61,18 +61,18 @@ func TestAdminGuardInjectedSection(t *testing.T) {
 	two := helper.AdminGuard()
 	require.Len(t, two, baseLen+1, "每多登记一件角色校验件，链长加一")
 	hit = false
-	two[4](newCtx())
-	assert.True(t, hit, "先登记的校验件位于第 5 件")
 	two[5](newCtx())
-	assert.True(t, secondHit, "后登记的校验件紧随其后（第 6 件）")
+	assert.True(t, hit, "先登记的校验件位于第 6 件")
+	two[6](newCtx())
+	assert.True(t, secondHit, "后登记的校验件紧随其后（第 7 件）")
 
-	// 复位后回出厂形态：链长度恢复且第 5 位（index 4，首环为受保护路由标记）不再是登记件（hit 不再触发）
+	// 复位后回出厂形态：链长度恢复且第 6 位（index 5，首环为受保护路由标记）不再是登记件（hit 不再触发）
 	registry.ResetForTest()
 	restored := helper.AdminGuard()
 	require.Len(t, restored, baseLen, "复位后链长度恢复出厂")
 
 	hit = false
-	restored[4](newCtx())
+	restored[5](newCtx())
 	assert.False(t, hit, "复位后角色段回出厂 WithRole（非登记件）")
 }
 

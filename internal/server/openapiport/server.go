@@ -31,6 +31,7 @@ func New(_ context.Context) app.IApp {
 			registry.PortOpenAPI,
 			cnf.Addr,
 			setupEngine,
+			config.Current().ShutdownTimeout(),
 		),
 	}
 }

@@ -12,6 +12,16 @@ import (
 
 type Controller struct{}
 
+// validateErr 校验错误出口：已携带业务码的错误原样透传（如邮箱格式 11015），
+// 纯消息错误（CodeNone）折通用参数码。
+func validateErr(err error) error {
+	if xe, ok := xerror.AsXError(err); ok && xe.ErrorCode() != xcode.CodeNone {
+		return err
+	}
+
+	return xerror.NewXCode(xcode.RequestParamError, err.Error())
+}
+
 func (c *Controller) Paginate(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -40,7 +50,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 	}
 
 	if err := in.Validate(); nil != err {
-		rru.WithError(xerror.NewXCode(xcode.RequestParamError, err.Error()))
+		rru.WithError(validateErr(err))
 		return
 	}
 
@@ -63,7 +73,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 	}
 
 	if err := in.Validate(); nil != err {
-		rru.WithError(xerror.NewXCode(xcode.RequestParamError, err.Error()))
+		rru.WithError(validateErr(err))
 		return
 	}
 
@@ -75,4 +85,21 @@ func (c *Controller) Modify(ctx *gin.Context) {
 	}
 
 	rru.Post(record)
+}
+
+func (c *Controller) Delete(ctx *gin.Context) {
+	rru := helper.NewResponse(ctx, true)
+
+	id := valutil.Int(ctx.Param("id"))
+	if id <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError, "id 必须大于 0"))
+		return
+	}
+
+	if err := new(svc.Service).Delete(ctx.Request.Context(), uint(id)); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Delete(nil)
 }

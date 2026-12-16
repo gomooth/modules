@@ -60,7 +60,7 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
 
 - `Controller` 是空结构体 `type Controller struct{}`，方法使用指针接收者 `(c *Controller)`
 - 参数解析绑定方式：`GET` 用 `ShouldBindQuery`，`POST/PUT` 用 `ShouldBindJSON`
-- 请求参数校验委托给 `Request` 的 `Validate()` 方法，并使用 `xerror.NewXCode(xcode.RequestParamError, err.Error())` 包装；入参不做 HTML 净化，XSS 防线在输出侧（见 `docs/notes.md`「安全警告」），确需净化的富文本字段按路由与字段显式开启
+- 请求参数校验委托给 `Request` 的 `Validate()` 方法：返回错误已携带业务 XCode（码 ≠ `xcode.CodeNone`）时经 `validateErr` 出口原样透传（`xerror.AsXError` 成功且 `ErrorCode() != xcode.CodeNone` 即透传），否则用 `xerror.NewXCode(xcode.RequestParamError, err.Error())` 包装；入参不做 HTML 净化，XSS 防线在输出侧（见 `docs/notes.md`「安全警告」），确需净化的富文本字段按路由与字段显式开启
 - 路径参数用 `github.com/gomooth/utils` 包工具函数，如 `valutil.Int(ctx.Param("id"))` 等
 - 使用 `new(svc.Service)` 实例化 `Service`，不用构造函数（svc 别名导入见 [service-standard.md](service-standard.md)）
 - 面内响应用 `lang.NewResponse(ctx, true)` 处理响应（i18n 错误提示经词条翻译，X-Language 生效；shared/lang 共享权威）；account 模块内等价薄壳 `helper.NewResponse(ctx, true)`（模块私有 helper，跨模块勿 import——一律用 shared/lang 形态）

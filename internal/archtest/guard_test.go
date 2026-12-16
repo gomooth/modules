@@ -726,3 +726,91 @@ func TestFaceShellNoPortMiddlewareUse(t *testing.T) {
 		t.Fatal("守护空转：未扫描到任何面壳文件（glob 模式失效？）")
 	}
 }
+
+// checkSharedNoModuleImport 实现 R10：shared/* 零模块 import。
+// shared 是 modules 之下的横切层（依赖方向 装配→modules→shared→internal），
+// 模块的任何包——含 facade 根包与 modules 清单包——都不得被 shared 反向引用
+// （这是与 R2 的关键差异：R2 的 facade 豁免只适用于模块间，对横切层不成立）。
+// 返回违规描述列表。
+func checkSharedNoModuleImport(deps map[string][]string) []string {
+	var violations []string
+	for pkg, ds := range deps {
+		if !strings.HasPrefix(pkg, "server-api/shared/") {
+			continue
+		}
+		for _, d := range ds {
+			// 前缀不带尾斜杠：同时覆盖 modules 清单包本身与 modules/<m>/** 子树
+			if strings.HasPrefix(d, "server-api/modules") {
+				violations = append(violations,
+					fmt.Sprintf("shared 包 %s 依赖了模块 %s（shared/* 零模块 import，横切层不得反向依赖领域模块）", pkg, d))
+			}
+		}
+	}
+	return violations
+}
+
+// R10：shared/* 禁止 import 任何模块。
+func TestSharedNoModuleImport(t *testing.T) {
+	if vs := checkSharedNoModuleImport(loadDeps(t)); len(vs) > 0 {
+		for _, v := range vs {
+			t.Error(v)
+		}
+	}
+}
+
+// —— 合成图单测（R10）：钉死「横切层全禁模块、无 facade 豁免」与参与边界，
+// 防守护空转回退或误把 R2 的 facade 豁免套到 shared。——
+
+func TestCheckSharedNoModuleImportSynthetic(t *testing.T) {
+	cases := []struct {
+		name string
+		deps map[string][]string
+		want int
+	}{
+		{
+			name: "shared 子包依赖模块内部包即违规（核心红线）",
+			deps: map[string][]string{
+				"server-api/shared/lang": {"server-api/modules/account/internal/service/auth"},
+			},
+			want: 1,
+		},
+		{
+			name: "shared 依赖模块 facade 根包同样违规（无 facade 豁免，区别于 R2）",
+			deps: map[string][]string{
+				"server-api/shared/audit": {"server-api/modules/account"},
+			},
+			want: 1,
+		},
+		{
+			name: "shared 依赖 modules 清单包本身同样违规",
+			deps: map[string][]string{
+				"server-api/shared/health": {"server-api/modules"},
+			},
+			want: 1,
+		},
+		{
+			name: "非 shared 包依赖模块不归本守护管（R1/R2 各自的辖区）",
+			deps: map[string][]string{
+				"server-api/internal/registry": {"server-api/modules/example"},
+			},
+			want: 0,
+		},
+		{
+			name: "shared 依赖 shared 兄弟包与平台 internal 包合法（依赖正向）",
+			deps: map[string][]string{
+				"server-api/shared/audit": {
+					"server-api/shared/ecode",
+					"server-api/internal/config",
+				},
+			},
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if vs := checkSharedNoModuleImport(tc.deps); len(vs) != tc.want {
+				t.Fatalf("违规数 = %d, want = %d：%v", len(vs), tc.want, vs)
+			}
+		})
+	}
+}

@@ -134,3 +134,16 @@ func TestHTTPCacheSectionsNotHotReloadable(t *testing.T) {
 	cur.Server.OpenAPI.Cache.DefaultTTL = 60
 	assert.Contains(t, DiffUnhotReloadable(old, cur), "server.openapi.cache")
 }
+
+// TestDiffUnhotReloadableDetectsEncryptionKey 凭证加密密钥改后需重启（密钥在
+// 启动期注入 secrets，重载不重新注入）：两份配置只有 App.EncryptionKey 不同时，
+// 变更须可检出。
+func TestDiffUnhotReloadableDetectsEncryptionKey(t *testing.T) {
+	old := &ProjectConfig{}
+	cur := &ProjectConfig{}
+	cur.App.EncryptionKey = "new-key"
+
+	changed := DiffUnhotReloadable(old, cur)
+
+	assert.Contains(t, changed, "app.encryption_key")
+}

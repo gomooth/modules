@@ -41,7 +41,7 @@ mooth add-producer order --topic order.created --engine kafka
 **只接线不切引擎**：`[consumer].engine` / `[producer].engine` 是部署决策，
 mooth 不替你切换——需自行修改配置（producer 段显式必填）。
 
-### 引擎裁剪（克隆者）
+### 引擎裁剪（不使用某引擎的项目）
 
 不用某引擎：删 `internal/server/queuer/engines.go` 对应注册块 +
 `go mod tidy`，该驱动仓及其独占依赖（如 sarama 一族）整个从构建与

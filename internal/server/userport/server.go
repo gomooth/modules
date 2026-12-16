@@ -32,6 +32,7 @@ func New(_ context.Context) app.IApp {
 				// 端口装配取挂——必须先于 Runner 的 Routes 挂载循环（gin Use 顺序即覆盖面）
 				httpserver.MountPortMiddlewares(r, registry.PortUser)
 			},
+			config.Current().ShutdownTimeout(),
 		),
 	}
 }

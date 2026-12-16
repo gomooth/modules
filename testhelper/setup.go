@@ -16,6 +16,7 @@ import (
 
 	"server-api/internal/config"
 	"server-api/internal/global"
+	"server-api/internal/secrets"
 )
 
 // SetupOptions 定义测试初始化的选项
@@ -107,6 +108,16 @@ func SetupTestWithOptions(opts SetupOptions) error {
 	// 2. 解析配置
 	if _, err := global.ParseConfig(configPath); err != nil {
 		return err
+	}
+
+	// 2.1 凭证加密密钥（与启动期同款：bootstrap.initialize 在解析配置后注入）：
+	// 配置了 [app].encryption_key 时，测试进程默认即「已配置」——用例不必各自注入；
+	// 依赖「未配置」的用例用 secrets.ResetForTest() 显式复位。密钥为空时不调用
+	// （留空 = 不启用，同生产语义；也不清除用例此前自行注入的密钥态）。
+	if key := global.Config().App.EncryptionKey; key != "" {
+		if err := secrets.Init(key); err != nil {
+			return err
+		}
 	}
 
 	// 3. 覆盖环境设置（如果指定）

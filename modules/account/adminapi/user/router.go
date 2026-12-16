@@ -13,5 +13,6 @@ func Register(router gin.IRouter) {
 		ra.GET("", api.Paginate)
 		ra.POST("", api.Create)
 		ra.PUT("/:id", api.Modify)
+		ra.DELETE("/:id", api.Delete)
 	}
 }

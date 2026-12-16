@@ -20,6 +20,8 @@ var unhotReloadable = []struct {
 	{"app.session_mode", func(a, b *ProjectConfig) bool { return a.App.SessionMode == b.App.SessionMode }},
 	{"app.access_token_ttl", func(a, b *ProjectConfig) bool { return a.App.AccessTokenTTL == b.App.AccessTokenTTL }},
 	{"app.idgen_worker_id", func(a, b *ProjectConfig) bool { return a.App.IDGenWorkerID == b.App.IDGenWorkerID }},
+	// 凭证加密密钥启动期注入 secrets（重载不重新注入）
+	{"app.encryption_key", func(a, b *ProjectConfig) bool { return a.App.EncryptionKey == b.App.EncryptionKey }},
 	// app.log 整段：级别在 logger 构造期烤进 handler（InitLogger 仅启动期
 	// 调用，重载无人重建）——热改级别不生效且无告警曾是排障盲区
 	{"app.log", func(a, b *ProjectConfig) bool { return reflect.DeepEqual(a.App.Log, b.App.Log) }},
@@ -34,6 +36,10 @@ var unhotReloadable = []struct {
 	{"server.user.addr", func(a, b *ProjectConfig) bool { return a.Server.User.Addr == b.Server.User.Addr }},
 	{"server.admin.addr", func(a, b *ProjectConfig) bool { return a.Server.Admin.Addr == b.Server.Admin.Addr }},
 	{"server.openapi.addr", func(a, b *ProjectConfig) bool { return a.Server.OpenAPI.Addr == b.Server.OpenAPI.Addr }},
+	// 端口优雅关停预算在 Runner 构造期定值（重载无人重建端口运行器）
+	{"server.shutdown_timeout", func(a, b *ProjectConfig) bool {
+		return a.Server.ShutdownTimeoutSeconds == b.Server.ShutdownTimeoutSeconds
+	}},
 	{"server.user.isolation", func(a, b *ProjectConfig) bool { return a.Server.User.Isolation == b.Server.User.Isolation }},
 	{"server.admin.isolation", func(a, b *ProjectConfig) bool { return a.Server.Admin.Isolation == b.Server.Admin.Isolation }},
 	{"server.openapi.isolation", func(a, b *ProjectConfig) bool { return a.Server.OpenAPI.Isolation == b.Server.OpenAPI.Isolation }},

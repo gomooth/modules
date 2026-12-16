@@ -56,7 +56,9 @@ const (
 // UserBrief 用户简要信息（跨模块只读消费的唯一形态， 红线：model 不跨模块）。
 type UserBrief struct {
 	ID       int64
+	Account  string
 	Nickname string
+	Email    string
 	Roles    []string
 }
 
@@ -84,7 +86,9 @@ func (f *facade) UserBriefs(ctx context.Context, ids ...int64) ([]UserBrief, err
 		}
 		out = append(out, UserBrief{
 			ID:       int64(u.ID),
+			Account:  u.Account,
 			Nickname: u.Nickname,
+			Email:    u.Email,
 			Roles:    roles,
 		})
 	}

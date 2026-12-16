@@ -23,6 +23,34 @@ const (
 	PortOpenAPI Port = "openapi" // 三方开放面
 )
 
+// Scope 形态作用域启动钩子的作用域名（RegisterBootHookScoped / BootHooksScoped），
+// 取值即运行形态名：同一镜像分进程部署时，只属于某一形态的启动职责按此归组。
+const (
+	ScopeUser     = "user"     // 用户端进程
+	ScopeAdmin    = "admin"    // 管理端进程
+	ScopeOpenAPI  = "openapi"  // 三方开放面进程
+	ScopeCronjob  = "cronjob"  // 定时任务进程
+	ScopeConsumer = "consumer" // 消息消费进程
+)
+
+// Mode 运行形态名（-mode 取值）。单形态与其作用域同名；其余为组合形态与别名：
+// all = 全部运行器；worker = 定时任务 + 消息消费；cmd / command = 一次性命令；
+// cron / job = cronjob 的别名。形态 → 运行器的装配在 cmd/server/main.go，形态 →
+// 钩子作用域的映射在 internal/bootstrap/mode.go，两处都引用这组常量。
+const (
+	ModeAll      = "all"
+	ModeUser     = ScopeUser
+	ModeAdmin    = ScopeAdmin
+	ModeOpenAPI  = ScopeOpenAPI
+	ModeCronjob  = ScopeCronjob
+	ModeCron     = "cron"
+	ModeJob      = "job"
+	ModeConsumer = ScopeConsumer
+	ModeWorker   = "worker"
+	ModeCmd      = "cmd"
+	ModeCommand  = "command"
+)
+
 var (
 	mu                sync.Mutex
 	routeSet          = make(map[Port][]func(*gin.Engine))
@@ -31,12 +59,17 @@ var (
 	commands          = make(map[string]Command)
 	mqList            []Consumer
 	bootHooks         []func(ctx context.Context) error
+	scopedBootHooks   []scopedBootHookEntry
 	migrations        []func(ctx context.Context) error
 
 	// adminRoleCheckFactories 管理端守卫角色段注入位（追加；未登记=出厂默认）。
 	adminRoleCheckFactories []func() gin.HandlerFunc
 	// adminLoginGates 管理端登录资格闸注入位（追加；未登记=出厂默认）。
 	adminLoginGates []func(ctx context.Context, userID uint) bool
+	// adminRoleHook 管理端默认角色钩子注入位（单值，后注册覆盖）。
+	adminRoleHook *AdminRoleHook
+	// selfServiceRoutes 本人自助路由登记表（追加去重；授权模块据此放行）。
+	selfServiceRoutes []SelfServiceRoute
 )
 
 // ResetForTest 清空全部注册表（测试专用：进程内复跑重置——
@@ -51,9 +84,12 @@ func ResetForTest() {
 	commands = make(map[string]Command)
 	mqList = nil
 	bootHooks = nil
+	scopedBootHooks = nil
 	migrations = nil
 	adminRoleCheckFactories = nil
 	adminLoginGates = nil
+	adminRoleHook = nil
+	selfServiceRoutes = nil
 }
 
 // RegisterAdminRoleCheck 登记管理端守卫的角色校验段实现（模块 Register 相位
@@ -103,6 +139,90 @@ func AdminLoginGates() []func(ctx context.Context, userID uint) bool {
 	return gates
 }
 
+// AdminRoleHook 管理端默认角色钩子：角色模块 Register 相位注入，account 的
+// 自动建号/超管判定链路消费（未登记时调用方走出厂默认——登记即接管、卸载
+// 自动回退）。IsSuper 必填，其余三函数可选（nil 表示无该能力）；实现方查库
+// 失败返回 error、不得 panic、不得慢查询拖垮登录链路。
+type AdminRoleHook struct {
+	// IsSuper 判定用户是否超管（必填，缺失的钩子不予登记）。
+	IsSuper func(ctx context.Context, userID uint) (bool, error)
+	// CheckDefaultRole 判定角色是否默认角色（可选）。
+	CheckDefaultRole func(ctx context.Context, roleID uint) (bool, error)
+	// BindRole 为用户绑定角色（可选）。
+	BindRole func(ctx context.Context, userID, roleID uint) error
+	// FallbackDefaultRoleID 取兜底默认角色 ID（可选）。
+	FallbackDefaultRoleID func(ctx context.Context) (uint, error)
+}
+
+// RegisterAdminRoleHook 登记管理端默认角色钩子（单值注入位：与追加型注入位
+// 不同，后登记覆盖先登记，只认最后一份完整实现）。IsSuper 缺失视为不完整
+// 实现，不登记并告警。
+func RegisterAdminRoleHook(h AdminRoleHook) {
+	if h.IsSuper == nil {
+		slog.Warn("admin role hook missing IsSuper, skip registration")
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	adminRoleHook = &h
+}
+
+// AdminRoleHookFunc 取管理端默认角色钩子（未登记返回 false，调用方走出厂
+// 默认）。返回结构为副本，改动不回写注册表。
+func AdminRoleHookFunc() (AdminRoleHook, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	if adminRoleHook == nil {
+		return AdminRoleHook{}, false
+	}
+	return *adminRoleHook, true
+}
+
+// SelfServiceRoute 本人自助路由登记项：Port 为所属端口，Method+Path 是
+// 精确放行键（Path 为含前缀的完整路由模板）。
+type SelfServiceRoute struct {
+	Port   Port
+	Method string
+	Path   string
+}
+
+// RegisterSelfServiceRoute 登记已登录用户的本人自助路由（登出、改密等；
+// 挂载期注入，与路由定义同处求值）。用途：授权模块的权限校验件对已登录用户的
+// 本人自助路由按 method + 路由模板精确放行——这些请求不落角色权限判定。
+// 登记方用与路由注册处同一表达式拼前缀（facepath.Prefix，兼容目录/域名
+// 两种端口隔离）。method 或 path 为空不入列；同一三元组重复登记忽略。
+// 消费方契约：读取侧须在请求期调用 SelfServiceRoutes 取放行表，不得在守卫
+// 构造期快照——登记可能晚于守卫构造（宿主模块挂载序不定）。
+func RegisterSelfServiceRoute(port Port, method, fullPath string) {
+	if method == "" || fullPath == "" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	r := SelfServiceRoute{Port: port, Method: method, Path: fullPath}
+	for _, got := range selfServiceRoutes {
+		if got == r {
+			return
+		}
+	}
+	selfServiceRoutes = append(selfServiceRoutes, r)
+}
+
+// SelfServiceRoutes 取某端口的本人自助路由（登记序；返回副本，改动不回写
+// 注册表）。未登记返回空。须在请求期调用读取，不得在守卫构造期快照——登记
+// 可能晚于守卫构造（宿主模块挂载序不定）。
+func SelfServiceRoutes(port Port) []SelfServiceRoute {
+	mu.Lock()
+	defer mu.Unlock()
+	var out []SelfServiceRoute
+	for _, r := range selfServiceRoutes {
+		if r.Port == port {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // RegisterBootHook 登记启动钩子：在基础设施初始化与迁移完成后执行
 // （模块自治的启动职责，如 account 的管理员种子）。
 func RegisterBootHook(fn func(ctx context.Context) error) {
@@ -119,6 +239,44 @@ func BootHooks() []func(ctx context.Context) error {
 	mu.Lock()
 	defer mu.Unlock()
 	return bootHooks
+}
+
+// scopedBootHookEntry 形态作用域启动钩子登记项：scope=运行形态名，fn=钩子。
+type scopedBootHookEntry struct {
+	scope string
+	fn    func(ctx context.Context) error
+}
+
+// RegisterBootHookScoped 登记形态作用域启动钩子：执行时机同 RegisterBootHook
+// （基础设施初始化与迁移完成后），但只在作用域属于本进程运行形态时才跑。
+// scope 取形态作用域名（ScopeUser / ScopeAdmin / ScopeOpenAPI / ScopeCronjob /
+// ScopeConsumer），本进程的作用域集合由 bootstrap 按 -mode 映射（modeScopes）。
+// 用途：同一镜像分进程部署时，只属于某一形态的启动职责（如常驻同步器只随
+// api 进程）不得在别的进程（如 worker）里启动；全形态都要跑的启动职责仍用
+// RegisterBootHook。scope 不是形态名（如 all、worker、cmd）的钩子没有任何进程
+// 会执行——登记处不校验，调用方按形态名登记。同 scope 多钩子按注册顺序执行；
+// nil 钩子或空 scope 直接返回（不入列）。
+func RegisterBootHookScoped(scope string, fn func(ctx context.Context) error) {
+	if fn == nil || scope == "" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	scopedBootHooks = append(scopedBootHooks, scopedBootHookEntry{scope: scope, fn: fn})
+}
+
+// BootHooksScoped 取某作用域的全部启动钩子（注册顺序；未登记的 scope 返回
+// 空）。返回切片为副本，调用方改动不回写注册表。
+func BootHooksScoped(scope string) []func(ctx context.Context) error {
+	mu.Lock()
+	defer mu.Unlock()
+	var out []func(ctx context.Context) error
+	for _, h := range scopedBootHooks {
+		if h.scope == scope {
+			out = append(out, h.fn)
+		}
+	}
+	return out
 }
 
 // RegisterMigration 登记迁移钩子：表的所有者（模块或平台 store）声明自己的

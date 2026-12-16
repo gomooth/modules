@@ -23,7 +23,7 @@ func TestStartOccupiedAddrFails(t *testing.T) {
 	defer ln.Close()
 	addr := ln.Addr().String()
 
-	r := NewRunner("occupy-test", registry.PortUser, addr, nil)
+	r := NewRunner("occupy-test", registry.PortUser, addr, nil, 0)
 	err = r.Start()
 	assert.Error(t, err, "地址被占用时 Start 应同步返回错误")
 

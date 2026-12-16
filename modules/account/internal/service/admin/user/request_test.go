@@ -1,10 +1,14 @@
 package user
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/gomooth/xerror"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	moecode "server-api/modules/account/internal/ecode"
 )
 
 func TestCreateRequestValidateRejectsUnknownGenre(t *testing.T) {
@@ -47,4 +51,40 @@ func TestValidateAvatarURL(t *testing.T) {
 
 func TestValidateAvatarURLSchemeCaseInsensitive(t *testing.T) {
 	require.NoError(t, validateAvatarURL("HTTPS://x.com/a.png"))
+}
+
+func TestValidateEmail(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want bool // true=应拒绝
+	}{
+		{"空串放行", "", false},
+		{"裸地址", "a@b.com", false},
+		{"带显示名拒绝", "Tom <a@b.com>", true},
+		{"首尾空白拒绝", " a@b.com", true},
+		{"非法", "not-an-email", true},
+		{"超长拒绝", strings.Repeat("a", 250) + "@b.com", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := (&CreateRequest{Account: "u", Password: "123456", Genres: []uint8{0}, Email: c.in}).Validate()
+			if c.want {
+				assert.True(t, xerror.IsXCode(err, moecode.UserEmailInvalid), "应返 11015，got %v", err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestModifyEmailTriStateValidation(t *testing.T) {
+	in := &ModifyRequest{Account: "u", Genres: []uint8{0}, State: 1} // Email nil
+	assert.NoError(t, in.Validate())
+	empty := ""
+	in.Email = &empty
+	assert.NoError(t, in.Validate(), "空串=清空语义，放行")
+	bad := "x"
+	in.Email = &bad
+	assert.True(t, xerror.IsXCode(in.Validate(), moecode.UserEmailInvalid))
 }

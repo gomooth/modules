@@ -37,7 +37,7 @@ func step() {
 	flag.BoolVar(&flagVersion, "version", false, "show version")
 
 	flag.StringVar(&flagConf, "conf", "", "config path, support remote url; empty = default storage/config/config.toml, auto-copy from example when missing")
-	flag.StringVar(&flagMode, "mode", "all", "server mode: all, user, admin, openapi, cronjob/cron/job, consumer, cmd/command")
+	flag.StringVar(&flagMode, "mode", registry.ModeAll, "server mode: all, user, admin, openapi, cronjob/cron/job, consumer, worker, cmd/command")
 
 	// cmd 参数解析
 	flag.StringVar(&flagCMDName, "cmd.name", "", "command task name, only support `cmd` mode")
@@ -89,6 +89,7 @@ func main() {
 
 	cnf := bootstrap.Param{
 		ConfigFilename:  flagConf,
+		Mode:            flagMode,
 		RegisterServers: make([]bootstrap.ServerType, 0, 4),
 	}
 
@@ -111,7 +112,7 @@ func main() {
 	queuer.RegisterCommands()
 
 	// command 命令
-	if flagMode == "cmd" || flagMode == "command" {
+	if flagMode == registry.ModeCmd || flagMode == registry.ModeCommand {
 		cnf.CMDParam = &bootstrap.CMDBootParam{
 			Name:    flagCMDName,
 			Timeout: flagCMDTimeout,
@@ -123,8 +124,10 @@ func main() {
 		return
 	}
 
+	// 形态名取 registry.Mode* 常量（钩子作用域的映射在 internal/bootstrap/mode.go，
+	// 两处共用同一组常量）
 	switch flagMode {
-	case "all":
+	case registry.ModeAll:
 		cnf.RegisterServers = append(
 			cnf.RegisterServers,
 			bootstrap.InitServerTypeUser,
@@ -133,16 +136,24 @@ func main() {
 			bootstrap.InitServerTypeCronjob,
 			bootstrap.InitServerTypeConsumer,
 		)
-	case "user":
+	case registry.ModeUser:
 		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeUser)
-	case "admin":
+	case registry.ModeAdmin:
 		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeAdmin)
-	case "openapi":
+	case registry.ModeOpenAPI:
 		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeOpenAPI)
-	case "cron", "job", "cronjob":
+	case registry.ModeCron, registry.ModeJob, registry.ModeCronjob:
 		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeCronjob)
-	case "consumer":
+	case registry.ModeConsumer:
 		cnf.RegisterServers = append(cnf.RegisterServers, bootstrap.InitServerTypeConsumer)
+	case registry.ModeWorker:
+		// 定时任务 + 消息消费的组合形态（后台 worker 进程：与端口进程分进程
+		// 部署，同一镜像）
+		cnf.RegisterServers = append(
+			cnf.RegisterServers,
+			bootstrap.InitServerTypeCronjob,
+			bootstrap.InitServerTypeConsumer,
+		)
 	default:
 		log.Fatalf("boot failed: mode err. is %s\n", flagMode)
 	}

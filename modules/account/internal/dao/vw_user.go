@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/framework/dbrepo"
@@ -66,7 +67,22 @@ func (u *vwUser) buildFilter(filter *filter.User, db *gorm.DB) *gorm.DB {
 		db = db.Where("account like ?", vv)
 	}
 
+	// 关键词：账号/昵称/邮箱 三列模糊，通配符按字面匹配
+	if v := filter.Keyword; len(v) > 0 {
+		like := "%" + escapeLike(v) + "%"
+		db = db.Where("(account LIKE ? ESCAPE '!' OR nickname LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!')", like, like, like)
+	}
+
 	return db
+}
+
+// escapeLike LIKE 关键词转义：! 自身先翻倍，% 与 _ 前插转义符，配合
+// ESCAPE '!' 使关键词里的通配符按字面匹配（用户输入 % 不得变成"任意串"）。
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, "!", "!!")
+	s = strings.ReplaceAll(s, "%", "!%")
+	s = strings.ReplaceAll(s, "_", "!_")
+	return s
 }
 
 func (u *vwUser) getSortMapping() *dbquery.SortMapping {

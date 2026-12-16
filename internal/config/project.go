@@ -15,6 +15,11 @@ type ProjectConfig struct {
 		// 读取，热重载即时生效（见 internal/httpserver BodyLimit）
 		MaxBodyBytes int64 `toml:"max_body_bytes"`
 
+		// ShutdownTimeoutSeconds 端口优雅关停超时（秒，三端口共用）：<=0 取
+		// 10；挂载期读取、不参与热重载（改后需重启）。须小于全局关停预算
+		// （framework manager 缺省 30 秒）——端口预算吃满时全局预算已先过期
+		ShutdownTimeoutSeconds int `toml:"shutdown_timeout"`
+
 		// User 用户端端口（:8000，面向登录用户，JWT 鉴权独立）
 		User httpServerConfig `toml:"user"`
 
@@ -113,6 +118,10 @@ type ProjectConfig struct {
 		// 密钥：jwt 认证等
 		Secret string `toml:"secret"`
 
+		// EncryptionKey 凭证加密密钥，见 docs/configuration.md：32 字节随机数的
+		// base64；留空 = 不启用（凭证相关功能不可用，启动告警）
+		EncryptionKey string `toml:"encryption_key"`
+
 		// pprof 调试服务（默认关闭；启用后仅本机可达，goroutineleak 等运行期诊断）
 		PProfEnabled bool   `toml:"pprof_enabled"`
 		PProfAddr    string `toml:"pprof_addr"` // 默认 127.0.0.1:6060
@@ -154,6 +163,20 @@ type Metrics struct {
 	Enabled      bool   `toml:"enabled"`       // 总开关（关闭 = 维持 noop，零开销）
 	OtlpEndpoint string `toml:"otlp_endpoint"` // OTLP collector 地址（空 = 不上报；http:// 前缀自动剥离，语义同 trace）
 	PromAddr     string `toml:"prom_addr"`     // Prometheus 出口地址（enabled 且非空才监听；默认 127.0.0.1:6061 仅本机）
+}
+
+// DefaultShutdownTimeoutSeconds 端口优雅关停超时缺省值：[server].shutdown_timeout
+// 未配置或 <=0 时生效。
+const DefaultShutdownTimeoutSeconds = 10
+
+// ShutdownTimeout 端口优雅关停超时（[server].shutdown_timeout，整数秒），
+// 供三端口运行器构造时读取——挂载期定值，不参与热重载。
+func (c *ProjectConfig) ShutdownTimeout() time.Duration {
+	seconds := c.Server.ShutdownTimeoutSeconds
+	if seconds <= 0 {
+		seconds = DefaultShutdownTimeoutSeconds
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // DefaultExampleSecret example 出厂默认密钥（随模板仓公开；prod 环境

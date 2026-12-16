@@ -29,13 +29,16 @@ func TestServerLifecycleGracefulShutdown(t *testing.T) {
 	conf := testhelper.RenderMinimalConfig(t, port)
 	srv := testhelper.SpawnServer(t, conf, "-mode=user")
 
-	srv.WaitReady(t, fmt.Sprintf("http://127.0.0.1:%d/readyz", port), 20*time.Second)
+	srv.WaitReady(t, fmt.Sprintf("http://127.0.0.1:%d/readyz", port), 45*time.Second)
 	t.Logf("子进程日志留痕: %s", srv.LogPath)
 
 	if err := srv.Cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("发送 SIGTERM 失败: %v", err)
 	}
-	code := srv.WaitExit(t, 20*time.Second)
+	// 退出码等待用事件等待（进程退出即返回），上限只作兜底：上限须盖过子进程
+	// 自身完整的优雅关停内部预算（端口关停 + 生产者关闭 + 设施释放，最坏约
+	// 60 秒）——全量负载下关停变慢属正常，固定小上限会把「慢而优雅」误杀成红
+	code := srv.WaitExit(t, 90*time.Second)
 	if code != 0 {
 		t.Fatalf("外部信号优雅关闭后退出码应为 0，实际 %d——日志尾部:\n%s", code, srv.LogTail(t))
 	}
@@ -119,7 +122,7 @@ func TestServerLifecycleConfigWarningsInAppLog(t *testing.T) {
 	srv := testhelper.SpawnServer(t, conf, "-mode=user")
 
 	probe := fmt.Sprintf("http://127.0.0.1:%d/readyz", port)
-	srv.WaitReady(t, probe, 20*time.Second)
+	srv.WaitReady(t, probe, 45*time.Second)
 	t.Logf("子进程日志留痕: %s", srv.LogPath)
 
 	// 环境标识拼错按生产形态处理：名单外 origin 不回写 ACAO
@@ -140,7 +143,8 @@ func TestServerLifecycleConfigWarningsInAppLog(t *testing.T) {
 	if err := srv.Cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("发送 SIGTERM 失败: %v", err)
 	}
-	if code := srv.WaitExit(t, 20*time.Second); code != 0 {
+	// 同上：事件等待 + 兜底上限盖过子进程完整关停预算，负载下慢关停不误杀
+	if code := srv.WaitExit(t, 90*time.Second); code != 0 {
 		t.Fatalf("外部信号优雅关闭后退出码应为 0，实际 %d——日志尾部:\n%s", code, srv.LogTail(t))
 	}
 
@@ -162,5 +166,40 @@ func TestServerLifecycleConfigWarningsInAppLog(t *testing.T) {
 		if srv.LogContains(t, absent) {
 			t.Errorf("配置告警 %q 不应再走标准错误流——子进程日志尾部:\n%s", absent, srv.LogTail(t))
 		}
+	}
+}
+
+// TestServerLifecycleModeHelpListsWorker `-h` 帮助文本的 `-mode` 须列出全部运行
+// 形态（含 worker）：-mode 是运行形态的唯一入口，部署编排据此传参，帮助里
+// 缺的形态等于部署者无从得知可用值。
+func TestServerLifecycleModeHelpListsWorker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("全量档专用（子进程端到端）")
+	}
+	// -h 在配置解析之前退出，配置路径不会被读取
+	srv := testhelper.SpawnServer(t, filepath.Join(t.TempDir(), "unused.toml"), "-h")
+	if code := srv.WaitExit(t, 15*time.Second); code != 0 {
+		t.Fatalf("-h 应以退出码 0 结束，实际 %d——日志尾部:\n%s", code, srv.LogTail(t))
+	}
+	if !srv.LogContains(t, "all, user, admin, openapi, cronjob/cron/job, consumer, worker, cmd/command") {
+		t.Fatalf("-mode 帮助文本应列出全部运行形态（含 worker）——日志尾部:\n%s", srv.LogTail(t))
+	}
+}
+
+// TestServerLifecycleWorkerModeAccepted `-mode=worker` 必须通过形态分发：以不
+// 存在的配置文件启动，进程应越过形态分发、失败在后续启动阶段（退出码 1），
+// 而不是报「mode err」退出——不依赖定时/消费基础设施即可验证形态被接受。
+func TestServerLifecycleWorkerModeAccepted(t *testing.T) {
+	if testing.Short() {
+		t.Skip("全量档专用（子进程端到端）")
+	}
+	noSuch := filepath.Join(t.TempDir(), "no-such.toml")
+	srv := testhelper.SpawnServer(t, noSuch, "-mode=worker")
+	code := srv.WaitExit(t, 15*time.Second)
+	if code != 1 {
+		t.Fatalf("坏配置应经 log.Fatalf 以退出码 1 终止，实际 %d——日志尾部:\n%s", code, srv.LogTail(t))
+	}
+	if srv.LogContains(t, "mode err") {
+		t.Fatalf("-mode=worker 应被接受，不应报形态错误——日志尾部:\n%s", srv.LogTail(t))
 	}
 }

@@ -249,6 +249,7 @@ secret = "go-quick-server-template"
     std_print = true
 
 [server]
+shutdown_timeout = 60
     [server.user]
     addr = "127.0.0.1:%d"
     host = ""

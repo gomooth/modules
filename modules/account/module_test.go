@@ -21,7 +21,9 @@ import (
 	"server-api/internal/registry"
 	"server-api/modules"
 	"server-api/modules/account"
+	"server-api/modules/account/adminapi"
 	accountmw "server-api/modules/account/internal/middleware"
+	"server-api/shared/facepath"
 )
 
 // TestModuleReleaseClosesHTTPCacheClients 模块停机释放须关闭并清空各端口的 HTTP
@@ -97,4 +99,20 @@ func TestOpenapiFaceMiddlewareRegistered(t *testing.T) {
 
 	factories := registry.PortMiddlewares(registry.PortOpenAPI)
 	require.NotEmpty(t, factories, "openapi 端口面级件工厂应在册（account 幂等件注册）")
+}
+
+// TestRegisterDeclaresAdminSelfServiceRoutes 挂载期登记验证：auth 域路由挂载
+// 即登记登出与本人改密为管理端本人自助路由（与路由定义同一表达式、挂载期
+// 求值；注册态清理防泄漏）。
+func TestRegisterDeclaresAdminSelfServiceRoutes(t *testing.T) {
+	t.Cleanup(registry.ResetForTest)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	adminapi.Register(r)
+
+	assert.ElementsMatch(t, []registry.SelfServiceRoute{
+		{Port: registry.PortAdmin, Method: http.MethodDelete, Path: facepath.Prefix("admin", "account") + "/auth/tokens"},
+		{Port: registry.PortAdmin, Method: http.MethodPut, Path: facepath.Prefix("admin", "account") + "/auth/passwords"},
+	}, registry.SelfServiceRoutes(registry.PortAdmin), "登出与本人改密登记为管理端自助路由")
 }

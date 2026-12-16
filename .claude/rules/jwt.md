@@ -49,7 +49,7 @@ tokenStr, err := tk.ToString(ctx)
 ```
 
 - 密钥来自 `global.Config().App.Secret`（生产环境必须改为强随机值）
-- **会话双窗口（滑动过期）**：`.WithExpiration(helper.SessionAbsoluteTTL)`（绝对上限，到期强制重登）+ `.WithIdleTTL(helper.SessionIdleTTL)`（空闲超时，受保护路由命中即顺延）——两端与 guard 接线配同值（常量在 `helper/jwt_option.go`，克隆者按安全策略调整后重启）
+- **会话双窗口（滑动过期）**：`.WithExpiration(helper.SessionAbsoluteTTL)`（绝对上限，到期强制重登）+ `.WithIdleTTL(helper.SessionIdleTTL)`（空闲超时，受保护路由命中即顺延）——两端与 guard 接线配同值（常量在 `helper/jwt_option.go`，项目按安全策略调整后重启）
 - 凭证头约定：请求侧经 **`Authorization: Bearer <token>`**（标准头，`jwt.AuthorizationValue` 构造）；登录 token 经**响应 body** 返回（`accessToken` 字段，OAuth token 端点惯例），响应侧不占用 Authorization（RFC 9110 定义其为请求头语义）；有状态会话续期走滑动顺延**零回发**（token 恒不变）
 
 ## 中间件（路由组挂载，见各面路由文件）
@@ -88,7 +88,7 @@ tk, err := jwt.ParseRefreshTokenLoose(in.RefreshToken, jwtOpt)
 
 ## 注销
 
-清理服务端 store（用端口对应的 store，Clean 只影响本端口会话；无状态形态下登出只吊销 refresh——已签发的 access 到期前仍可通过验签，残留窗口上限即 `[app].access_token_ttl` 加验签宽限（30 秒），需即时失效改用 stateful）：
+清理服务端 store（用端口对应的 store，Clean 只影响本端口会话；无状态形态下登出只吊销 refresh——已签发的 access 到期前仍可通过验签，残留窗口上限即 `[app].access_token_ttl` 加验签宽限（30 秒），需即时失效改用 stateful；管理端禁用/删除/移除 super 角色时另有软撤销通道：`helper.BlockAdminUser` 打短期封禁标记（TTL = access 寿命 + 验签宽限），无状态链 `blockedUserGuard` 命中即 401——依赖 Redis，未装配或瞬断按未封禁降级，只覆盖管理端会话；被降权用户在标记 TTL 内重新登录也会被同一标记挡在管理端外（标记按用户 id、不分新旧 token），属有意的安全取舍）：
 
 ```go
 if err := helper.AdminStatefulStore().Clean(ctx, owner.GetID()); err != nil { ... }

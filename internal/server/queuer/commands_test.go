@@ -212,7 +212,11 @@ func TestReplayListenerRealProducer(t *testing.T) {
 
 	require.NoError(t, runReplay(ctx, map[string]string{"target": "listeners", "id": strconv.FormatUint(id, 10)}))
 
-	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	// 校验客户端读配置库号（生产工厂遵守 [producer.redis].db，见 engines_test.go）
+	client := goredis.NewClient(&goredis.Options{
+		Addr: mr.Addr(),
+		DB:   config.Current().Producer.Redis.DB,
+	})
 	defer client.Close()
 	n, err := client.LLen(ctx, "queue:fl-real-replay").Result()
 	require.NoError(t, err)

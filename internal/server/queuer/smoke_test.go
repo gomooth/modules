@@ -38,7 +38,12 @@ func TestRedisPusherExample(t *testing.T) {
 
 	require.NoError(t, p.Produce(context.Background(), "smoke-redis-topic", []byte("smoke")))
 
-	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	// 校验客户端读配置库号：工厂遵守 [producer.redis].db（库号/密码遵守的专项
+	// 断言见 engines_test.go）
+	client := goredis.NewClient(&goredis.Options{
+		Addr: mr.Addr(),
+		DB:   config.Current().Producer.Redis.DB,
+	})
 	defer client.Close()
 	n, err := client.LLen(context.Background(), "queue:smoke-redis-topic").Result()
 	require.NoError(t, err)

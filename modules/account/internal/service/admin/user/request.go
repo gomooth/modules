@@ -1,6 +1,7 @@
 package user
 
 import (
+	"net/mail"
 	"net/url"
 	"strings"
 
@@ -8,18 +9,21 @@ import (
 	"github.com/gomooth/xerror"
 
 	"server-api/modules/account/internal/attr"
+	moecode "server-api/modules/account/internal/ecode"
 )
 
 type PaginateRequest struct {
 	httmodel.SearchRequest
 
 	Account string `form:"account"`
+	Keyword string `form:"keyword"` // 账号/昵称/邮箱 三列模糊
 }
 
 type CreateRequest struct {
 	Account   string  `json:"account"`
 	Nickname  string  `json:"nickname"`
 	AvatarURL string  `json:"avatarUrl"`
+	Email     string  `json:"email"`
 	Password  string  `json:"password"`
 	Genres    []uint8 `json:"genres"`
 }
@@ -40,13 +44,18 @@ func (in *CreateRequest) Validate() error {
 		return err
 	}
 
-	return validateAvatarURL(in.AvatarURL)
+	if err := validateAvatarURL(in.AvatarURL); err != nil {
+		return err
+	}
+
+	return validateEmail(in.Email)
 }
 
 type ModifyRequest struct {
 	Account   string  `json:"account"`
 	Nickname  string  `json:"nickname"`
 	AvatarURL string  `json:"avatarUrl"`
+	Email     *string `json:"email"` // nil=不改、""=清空、非空=覆盖
 	Password  string  `json:"password"`
 	Genres    []uint8 `json:"genres"`
 	State     int8    `json:"state"`
@@ -73,7 +82,15 @@ func (in *ModifyRequest) Validate() error {
 		return err
 	}
 
-	return validateAvatarURL(in.AvatarURL)
+	if err := validateAvatarURL(in.AvatarURL); err != nil {
+		return err
+	}
+
+	if in.Email != nil {
+		return validateEmail(*in.Email)
+	}
+
+	return nil
 }
 
 // validateGenres 角色值域校验：每个值都须是已定义的角色——枚举外的值入库后
@@ -115,4 +132,27 @@ func validateAvatarURL(raw string) error {
 	}
 
 	return xerror.New("头像地址不合法")
+}
+
+// maxEmailLength 与 users.email 列宽（size:255）同口径。
+const maxEmailLength = 255
+
+// validateEmail 可选邮箱校验：空串放行（未填写/清空语义）；超长或格式非法
+// 拒绝。mail.ParseAddress 接受带显示名（Tom <a@b.com>）与首尾空白的形态
+// ——解析出的 addr.Address 与原串全等才算裸地址，不一致即拒绝。
+func validateEmail(email string) error {
+	if len(email) == 0 {
+		return nil
+	}
+
+	if len(email) > maxEmailLength {
+		return xerror.NewXCode(moecode.UserEmailInvalid)
+	}
+
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return xerror.NewXCode(moecode.UserEmailInvalid)
+	}
+
+	return nil
 }

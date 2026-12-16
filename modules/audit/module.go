@@ -10,9 +10,12 @@ import (
 
 	"server-api/internal/config"
 	"server-api/internal/global"
+	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
 	"server-api/modules/audit/adminapi"
+	"server-api/modules/audit/consumer"
 	"server-api/modules/audit/internal/middleware"
+	sharedevents "server-api/shared/events"
 )
 
 // module 模块生命周期协议实现（私有；装配清单经 Module 消费其两个相位）。
@@ -42,6 +45,14 @@ func (m *module) Register() {
 	// NOTE: 新面登记加在此处之前
 	// NOTE: 新任务登记加在此处之前
 	// NOTE: 新命令登记加在此处之前
+	// 消费者：领域审计事件落库（各模块 service 经 shared/audit.Emit 发出；登记
+	// 声明 redis 引擎，运行期由 [consumer].engine 过滤接线，业务处理在面 consumer/）
+	registry.RegisterConsumer(registry.Consumer{
+		Engine: "redis",
+		Topic:  sharedevents.TopicAuditDomain,
+		Handle: mqhelper.BridgeHandler(consumer.DomainAuditHandler),
+	})
+
 	// NOTE: 新消费者登记加在此处之前
 
 	registerMigration()

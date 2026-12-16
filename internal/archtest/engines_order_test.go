@@ -33,15 +33,29 @@ func TestIsolationRegistrySingleAuthority(t *testing.T) {
 	}
 	require.NotEmpty(t, registered)
 
-	// b) cmd -mode 值域（源文本对拍——flag 描述即值域权威声明）
+	// b) cmd -mode 值域（源文本对拍——flag 描述即值域权威声明）。装配 switch 不写
+	//    形态名字面值，经 registry.Mode* 常量引用（与钩子作用域映射共用同一组
+	//    常量）：登记端口 → 形态常量名，常量值由 registry 包的用例钉死。
 	mainSrc, err := os.ReadFile(filepath.Join(root, "cmd", "server", "main.go"))
 	require.NoError(t, err)
+	modeConstOfPort := map[string]string{
+		"user": "ModeUser", "admin": "ModeAdmin", "openapi": "ModeOpenAPI",
+	}
 	portsInMode := map[string]bool{}
 	for _, p := range config.IsolationPorts() {
-		require.Contains(t, string(mainSrc), "case \""+p+"\"",
-			"-mode 值域应覆盖登记端口 %s（三向对拍：cmd/server/main.go）", p)
+		name, ok := modeConstOfPort[p]
+		require.True(t, ok, "登记端口 %s 须有对应的运行形态常量 registry.Mode*（新增端口须同步 registry 常量与本对拍表）", p)
+		require.Contains(t, string(mainSrc), "case registry."+name,
+			"-mode 值域应覆盖登记端口 %s（三向对拍：cmd/server/main.go 的装配 switch 应有 case registry.%s）", p, name)
 		portsInMode[p] = true
 	}
+
+	// c) Param.Mode 透传（形态作用域启动钩子的真实入口接线）：main.go 构造
+	// bootstrap.Param 必须把 -mode 原值带入 Mode 字段——缺失则 runScopedBootHooks
+	// 恒收空串、形态作用域钩子在真实入口静默全跳（bootstrap 层测试直传 Mode
+	// 抓不到这条装配断线）。
+	require.Regexp(t, `(?m)Mode:\s+flagMode,`, string(mainSrc),
+		"main.go 装配 bootstrap.Param 须透传 Mode: flagMode（形态作用域启动钩子的真实入口接线）")
 
 	// c) 端口包存在性（internal/server/<p>port）
 	for p := range registered {

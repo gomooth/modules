@@ -26,7 +26,7 @@
 │   │   ├── seed.go          # 管理员种子（经 registry.BootHook 挂载）
 │   │   ├── migrate.go       # 模块迁移闭包（RegisterMigration 登记，模型即 DDL 权威）
 │   │   └── module.go       # (m *module) Register()：三面路由 + 迁移/启动钩子；Release() 配对释放；var Module 出口
-│   ├── audit/               # 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载）
+│   ├── audit/               # 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载；consumer/ 领域审计事件落库，topic 契约在 shared/events）
 │   ├── system/              # 系统域（开放能力族：openapi times / adminapi versions；无表纯查询，无码零词条）
 │   ├── example/             # 示例模块（脚手架范本：job/command/三引擎消费者/facade 示范）
 │   └── modules.go           # fwmod.IModule（framework/module 包）切片循环装配，Register + Release 双向闭环（mooth 独占维护，无人手工编辑）
@@ -35,7 +35,7 @@
 │   ├── config/              # TOML 解析 + atomic 热重载（Swap/Current）
 │   ├── database/            # RWMutex 连接注册表 + 统一迁移入口（AutoMigrateWithComment）
 │   ├── httpserver/          # 端口共用：Setup 中间件链 / Runner 生命周期壳 / 错误上报
-│   ├── logger/ registry/ mqhelper/ archtest/
+│   ├── logger/ registry/ mqhelper/ secrets/ archtest/
 │   ├── store/               # 平台持久化 store 子树（gorm 不出平台层）
 │   │   ├── failedstore/     # 失败任务/消费落库（job 失败记录）
 │   │   └── langstore/       # 语言包持久化（langs 表）
@@ -89,7 +89,9 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 > account guard 链尾、读侧 audit 采集中间件），单侧持有即成 Go import 环
 > （account 根包 import helper 装配 guard、audit 面又需 account facade 取
 > guard）。**双向消费的跨模块数据契约归 shared 中立地；单向对外暴露才走
-> facade 根包**。
+> facade 根包**。领域审计事件沿同一落位：发送方是各业务模块（shared/audit.Emit）、
+> 消费方是 audit 模块消费者，topic 名经 shared/events 中立契约包约定——双方只
+> 向下依赖本包，互不 import。
 
 ### 2. 聚合判据：共享抽象才聚合，共享依赖不聚合
 
@@ -117,7 +119,7 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 
 - 根 `internal/` 下出现 ≥2 个同类前缀包即分子树（先例：`failedstore` +
   `langstore` → `internal/store/`）。
-- **模板仓现在做，业务仓等触发**：克隆者第一眼看到的应是最终形态；
+- **平台层先行，业务项目按触发线跟进**：使用方第一眼看到的应是最终形态；
 - 模块自有持久化放 `modules/<m>/internal`——模块数量增长不推高
   `internal/store` 膨胀（平台 store 只收跨领域真正的平台件）。
 
@@ -147,6 +149,12 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 开放面限流为零模块依赖形态：实现在 `internal/server/openapiport/middleware.go`、随端口 setupEngine
 装配（Redis 未启用降级直通）；签名/鉴权件仍属 account（域 router 挂载，跨模块经 facade 出口——
 域内聚布局见 modules/account 模块 README）。
+
+守卫链相关另有两个非中间件的 registry 契约位，均为「注入即接管、卸载自动回退」：
+`RegisterAdminRoleHook` 管理端默认角色钩子（角色模块 Register 相位注入，`IsSuper` 必填、
+其余三函数可选，单值注入后登记覆盖——account 的自动建号/超管判定未登记时走出厂默认）；
+`RegisterSelfServiceRoute` 本人自助路由登记（登出、改密等，按端口 + method + 路由模板
+精确登记，供授权模块的角色校验件精确放行）。
 
 ## 启动流程
 

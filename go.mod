@@ -16,7 +16,7 @@ require (
 	github.com/gomooth/locker v0.2.2
 	github.com/gomooth/mq v0.9.2
 	github.com/gomooth/mq-redis v0.9.2
-	github.com/gomooth/pkg v0.15.1
+	github.com/gomooth/pkg v0.15.2
 	github.com/gomooth/utils v0.3.1
 	github.com/gomooth/xerror v0.2.0
 	github.com/prometheus/client_golang v1.24.1

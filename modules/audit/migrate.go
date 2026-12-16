@@ -33,7 +33,8 @@ func migrate(ctx context.Context) error {
 	}
 
 	tables := map[any]string{
-		&model.AuditLog{}: "管理端操作审计日志",
+		&model.AuditLog{}:       "管理端操作审计日志",
+		&model.DomainAuditLog{}: "领域审计日志",
 		// NOTE: 新表在此登记（模型声明在 internal/model 后追加）
 	}
 	for table, comment := range tables {
