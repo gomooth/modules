@@ -82,3 +82,11 @@ func (f *facade) RolesOfUser(ctx context.Context, userID int64) ([]RoleBrief, er
 func RegisterMenuResolver(r core.MenuResolver) {
 	core.SetMenuResolver(r)
 }
+
+// RegisterTitleResolver 宿主登记权限点标题解析器（可多个，按登记序首个命中）：
+// 同步建行与既有行标题回填共用；入参为（HTTP 方法, 注册形态 path），返回显示
+// 标题与是否命中。标题表属宿主，市场不内置（缺省标题恒为「METHOD PATH」
+// 语言中立形态；手工定制过的标题绝不覆盖）。
+func RegisterTitleResolver(r core.TitleResolver) {
+	core.AddTitleResolver(r)
+}

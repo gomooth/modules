@@ -244,6 +244,91 @@ func TestSyncPermissionsLockOccupied(t *testing.T) {
 	assert.ErrorIs(t, err, ErrSyncOccupied, "锁被他持应报错退出")
 }
 
+// TestSyncTitleResolver 标题解析器：未注入时新建行标题保持出厂形态
+// 「METHOD 注册形态path」；注入后新建行用解析标题、既有行仍为出厂形态时回填
+// 并计入 Updated；手改过的标题不覆盖；选项覆盖优先于包级登记。
+func TestSyncTitleResolver(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Permission{}))
+
+	cleanup := func() {
+		db.Exec("DELETE FROM permissions WHERE path IN ('/admin/x', '/admin/y', '/admin/z')")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	t.Cleanup(resetTitleResolvers)
+
+	permByPath := func(path string) model.Permission {
+		var p model.Permission
+		require.NoError(t, db.Where("path = ?", path).First(&p).Error)
+		return p
+	}
+
+	// 未注入：新建行标题 = 出厂形态
+	_, err := SyncPermissions(ctx, func(r *gin.Engine) {
+		r.GET("/admin/x", func(c *gin.Context) {})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "GET /admin/x", permByPath("/admin/x").Title, "未注入解析器应保持出厂形态标题")
+
+	// 注入（包级登记）：既有行仍为出厂形态 → 回填并计入 Updated
+	AddTitleResolver(func(method, path string) (string, bool) {
+		switch path {
+		case "/admin/x":
+			return "标题甲", true
+		case "/admin/y", "/admin/z":
+			return "标题乙", true
+		}
+		return "", false
+	})
+	stats, err := SyncPermissions(ctx, func(r *gin.Engine) {
+		r.GET("/admin/x", func(c *gin.Context) {})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated, "出厂形态标题应被回填并计入 Updated")
+	assert.Equal(t, "标题甲", permByPath("/admin/x").Title)
+
+	// 手改过的标题不覆盖
+	require.NoError(t, db.Model(&model.Permission{}).Where("path = ?", "/admin/x").Update("title", "手改名").Error)
+	stats, err = SyncPermissions(ctx, func(r *gin.Engine) {
+		r.GET("/admin/x", func(c *gin.Context) {})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, stats.Updated, "手改标题不得覆盖")
+	assert.Equal(t, "手改名", permByPath("/admin/x").Title)
+
+	// 选项覆盖优先于包级登记：登记解析器命中 /admin/y，选项解析器恒不命中
+	// → 新建行仍走出厂形态（用例内覆盖生效）
+	stats, err = SyncPermissions(ctx, func(r *gin.Engine) {
+		r.GET("/admin/x", func(c *gin.Context) {})
+		r.GET("/admin/y", func(c *gin.Context) {})
+	}, WithTitleResolver(func(string, string) (string, bool) { return "", false }))
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Created, "新路由增量 1")
+	assert.Equal(t, "GET /admin/y", permByPath("/admin/y").Title, "选项覆盖应优先于包级登记")
+
+	// 未传选项：登记值生效——新行用解析标题、既有出厂形态行回填、手改名不动
+	stats, err = SyncPermissions(ctx, func(r *gin.Engine) {
+		r.GET("/admin/x", func(c *gin.Context) {})
+		r.GET("/admin/y", func(c *gin.Context) {})
+		r.GET("/admin/z", func(c *gin.Context) {})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Created, "新路由增量 1")
+	assert.Equal(t, "标题乙", permByPath("/admin/z").Title, "未传选项应取登记解析标题")
+	assert.Equal(t, 1, stats.Updated, "出厂形态行应回填且手改名行不计入")
+	assert.Equal(t, "标题乙", permByPath("/admin/y").Title)
+	assert.Equal(t, "手改名", permByPath("/admin/x").Title)
+}
+
+// resetTitleResolvers 测试复位包级标题解析器登记（仅测试调用；清空登记序）。
+func resetTitleResolvers() {
+	titleResolverMu.Lock()
+	defer titleResolverMu.Unlock()
+	titleResolvers = nil
+}
+
 // errLockUnreachable 锁桩返回的基础设施故障。
 var errLockUnreachable = errors.New("locker unreachable")
 

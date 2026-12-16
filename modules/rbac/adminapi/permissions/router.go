@@ -12,7 +12,11 @@ func Register(router gin.IRouter) {
 	{
 		ra.GET("", api.Paginate)
 
+		ra.POST("/sync", api.Sync)
+
 		ra.GET("/:id", api.Detail)
+
+		ra.PUT("/:id", api.Modify)
 
 	}
 }

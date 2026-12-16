@@ -29,20 +29,64 @@ var procSyncMu sync.Mutex
 // syncLockerFn 同步互斥锁实例注入缝（缺省 global.Locker；测试注入桩）。
 var syncLockerFn = global.Locker
 
+// SetSyncLockerForTest 注入同步互斥锁工厂桩（测试专用：跨包用例驱动锁被他持
+// 语义；nil 恢复缺省 global.Locker。生产禁止调用）。
+func SetSyncLockerForTest(fn func() (locker.ILocker, error)) {
+	if fn == nil {
+		syncLockerFn = global.Locker
+		return
+	}
+	syncLockerFn = fn
+}
+
 // newPermDAO 权限点 DAO 注入缝（缺省 dao.NewPermission；测试注入桩）。
 var newPermDAO = dao.NewPermission
 
 // SyncStats 同步命令统计。
 type SyncStats struct {
 	Created       int   // 新建权限点数
-	Exists        int   // 既有命中数（不动）
+	Updated       int   // 标题回填数（出厂形态标题被解析器刷新的既有行数）
+	Exists        int   // 既有命中数（标题仍为出厂形态时可能被回填）
 	Merged        int64 // 存量重复权限点收敛行数
 	MovedBindings int64 // 收敛时迁移到保留行的角色绑定与用户直授数
 }
 
+// TitleResolver 权限点标题解析器：入参为（HTTP 方法, 注册形态 path），返回
+// 显示标题与是否命中；登记多个时按登记序首个命中（标题表属宿主，市场不内置
+// ——缺省标题恒为出厂形态「METHOD PATH」，语言中立）。
+type TitleResolver func(method, path string) (title string, ok bool)
+
+// 包级登记的标题解析器（根包 RegisterTitleResolver 调用位；SyncPermissions
+// 未传对应选项时按登记序首个命中）。登记发生在装配期、读取在同步期，
+// 互斥保读写隔离。
+var (
+	titleResolverMu sync.RWMutex
+	titleResolvers  []TitleResolver
+)
+
+// AddTitleResolver 追加登记包级标题解析器（按登记序首个命中）。
+func AddTitleResolver(r TitleResolver) {
+	titleResolverMu.Lock()
+	defer titleResolverMu.Unlock()
+	titleResolvers = append(titleResolvers, r)
+}
+
+// registeredTitleResolver 登记序首个命中的标题（无命中返回空串）。
+func registeredTitleResolver(method, path string) (string, bool) {
+	titleResolverMu.RLock()
+	defer titleResolverMu.RUnlock()
+	for _, r := range titleResolvers {
+		if title, ok := r(method, path); ok && title != "" {
+			return title, true
+		}
+	}
+	return "", false
+}
+
 // syncOptions 同步选项（With 系列注入；未传的字段取包级登记值）。
 type syncOptions struct {
-	menuResolver MenuResolver
+	menuResolver  MenuResolver
+	titleResolver TitleResolver
 }
 
 // SyncOption 同步选项注入（用例内覆盖包级登记值）。
@@ -53,12 +97,35 @@ func WithMenuResolver(r MenuResolver) SyncOption {
 	return func(o *syncOptions) { o.menuResolver = r }
 }
 
+// WithTitleResolver 覆盖标题解析器（未传时取 AddTitleResolver 登记值——
+// 登记序首个命中）。
+func WithTitleResolver(r TitleResolver) SyncOption {
+	return func(o *syncOptions) { o.titleResolver = r }
+}
+
+// defaultTitle 出厂标题形态（语言中立缺省：「METHOD 注册形态path」）。
+func defaultTitle(method, path string) string {
+	return fmt.Sprintf("%s %s", method, path)
+}
+
+// resolveTitle 同步标题解析：解析器注入且命中用解析标题，否则出厂形态。
+func resolveTitle(r TitleResolver, method, path string) string {
+	if r != nil {
+		if title, ok := r(method, path); ok && title != "" {
+			return title
+		}
+	}
+	return defaultTitle(method, path)
+}
+
 // SyncPermissions 路由权限点同步（命令 rbac:sync-permissions 的实现体）：
 // 以 scratch gin 引擎挂载全部管理端路由（调用方传挂载闭包），遍历路由表
 // 的（method, 注册形态 path）对 permissions 表做增量 upsert——
 //   - 不存在 → 建（type=API、state=1、title=method+path 缺省；注入了归属
-//     解析器时按解析结果写入 menu_id，命中不到菜单行静默落 NULL）
-//   - 已存在 → 不动（含手工定制 title/启停）
+//     解析器时按解析结果写入 menu_id，命中不到菜单行静默落 NULL；注入了
+//     标题解析器且命中时用解析标题）
+//   - 已存在 → 不动（含手工定制 title/启停）；仅当标题仍为出厂形态且标题
+//     解析器命中时回填（统计 Updated——手工定制绝不覆盖）
 //   - 路由消失 → 既有权限点保留（绑定侧自决清理）
 //
 // 同步开始前对存量重复权限点做收敛（同 (method, path, type) 保留最小 id，
@@ -74,6 +141,10 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncO
 	resolver := options.menuResolver
 	if resolver == nil {
 		resolver = registeredMenuResolver()
+	}
+	titleResolver := options.titleResolver
+	if titleResolver == nil {
+		titleResolver = registeredTitleResolver
 	}
 
 	release, err := acquireSyncLock(ctx)
@@ -116,12 +187,23 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncO
 		}
 		if existing != nil {
 			stats.Exists++
+			// 标题回填：仅出厂形态标题可被解析器刷新（手工定制与既有解析
+			// 结果绝不覆盖——管理员改名是权威）
+			if existing.Title == defaultTitle(r.Method, r.Path) {
+				title, ok := titleResolver(r.Method, r.Path)
+				if ok && title != "" && title != existing.Title {
+					if err := permDAO.Update(ctx, existing.ID, &model.Permission{Title: title}, "title"); err != nil {
+						return stats, err
+					}
+					stats.Updated++
+				}
+			}
 			continue
 		}
 
 		if err := permDAO.Create(ctx, &model.Permission{
 			Type:   attr.PermissionTypeAPI,
-			Title:  fmt.Sprintf("%s %s", r.Method, r.Path),
+			Title:  resolveTitle(titleResolver, r.Method, r.Path),
 			Method: r.Method,
 			Path:   r.Path,
 			State:  1,

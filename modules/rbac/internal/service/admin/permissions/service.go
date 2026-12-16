@@ -2,6 +2,8 @@ package permissions
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
@@ -15,12 +17,16 @@ import (
 	"server-api/modules/rbac/internal/model"
 )
 
-// Service 权限点查询能力包（sync 命令生成的权限点经此列表/详情——L1
+// Service 权限点查询能力包（sync 命令生成的权限点经此列表/详情/编辑——L1
 // 不提供手工建点，sync 是唯一生成源）。
 type Service struct{}
 
 // Paginate 权限点分页列表。
 func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity, uint, error) {
+	if err := in.Validate(); err != nil {
+		return nil, 0, err
+	}
+
 	f := filter.Permission{
 		Method:   in.FilterMethod,
 		PathLike: in.FilterPathLike,
@@ -59,12 +65,36 @@ func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
 	return toEntity(record), nil
 }
 
-// Modify 修改权限点归属菜单（menuId 三态：省略/null 不改；0 钉为未归属；
-// >0 归属，菜单须存在）。页面入口权限点的归属随页面不可改——携带 menuId
-// 一律拒绝且入口锁定判定先于菜单存在性；写后失效权限集缓存。
+// Sync 路由权限点同步（解析器取包级登记值；同步互斥被另一实例持有时报
+// 101016）。
+func (s *Service) Sync(ctx context.Context) (*SyncResult, error) {
+	stats, err := core.SyncPermissions(ctx, core.MountAdminRoutes)
+	if err != nil {
+		if errors.Is(err, core.ErrSyncOccupied) {
+			return nil, xerror.NewXCode(ecode.SyncOccupied)
+		}
+		return nil, err
+	}
+	return &SyncResult{
+		Created:       stats.Created,
+		Updated:       stats.Updated,
+		Exists:        stats.Exists,
+		Merged:        stats.Merged,
+		MovedBindings: stats.MovedBindings,
+	}, nil
+}
+
+// Modify 修改权限点：名称与启停（全量替换）+ 归属菜单（menuId 三态：省略/null
+// 不改；0 钉为未归属；>0 归属，菜单须存在）。名称去首尾空白后落库。页面入口
+// 权限点的归属随页面不可改——携带 menuId 一律拒绝且入口锁定判定先于菜单
+// 存在性、先于一切写（拒绝零写）；写后失效权限集缓存。
 func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionRequest) (*entity, error) {
-	menuDAO := dao.NewMenu()
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
+
 	if in.MenuID != nil {
+		menuDAO := dao.NewMenu()
 		entryCnt, err := menuDAO.CountByPermissionID(ctx, id)
 		if err != nil {
 			return nil, err
@@ -80,13 +110,18 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionReque
 				return nil, err
 			}
 		}
-		if err := dao.NewPermission().SetMenuID(ctx, id, *in.MenuID); err != nil {
-			return nil, err
-		}
-		if err := core.InvalidatePermSet(ctx); err != nil {
-			return nil, err
-		}
 	}
+
+	// 名称/启停与归属菜单单事务写入（任一写失败整体回滚——停用落库后归属写
+	// 失败不得半途返回：缓存失效被跳过时停用权限点按缓存继续授权至 TTL 到期）；
+	// 名称以去首尾空白后的值落库
+	if err := dao.NewPermission().Modify(ctx, id, strings.TrimSpace(in.Title), in.State, in.MenuID); err != nil {
+		return nil, err
+	}
+	if err := core.InvalidatePermSet(ctx); err != nil {
+		return nil, err
+	}
+
 	record, err := dao.NewPermission().First(ctx, id)
 	if err != nil {
 		return nil, err

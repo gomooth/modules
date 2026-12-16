@@ -30,9 +30,9 @@ type IPermission interface {
 	// ListByAPIPoints 按 (method, path) 集取归属未解析（menu_id IS NULL）的
 	// API 权限点行（启动补解析数据源；空集返回空）。
 	ListByAPIPoints(ctx context.Context, points [][2]string) ([]model.Permission, error)
-	// SetMenuID 设置归属菜单（0=钉为未归属；编辑路径——入口锁与菜单存在性
-	// 由调用方判定）。
-	SetMenuID(ctx context.Context, id, menuID uint) error
+	// Modify 名称/启停与归属菜单单事务写入（menuID 为 nil 不动归属；0=钉为
+	// 未归属；>0 归属——入口锁与菜单存在性由调用方判定）。
+	Modify(ctx context.Context, id uint, title string, state int8, menuID *uint) error
 	// UpdateMenuIDIfNull 仅当归属仍为 NULL 时回填（启动补解析——非空值绝不
 	// 动，并发补解析/编辑互不覆盖）。返回是否有行被更新。
 	UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (bool, error)
@@ -322,17 +322,6 @@ func (u *permission) ListByAPIPoints(ctx context.Context, points [][2]string) ([
 	return perms, nil
 }
 
-// SetMenuID 设置权限点归属菜单（0=钉为未归属）。
-func (u *permission) SetMenuID(ctx context.Context, id, menuID uint) error {
-	if err := u.db.WithContext(ctx).
-		Model(&model.Permission{}).
-		Where("id = ?", id).
-		Update("menu_id", menuID).Error; err != nil {
-		return wrapDBErr(err)
-	}
-	return nil
-}
-
 // UpdateMenuIDIfNull 仅当归属仍为 NULL 时回填，返回是否有行被更新。
 func (u *permission) UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (bool, error) {
 	res := u.db.WithContext(ctx).
@@ -343,4 +332,44 @@ func (u *permission) UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (b
 		return false, wrapDBErr(res.Error)
 	}
 	return res.RowsAffected > 0, nil
+}
+
+// permWriteFaultHook 权限点写的故障注入缝，仅测试设置：每次写执行前先咨询它
+// （step=写名目），返回非 nil 即视为该写失败——用于验证同事务内先行写入随
+// 事务回滚。生产代码不得设置。
+var permWriteFaultHook func(step string) error
+
+// 权限点写名目（故障注入缝的 step 标识）。
+const writePermMenuID = "permission_menu_id" // 归属菜单写
+
+// injectWriteFault 写前置的注入检查。
+func injectWriteFault(step string) error {
+	if permWriteFaultHook == nil {
+		return nil
+	}
+	return permWriteFaultHook(step)
+}
+
+// Modify 名称/启停与归属菜单单事务写入（menuID 为 nil 不动归属）：任一写失败
+// 整体回滚——名称/启停落库后归属写失败若半途返回，刚停用的权限点会按缓存继续
+// 授权至 TTL 到期，且该路径上的缓存失效调用被跳过。
+func (u *permission) Modify(ctx context.Context, id uint, title string, state int8, menuID *uint) error {
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 名称与启停（显式列更新零值可写——state 落 0 合法）
+		if err := u.dao.WithTx(tx).Update(ctx, id, &model.Permission{Title: title, State: state}, "title", "state"); err != nil {
+			return wrapDBErr(err)
+		}
+		if menuID == nil {
+			return nil
+		}
+		if err := injectWriteFault(writePermMenuID); err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Permission{}).
+			Where("id = ?", id).
+			Update("menu_id", *menuID).Error; err != nil {
+			return wrapDBErr(err)
+		}
+		return nil
+	})
 }

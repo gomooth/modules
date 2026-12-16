@@ -27,13 +27,14 @@ func routeTable(t *testing.T, register func(*gin.Engine)) map[string][]string {
 }
 
 // TestAdminAPIRouteTable rbac 管理面路由表（角色
-// CRUD+角色授权合并读写/用户-角色全量替换/用户直授权限+profile+权限点列表）。
+// CRUD+角色授权合并读写/用户-角色全量替换/用户直授权限+profile+权限点列表/同步/编辑）。
 func TestAdminAPIRouteTable(t *testing.T) {
 	assert.Equal(t, map[string][]string{
 		"/admin/rbac/ping":                            {"GET"},
 		"/admin/rbac/profile":                         {"GET"},
 		"/admin/rbac/permissions":                     {"GET"},
-		"/admin/rbac/permissions/:id":                 {"GET"},
+		"/admin/rbac/permissions/:id":                 {"GET", "PUT"},
+		"/admin/rbac/permissions/sync":                {"POST"},
 		"/admin/rbac/roles":                           {"GET", "POST"},
 		"/admin/rbac/roles/:id":                       {"DELETE", "GET", "PUT"},
 		"/admin/rbac/roles/:id/authorization":         {"GET", "PUT"},

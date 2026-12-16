@@ -113,7 +113,7 @@ func (m *module) Register() {
 				return err
 			}
 			slog.InfoContext(ctx, "rbac: permissions synced",
-				"created", stats.Created, "exists", stats.Exists,
+				"created", stats.Created, "updated", stats.Updated, "exists", stats.Exists,
 				"merged", stats.Merged, "moved_bindings", stats.MovedBindings)
 			return nil
 		},

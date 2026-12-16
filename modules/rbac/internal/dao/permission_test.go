@@ -2,6 +2,7 @@ package dao
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -195,4 +196,59 @@ func TestConvergeSkipsNonAPIPoints(t *testing.T) {
 		Where("role_id = ? AND permission_id = ? AND deleted_at IS NULL", roleB.ID, menuY.ID).
 		Count(&roleBBind).Error)
 	assert.Equal(t, int64(1), roleBBind, "角色绑定不得被改指到别的权限点")
+}
+
+// TestPermissionModifyRollsBackOnMenuWriteFailure 名称/启停与归属菜单单事务写入：
+// 归属写失败时先行的名称/启停写随事务回滚——半途落库会让刚停用的权限点按缓存
+// 继续授权至 TTL 到期，且该路径上的缓存失效调用被跳过；不携带归属时只写名称/
+// 启停、归属现值不动。故障经包级注入缝模拟（仅测试设置）。
+func TestPermissionModifyRollsBackOnMenuWriteFailure(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(DBName())
+	require.NoError(t, db.AutoMigrate(&model.Permission{}, &model.Menu{}))
+
+	cleanup := func() {
+		db.Exec("DELETE FROM menus WHERE path LIKE '/perm-modify-dao%'")
+		db.Exec("DELETE FROM permissions WHERE path LIKE '/perm-modify-dao/%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	menu := &model.Menu{Title: "perm-modify-dao-m", Type: attr.MenuTypePage, Path: "/perm-modify-dao-m", Sort: 1, State: 1}
+	require.NoError(t, NewMenu().Create(ctx, menu))
+	p := &model.Permission{Type: attr.PermissionTypeAPI, Title: "perm-modify-dao-origin", Method: "GET", Path: "/perm-modify-dao/p", State: 1}
+	require.NoError(t, NewPermission().Create(ctx, p))
+
+	// 归属写注入失败：名称与启停（停用）同事务回滚
+	permWriteFaultHook = func(step string) error {
+		if step == writePermMenuID {
+			return errors.New("injected: menu_id write failed")
+		}
+		return nil
+	}
+	err := NewPermission().Modify(ctx, p.ID, "perm-modify-dao-renamed", 0, &menu.ID)
+	permWriteFaultHook = nil
+	require.Error(t, err, "归属写失败须上抛")
+
+	var row model.Permission
+	require.NoError(t, db.Where("id = ?", p.ID).First(&row).Error)
+	assert.Equal(t, "perm-modify-dao-origin", row.Title, "名称写随事务回滚")
+	assert.Equal(t, int8(1), row.State, "停用写随事务回滚——不得按缓存继续授权")
+	assert.Nil(t, row.MenuID, "归属未落")
+
+	// 无故障：两写同落
+	require.NoError(t, NewPermission().Modify(ctx, p.ID, "perm-modify-dao-renamed", 0, &menu.ID))
+	require.NoError(t, db.Where("id = ?", p.ID).First(&row).Error)
+	assert.Equal(t, "perm-modify-dao-renamed", row.Title)
+	assert.Equal(t, int8(0), row.State)
+	require.NotNil(t, row.MenuID)
+	assert.Equal(t, menu.ID, *row.MenuID)
+
+	// 不携带归属：只写名称/启停，归属现值不动
+	require.NoError(t, NewPermission().Modify(ctx, p.ID, "perm-modify-dao-again", 1, nil))
+	require.NoError(t, db.Where("id = ?", p.ID).First(&row).Error)
+	assert.Equal(t, "perm-modify-dao-again", row.Title)
+	assert.Equal(t, int8(1), row.State)
+	require.NotNil(t, row.MenuID)
+	assert.Equal(t, menu.ID, *row.MenuID, "不携带归属时现值不动")
 }
