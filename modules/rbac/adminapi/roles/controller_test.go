@@ -82,3 +82,36 @@ func TestReplaceUserRolesWithoutUserUnauthorized(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
 	assert.Equal(t, xcode.Unauthorized.Code(), res.Code)
 }
+
+// TestReplaceUserPermissionsRequestValidate 直授请求校验：权限点 id 必须为正。
+func TestReplaceUserPermissionsRequestValidate(t *testing.T) {
+	in := &svc.ReplaceUserPermissionsRequest{PermissionIDs: []uint{1, 0}}
+	err := in.Validate()
+	assert.Error(t, err, "含零值权限点 id 应拒绝")
+	assert.True(t, xerror.IsErrorCode(err, xcode.RequestParamError.Code()), "应返回请求参数错误，got %v", err)
+
+	ok := &svc.ReplaceUserPermissionsRequest{PermissionIDs: []uint{1, 2}}
+	assert.NoError(t, ok.Validate())
+	assert.NoError(t, (&svc.ReplaceUserPermissionsRequest{}).Validate(), "空列表=清空直授，放行")
+}
+
+// TestReplaceUserPermissionsWithoutUserUnauthorized 无登录用户拒绝 401：操作者
+// 身份取自请求上下文，缺失即拒、不进入授权判定。
+func TestReplaceUserPermissionsWithoutUserUnauthorized(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "userID", Value: "812"}}
+	c.Request = httptest.NewRequest(http.MethodPut, "/admin/rbac/roles/users/812/permissions",
+		strings.NewReader(`{"permissionIds":[1]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	new(Controller).ReplaceUserPermissions(c)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "body: %s", w.Body.String())
+	var res struct {
+		Code int `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+	assert.Equal(t, xcode.Unauthorized.Code(), res.Code)
+}

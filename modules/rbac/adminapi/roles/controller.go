@@ -245,6 +245,73 @@ func (c *Controller) ReplaceUserRoles(ctx *gin.Context) {
 	rru.WithMessage("替换成功")
 }
 
+// UserPermissions 用户直授权限点列表（仅直授集，不含经角色获得的权限点；
+// 与角色授权取并集参与授权）。
+func (c *Controller) UserPermissions(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	userID := valutil.Int(ctx.Param("userID"))
+	if userID <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	if err := ensureUserExists(ctx.Request.Context(), int64(userID)); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	list, err := new(svc.Service).UserPermissions(ctx.Request.Context(), uint(userID))
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Retrieve(list)
+}
+
+// ReplaceUserPermissions 用户直授权限全量替换（操作者=当前登录用户，授权边界在
+// service/dao 判定：目标持 super 时非 super 不得触碰；非 super 只能新增自身持有
+// 的权限点；收回不受限）。
+func (c *Controller) ReplaceUserPermissions(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	htx, err := httpcontext.Parse(ctx)
+	if err != nil || htx == nil || htx.User() == nil || htx.User().GetID() == 0 {
+		rru.WithError(xerror.NewXCode(xcode.Unauthorized))
+		return
+	}
+	actorID := htx.User().GetID()
+
+	userID := valutil.Int(ctx.Param("userID"))
+	if userID <= 0 {
+		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
+		return
+	}
+
+	var in svc.ReplaceUserPermissionsRequest
+	if err := ctx.ShouldBindJSON(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
+	if err := ensureUserExists(ctx.Request.Context(), int64(userID)); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := new(svc.Service).ReplaceUserPermissions(ctx.Request.Context(), actorID, uint(userID), in.PermissionIDs); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.WithMessage("替换成功")
+}
+
 // Profile 当前登录者角色与权限集+菜单树（前端动态路由数据源）。
 func (c *Controller) Profile(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
@@ -280,7 +347,7 @@ type profilePayload struct {
 	Menus       interface{} `json:"menus"`
 }
 
-// ensureUserExists 换绑目标用户存在性校验（经 account facade 只读查询）。
+// ensureUserExists 目标用户存在性校验（换绑与直授共用；经 account facade 只读查询）。
 func ensureUserExists(ctx context.Context, userID int64) error {
 	briefs, err := account.Facade.UserBriefs(ctx, userID)
 	if err != nil {

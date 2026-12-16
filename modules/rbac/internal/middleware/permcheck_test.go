@@ -34,9 +34,10 @@ func seedPermCheck(t *testing.T) (viewerRoleID uint, viewerUserID, plainUserID u
 	}
 	cleanup()
 	t.Cleanup(cleanup)
-	// 自持迁移：本包用例需要 rbac 四表（包级 TestMain 不跑模块迁移——
+	// 自持迁移：本包用例需要 rbac 五表（包级 TestMain 不跑模块迁移——
 	// internal 包不得 import 根包，表结构由本用例按 model 即 DDL 权威自建）
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
+		&model.RbacUserPermission{}))
 	t.Cleanup(registry.ResetForTest)
 
 	ctx := t.Context()

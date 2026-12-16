@@ -27,15 +27,16 @@ func migrate(ctx context.Context) error {
 
 	tables := map[any]string{
 		// NOTE: 新表在此登记（模型声明在 internal/model 后追加）
-		&model.Role{}:           "角色表（数据驱动角色，授权真相归 RBAC）",
-		&model.Permission{}:     "权限点表（API 点=method+path，type 可扩）",
-		&model.RolePermission{}: "角色-权限关联",
-		&model.RbacUserRole{}:   "用户-角色绑定（异名消歧：account 的 user_roles 已占用）",
-		&model.Menu{}:           "菜单树（前端动态路由数据源）",
-		&model.RoleMenu{}:       "角色-菜单绑定",
-		&model.Department{}:     "部门树（邻接表）",
-		&model.UserDepartment{}: "用户-部门绑定（一人多部门）",
-		&model.RoleDepartment{}: "角色自定义部门集（scope 策略配套）",
+		&model.Role{}:               "角色表（数据驱动角色，授权真相归 RBAC）",
+		&model.Permission{}:         "权限点表（API 点=method+path，type 可扩）",
+		&model.RolePermission{}:     "角色-权限关联",
+		&model.RbacUserRole{}:       "用户-角色绑定（异名消歧：account 的 user_roles 已占用）",
+		&model.RbacUserPermission{}: "用户-权限点直授（标准外扩展：与角色授权取并集）",
+		&model.Menu{}:               "菜单树（前端动态路由数据源）",
+		&model.RoleMenu{}:           "角色-菜单绑定",
+		&model.Department{}:         "部门树（邻接表）",
+		&model.UserDepartment{}:     "用户-部门绑定（一人多部门）",
+		&model.RoleDepartment{}:     "角色自定义部门集（scope 策略配套）",
 	}
 	for table, comment := range tables {
 		if err := database.AutoMigrateWithComment(db, table, comment); err != nil {

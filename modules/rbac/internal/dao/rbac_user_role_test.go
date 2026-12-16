@@ -3,6 +3,8 @@ package dao
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gomooth/xerror"
@@ -124,6 +126,83 @@ func TestReplaceUserRolesGuardBoundary(t *testing.T) {
 	})
 }
 
+// TestReplaceUserRolesConcurrentLastSuperHolder 并发换绑守卫：两位 super 持有人
+// 互为操作者、各自把**对方**换绑为普通角色（新集合不含 super），两请求同时进入
+// 事务——守卫必须在事务内重判：两者都基于「还有别人」的旧值放行会让系统失去
+// 全部有效 super 持有人。
+//
+// 直接调 dao 的事务路径、不经 service 预检：被拒一方必须出自事务内的最后持有
+// 人守卫（101022）。预检与事务内判定虽是同一判定函数，经 service 调用时却无
+// 从区分被拒发生在预检还是事务内——直调 dao 才使这条断言不可被预检绕过。
+//
+// 行锁让两事务在保留角色行上串行化（MySQL/PostgreSQL FOR UPDATE）：后到者读到
+// 先到者已提交的持有集、仅剩目标一人而拒绝——恰好一个放行、一个被拒，落库后
+// 仍有有效持有人。sqlite 无行锁，由单写者规则兜底：后到者可能以驱动的写锁错误
+// （database is locked）退出而非业务码，系统同样不会失去全部持有人。
+func TestReplaceUserRolesConcurrentLastSuperHolder(t *testing.T) {
+	r := seedBoundary(t)
+	ctx := context.Background()
+	db, _ := global.Database().Get(DBName())
+	bind := NewRbacUserRole()
+
+	rowLockDialect := false
+	switch db.Dialector.Name() {
+	case "mysql", "postgres":
+		rowLockDialect = true
+	}
+
+	type outcome struct {
+		actor, target uint
+		err           error
+	}
+	results := []outcome{
+		{actor: secondSuperHolderUser, target: superHolderUser},
+		{actor: superHolderUser, target: secondSuperHolderUser},
+	}
+	var ready, done sync.WaitGroup
+	start := make(chan struct{})
+	for i := range results {
+		ready.Add(1)
+		done.Add(1)
+		go func(o *outcome) {
+			defer done.Done()
+			ready.Done()
+			<-start
+			o.err = bind.ReplaceUserRoles(context.Background(), o.actor, o.target, []uint{r.high}, superTitle)
+		}(&results[i])
+	}
+	ready.Wait()
+	close(start) // 两请求同时进入守卫/写入段
+	done.Wait()
+
+	successes := 0
+	for _, o := range results {
+		if o.err == nil {
+			successes++
+			assert.Equal(t, []uint{r.high}, roleIDsOfUser(t, o.target), "放行一方：目标换绑为普通角色")
+			continue
+		}
+		assert.Equal(t, []uint{r.super}, roleIDsOfUser(t, o.target), "被拒一方零变更：目标仍持 super")
+		if rowLockDialect {
+			assertBizCode(t, o.err, ecode.SuperHolderProtected.Code())
+			continue
+		}
+		assert.True(t, xerror.IsErrorCode(o.err, ecode.SuperHolderProtected.Code()) ||
+			strings.Contains(strings.ToLower(o.err.Error()), "database is locked"),
+			"被拒一方应出自最后持有人守卫（101022），或为 sqlite 单写者的写锁错误，got %v", o.err)
+	}
+	if rowLockDialect {
+		assert.Equal(t, 1, successes, "行锁串行化下先到者必放行：恰好一个成功、一个被事务内守卫拒绝")
+	} else {
+		assert.LessOrEqual(t, successes, 1, "并发换掉两个不同的 super 持有人，至多一个放行")
+	}
+	assert.GreaterOrEqual(t, len(results)-successes, 1, "至少一个被拒（两者都放行即失去全部有效持有人）")
+
+	holders, err := bind.UserIDsOfRole(ctx, r.super)
+	require.NoError(t, err)
+	assert.Len(t, holders, 1, "并发换绑落库后系统仍有有效 super 持有人（恰一位）")
+}
+
 // TestReplaceUserRolesFailDirections 边界读失败的落向是安全语义——任何读失败
 // 都只收紧不放开：目标侧 super 判定出错按「持 super」论；操作者 super 判定
 // 出错按「非 super」论；持有集读错按空集论；保留角色定位出错中止事务。
@@ -191,16 +270,17 @@ func TestReplaceUserRolesFailDirections(t *testing.T) {
 	})
 
 	t.Run("保留角色定位出错中止事务", func(t *testing.T) {
+		injected := errors.New("injected: super_role read failed")
 		txFaultHook = func(_ *gorm.DB, read string, _ uint) error {
 			if read == readSuperRole {
-				return errors.New("injected: super_role read failed")
+				return injected
 			}
 			return nil
 		}
 		t.Cleanup(func() { txFaultHook = nil })
 
 		err := bind.ReplaceUserRoles(ctx, superHolderUser, noRoleUser, []uint{r.high}, superTitle)
-		require.Error(t, err, "读错误上抛而非放行")
+		require.ErrorIs(t, err, injected, "保留角色定位的读错误原样上抛（不吞掉、不换码）而非放行")
 		assert.False(t, xerror.IsErrorCode(err, ecode.RoleGrantExceedsActor.Code()))
 		assert.Empty(t, roleIDsOfUser(t, noRoleUser), "拒绝时零变更")
 	})

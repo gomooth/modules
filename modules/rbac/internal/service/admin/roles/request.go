@@ -63,3 +63,19 @@ func (in *ReplaceUserRolesRequest) Validate() error {
 	}
 	return nil
 }
+
+// ReplaceUserPermissionsRequest 用户直授权限全量替换（仅直授集；经角色获得的
+// 权限点不经此接口）。
+type ReplaceUserPermissionsRequest struct {
+	PermissionIDs []uint `json:"permissionIds"`
+}
+
+// Validate 请求校验：权限点 id 必须为正（空列表=清空直授，放行）。
+func (in *ReplaceUserPermissionsRequest) Validate() error {
+	for _, id := range in.PermissionIDs {
+		if id == 0 {
+			return xerror.NewXCode(xcode.RequestParamError, "权限点 id 必须大于 0")
+		}
+	}
+	return nil
+}

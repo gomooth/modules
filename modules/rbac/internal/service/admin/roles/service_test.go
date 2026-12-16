@@ -23,10 +23,12 @@ func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) 
 func setupRoles(t *testing.T) {
 	t.Helper()
 	db, _ := global.Database().Get(dao.DBName())
-	// 角色授权合并写入同时落菜单绑定：menus/role_menus 两表一并自建
+	// 角色授权合并写入同时落菜单绑定：menus/role_menus 两表一并自建；
+	// 直授表供权限点持有集（角色路径 ∪ 直授）读取
 	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
-		&model.Menu{}, &model.RoleMenu{}))
+		&model.Menu{}, &model.RoleMenu{}, &model.RbacUserPermission{}))
 	cleanup := func() {
+		db.Exec("DELETE FROM rbac_user_permissions WHERE user_id IN (601, 602, 603, 604)")
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (601, 602, 603, 604)")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'svc-roles-%')")
 		db.Exec("DELETE FROM roles WHERE title LIKE 'svc-roles-%'")
@@ -80,7 +82,8 @@ func TestRolesCRUD(t *testing.T) {
 
 // TestRoleAuthorizationReplace 角色授权全量替换（PUT）语义：差集增删、保留
 // 交集；写后失效；不存在的权限点拒绝且零变更；非 super 操作者新增未持有权限点
-// 预检即拒；保留角色 super 的授权不可替换。操作者为 super 持有人（可授任意权限点）。
+// 在预检即拒（预检与事务内判定同一函数、同一业务码）；保留角色 super 的授权
+// 不可替换。操作者为 super 持有人（可授任意权限点）。
 func TestRoleAuthorizationReplace(t *testing.T) {
 	setupRoles(t)
 	ctx := context.Background()
@@ -124,7 +127,7 @@ func TestRoleAuthorizationReplace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []uint{p2.ID, p3.ID}, got.PermissionIDs, "拒绝时零变更（事务回滚语义）")
 
-	// 非 super 操作者（604 无绑定）新增未持有权限点：预检即拒
+	// 非 super 操作者（604 无绑定）新增未持有权限点：预检即拒（业务码与事务内一致）
 	assertServiceCode(t, svc.ReplaceAuthorization(ctx, 604, role.ID,
 		&AuthorizationSnapshot{PermissionIDs: []uint{p1.ID}}), ecode.AuthorizationExceedsActor.Code())
 	// 保留角色 super 的授权不可替换
@@ -188,6 +191,82 @@ func TestUserRoleReplace(t *testing.T) {
 	// 不存在的角色拒绝
 	err = svc.ReplaceUserRoles(ctx, actor, 601, []uint{99999})
 	assert.Error(t, err)
+}
+
+// TestUserPermissionReplace 用户直授权限全量替换（PUT）语义：差集增删+回读升序；
+// 不存在的权限点拒绝且零变更；非 super 操作者新增未持有权限点、对 super 持有人
+// 直授均在预检即拒（预检与事务内判定同一函数、同一业务码）、授自己持有的放行。
+// 操作者为 super 持有人。
+func TestUserPermissionReplace(t *testing.T) {
+	setupRoles(t)
+	ctx := context.Background()
+	bindSuper(t, 603)
+	actor := uint(603)
+
+	// 非 super 操作者 604 经角色只持有 p1
+	role, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-direct", State: 1, DataScope: 1})
+	require.NoError(t, err)
+	db, _ := global.Database().Get(dao.DBName())
+	p1 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "d1", Method: "GET", Path: "/admin/rbac/svc-d1", State: 1}
+	p2 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "d2", Method: "GET", Path: "/admin/rbac/svc-d2", State: 1}
+	p3 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "d3", Method: "GET", Path: "/admin/rbac/svc-d3", State: 1}
+	p4 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "d4", Method: "GET", Path: "/admin/rbac/svc-d4", State: 1}
+	for _, p := range []*model.Permission{p1, p2, p3, p4} {
+		require.NoError(t, db.Create(p).Error)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM permissions WHERE path IN (?, ?, ?, ?)", p1.Path, p2.Path, p3.Path, p4.Path)
+	})
+	require.NoError(t, db.Create(&model.RolePermission{RoleID: role.ID, PermissionID: p1.ID}).Error)
+	require.NoError(t, db.Create(&model.RbacUserRole{UserID: 604, RoleID: role.ID}).Error)
+
+	svc := new(Service)
+	// 初次全量：[p1, p2]（乱序提交，回读升序）
+	require.NoError(t, svc.ReplaceUserPermissions(ctx, actor, 601, []uint{p2.ID, p1.ID}))
+	assert.Equal(t, []uint{p1.ID, p2.ID}, permBriefIDs(userPermissionList(t, svc, ctx, 601)))
+
+	// 再替换：[p2, p3]——p1 删、p2 留、p3 增
+	require.NoError(t, svc.ReplaceUserPermissions(ctx, actor, 601, []uint{p3.ID, p2.ID}))
+	assert.Equal(t, []uint{p2.ID, p3.ID}, permBriefIDs(userPermissionList(t, svc, ctx, 601)), "全量替换语义：差集增删保留交集")
+
+	// 不存在的权限点 → 拒绝且零变更
+	assertServiceCode(t, svc.ReplaceUserPermissions(ctx, actor, 601, []uint{p3.ID, 99999}), ecode.PermissionsNotFound.Code())
+	assert.Equal(t, []uint{p2.ID, p3.ID}, permBriefIDs(userPermissionList(t, svc, ctx, 601)), "拒绝时零变更")
+
+	// 非 super 操作者 604 新增未持有的 p4（连同自己持有的 p1 一起提交）：预检即拒
+	// （业务码与事务内一致）
+	assertServiceCode(t, svc.ReplaceUserPermissions(ctx, 604, 601, []uint{p1.ID, p4.ID}), ecode.AuthorizationExceedsActor.Code())
+	assert.Equal(t, []uint{p2.ID, p3.ID}, permBriefIDs(userPermissionList(t, svc, ctx, 601)), "拒绝时零变更")
+
+	// 非 super 操作者 604 对 super 持有人 603 直授：预检即拒（同一判定函数）
+	assertServiceCode(t, svc.ReplaceUserPermissions(ctx, 604, 603, []uint{p1.ID}), ecode.RoleSuperPrivilegeRequired.Code())
+
+	// 非 super 操作者 604 直授自己持有的 p1 放行；收回未持有的 p2/p3 放行
+	require.NoError(t, svc.ReplaceUserPermissions(ctx, 604, 601, []uint{p1.ID}))
+	assert.Equal(t, []uint{p1.ID}, permBriefIDs(userPermissionList(t, svc, ctx, 601)))
+	require.NoError(t, svc.ReplaceUserPermissions(ctx, 604, 601, nil))
+	assert.Empty(t, permBriefIDs(userPermissionList(t, svc, ctx, 601)))
+
+	// 无直授用户：空集非 nil、非错误
+	assert.Empty(t, permBriefIDs(userPermissionList(t, svc, ctx, 602)))
+}
+
+// userPermissionList service 直授列表回读。
+func userPermissionList(t *testing.T, svc *Service, ctx context.Context, userID uint) []*permBrief {
+	t.Helper()
+	list, err := svc.UserPermissions(ctx, userID)
+	require.NoError(t, err)
+	require.NotNil(t, list, "空集为非 nil 空切片")
+	return list
+}
+
+// permBriefIDs 权限点简要列表的 id 序列（保持顺序）。
+func permBriefIDs(list []*permBrief) []uint {
+	ids := make([]uint, 0, len(list))
+	for _, p := range list {
+		ids = append(ids, p.ID)
+	}
+	return ids
 }
 
 // TestProfile 当前用户角色与权限集出口。

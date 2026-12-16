@@ -16,27 +16,31 @@ import (
 // IRbacUserRole 用户-角色绑定数据访问（全量替换语义+角色持有者扇出+授权边界读）。
 type IRbacUserRole interface {
 	Creates(ctx context.Context, urs []*model.RbacUserRole) error
-	// ReplaceUserRoles 用户-角色全量替换（事务原子：授权守卫→存在性校验→
-	// 差集三段式+复活）。actorID=操作者：非 super 操作者不得授 super、不得
-	// 改动 super 持有人的角色集、只能授自己持有的角色；任何操作者不得移除
-	// 自己的 super 角色。superTitle 非空时启用保留角色守卫（判定与写入同事务）。
+	// ReplaceUserRoles 用户-角色全量替换（事务原子：授权判定→差集三段式+复活）。
+	// actorID=操作者：非 super 操作者不得授 super、不得改动 super 持有人的角色集、
+	// 只能授自己持有的角色；任何操作者不得移除自己的 super 角色；请求的角色须
+	// 存在。superTitle 非空时启用保留角色守卫（判定与写入同事务，行锁串行化）。
 	ReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error
+	// PrecheckReplaceUserRoles 非事务预检：与 ReplaceUserRoles 事务内判定出自同一
+	// 判定函数、同一规则序（不加行锁），越界的请求不进事务即拒。结论不作为
+	// 授权依据——预检与事务之间的状态变化由事务内复判兜底。
+	PrecheckReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error
 	// BindFirstOrCreate 幂等绑定（只认有效绑定——返回是否新建/复活）。
 	BindFirstOrCreate(ctx context.Context, userID, roleID uint) (bool, error)
 	// DeleteByUser 清空用户的全部角色绑定（软删；PUT 全量替换的前半段）。
 	DeleteByUser(ctx context.Context, userID uint) error
 	// UserIDsOfRole 角色的全部持有者（权限缓存失效扇出）。
 	UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, error)
-	// IsSuper 用户是否为有效 super 持有人（启用保留角色+有效绑定；非事务读，
-	// service 预检用——事务内复判为准）。
+	// IsSuper 用户是否为有效 super 持有人（启用保留角色+有效绑定；非事务裸读，
+	// 不加锁）。
 	IsSuper(ctx context.Context, userID uint, superTitle string) (bool, error)
-	// RolesOfUserHeld 用户持有的启用角色 id 集（有效绑定+启用角色）。
+	// RolesOfUserHeld 用户持有的启用角色 id 集（有效绑定+启用角色；非事务裸读）。
 	RolesOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
-	// PermissionIDsOfUserHeld 用户经角色路径持有的权限点 id 集（有效绑定+
-	// 启用角色+有效关联；不看权限点启停——非事务读，service 预检用）。
+	// PermissionIDsOfUserHeld 用户持有的权限点 id 集（角色路径 ∪ 直授；不看
+	// 权限点启停；非事务裸读）。
 	PermissionIDsOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
-	// RoleIDsOfUser 用户当前有效绑定的角色 id 集（不看角色启停——授权范围
-	// 判定的现状集）。
+	// RoleIDsOfUser 用户当前有效绑定的角色 id 集（不看角色启停；非事务裸读——
+	// 审计快照的现状集）。
 	RoleIDsOfUser(ctx context.Context, userID uint) ([]uint, error)
 }
 
@@ -111,62 +115,13 @@ func (u *rbacUserRole) UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, 
 	return ids, nil
 }
 
-// ReplaceUserRoles 用户-角色全量替换（事务原子；守卫全部在事务内先行——
-// 判定用的查询与绑定写入同事务，并发换绑经行锁串行化后事务内重判）。
-//
-// 授权边界依序（ARBAC：谁能分配角色；每一步只收紧）：
-//  1. 最后持有人守卫（ensureSuperHolderPreserved，行锁串行化）；
-//  2. 非 super 操作者不得授 super、不得改动 super 持有人的角色集；
-//  3. 任何操作者不得移除自己的 super 角色；
-//  4. 非 super 操作者只能授自己持有的角色（新增 ⊆ 持有集；收回不受限）。
-//
-// 边界读失败的落向是安全语义：目标侧 super 判定出错按「持 super」论，
-// 操作者判定出错按「非 super」论，持有集读错按空集论——读失败只收紧。
+// ReplaceUserRoles 用户-角色全量替换（事务原子；判定与写入同事务——判定用的
+// 查询与绑定写入同事务，并发换绑经行锁串行化后事务内重判）。授权边界见
+// replaceUserRolesVerdict。
 func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error {
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		superID, err := txSuperRoleID(tx, superTitle)
-		if err != nil {
+		if err := replaceUserRolesVerdict(tx, actorID, targetUserID, roleIDs, superTitle, true); err != nil {
 			return err
-		}
-		if err := ensureSuperHolderPreserved(tx, targetUserID, roleIDs, superTitle); err != nil {
-			return err
-		}
-		targetHasSuper, err := txIsSuper(tx, targetUserID, superID)
-		if err != nil {
-			targetHasSuper = true
-		}
-		grantSuper := superID > 0 && containsID(roleIDs, superID)
-		actorSuper, err := txIsSuper(tx, actorID, superID)
-		if err != nil {
-			actorSuper = false
-		}
-		if (grantSuper || targetHasSuper) && !actorSuper {
-			return xerror.NewXCode(ecode.RoleSuperPrivilegeRequired)
-		}
-		if actorID == targetUserID && targetHasSuper && !grantSuper {
-			return xerror.NewXCode(ecode.RoleSelfSuperRevokeDenied)
-		}
-		if !actorSuper {
-			held, err := txRolesOfUserHeld(tx, actorID)
-			if err != nil {
-				held = nil
-			}
-			current, err := txCurrentRoleIDs(tx, targetUserID)
-			if err != nil {
-				return err
-			}
-			if _, hit := FirstNotIn(AddedIDs(current, roleIDs), held); hit {
-				return xerror.NewXCode(ecode.RoleGrantExceedsActor)
-			}
-		}
-		if dedup := uniqueIDs(roleIDs); len(dedup) > 0 {
-			var cnt int64
-			if err := tx.Model(&model.Role{}).Where("id IN ?", dedup).Count(&cnt).Error; err != nil {
-				return wrapDBErr(err)
-			}
-			if cnt != int64(len(dedup)) {
-				return xerror.NewXCode(ecode.RolesNotFound)
-			}
 		}
 		return replaceJoinRows(tx, targetUserID, "user_id", roleIDs,
 			&model.RbacUserRole{}, "role_id",
@@ -174,19 +129,77 @@ func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, actorID, targetUser
 	})
 }
 
-// ensureSuperHolderPreserved 换绑守卫（调用方已在事务内）：保留角色行
-// 锁定读（FOR UPDATE——并发换绑在角色行锁上串行化）→ 持有人锁定读
-// （当前读取最新已提交值，不吃事务快照旧值）→ 目标用户是唯一有效持有人
-// 且新角色集不含保留角色时拒绝。保留角色不存在或非启用态不设防
-// （有效持有人计数口径）。
-func ensureSuperHolderPreserved(tx *gorm.DB, userID uint, roleIDs []uint, superTitle string) error {
+// PrecheckReplaceUserRoles 非事务预检：replaceUserRolesVerdict 的不加锁形态
+// （注入缝不触发），规则序与读失败落向与事务内完全一致。
+func (u *rbacUserRole) PrecheckReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error {
+	return replaceUserRolesVerdict(u.db.WithContext(ctx), actorID, targetUserID, roleIDs, superTitle, false)
+}
+
+// replaceUserRolesVerdict 用户-角色全量替换的授权边界判定——非事务预检与事务
+// 内守卫的唯一规则来源（lock 语义见 boundaryReader）。
+//
+// 授权边界依序（ARBAC：谁能分配角色；每一步只收紧）：
+//  1. 最后持有人守卫（ensureSuperHolderPreserved）；
+//  2. 非 super 操作者不得授 super、不得改动 super 持有人的角色集；
+//  3. 任何操作者不得移除自己的 super 角色；
+//  4. 非 super 操作者只能授自己持有的角色（新增 ⊆ 持有集；收回不受限）；
+//  5. 请求的角色存在。
+//
+// 边界读失败的落向是安全语义：目标侧 super 判定出错按「持 super」论，
+// 操作者判定出错按「非 super」论，持有集读错按空集论——读失败只收紧；
+// 保留角色定位、持有人与现状集读错、存在性读错中止（上抛）。
+func replaceUserRolesVerdict(db *gorm.DB, actorID, targetUserID uint, roleIDs []uint, superTitle string, lock bool) error {
+	r := boundaryReader{db: db, lock: lock}
+	superID, err := r.superRoleID(superTitle)
+	if err != nil {
+		return err
+	}
+	if err := r.ensureSuperHolderPreserved(targetUserID, roleIDs, superTitle); err != nil {
+		return err
+	}
+	targetHasSuper, err := r.isSuper(targetUserID, superID)
+	if err != nil {
+		targetHasSuper = true
+	}
+	grantSuper := superID > 0 && containsID(roleIDs, superID)
+	actorSuper, err := r.isSuper(actorID, superID)
+	if err != nil {
+		actorSuper = false
+	}
+	if (grantSuper || targetHasSuper) && !actorSuper {
+		return xerror.NewXCode(ecode.RoleSuperPrivilegeRequired)
+	}
+	if actorID == targetUserID && targetHasSuper && !grantSuper {
+		return xerror.NewXCode(ecode.RoleSelfSuperRevokeDenied)
+	}
+	if !actorSuper {
+		held, err := r.rolesOfUserHeld(actorID)
+		if err != nil {
+			held = nil
+		}
+		current, err := r.currentRoleIDs(targetUserID)
+		if err != nil {
+			return err
+		}
+		if _, hit := FirstNotIn(AddedIDs(current, roleIDs), held); hit {
+			return xerror.NewXCode(ecode.RoleGrantExceedsActor)
+		}
+	}
+	return ensureRolesExist(r.db, roleIDs)
+}
+
+// ensureSuperHolderPreserved 换绑守卫：保留角色行读（事务路径锁定读——并发
+// 换绑在角色行锁上串行化）→ 持有人读（事务路径当前读，不吃事务快照旧值）→
+// 目标用户是唯一有效持有人且新角色集不含保留角色时拒绝。保留角色不存在或
+// 非启用态不设防（有效持有人计数口径）。
+func (r boundaryReader) ensureSuperHolderPreserved(userID uint, roleIDs []uint, superTitle string) error {
 	if superTitle == "" {
 		return nil
 	}
-	locking := rowLocking(tx)
+	locking := r.locking()
 
 	var super model.Role
-	if err := locking(tx.Model(&model.Role{}).Where("title = ?", superTitle)).First(&super).Error; err != nil {
+	if err := locking(r.db.Model(&model.Role{}).Where("title = ?", superTitle)).First(&super).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// 保留角色行不存在：无有效持有人可失——换绑照常走
 			return nil
@@ -197,7 +210,7 @@ func ensureSuperHolderPreserved(tx *gorm.DB, userID uint, roleIDs []uint, superT
 		return nil
 	}
 	var holders []uint
-	if err := locking(tx.Model(&model.RbacUserRole{}).Where("role_id = ?", super.ID)).Pluck("user_id", &holders).Error; err != nil {
+	if err := locking(r.db.Model(&model.RbacUserRole{}).Where("role_id = ?", super.ID)).Pluck("user_id", &holders).Error; err != nil {
 		return wrapDBErr(err)
 	}
 	isHolder := false

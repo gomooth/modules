@@ -18,9 +18,11 @@ import (
 func TestFacadeReadOnlyContracts(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(dao.DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
+		&model.RbacUserPermission{}))
 
 	cleanup := func() {
+		db.Exec("DELETE FROM rbac_user_permissions WHERE user_id IN (701, 702)")
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (701, 702)")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'facade-%')")
 		db.Exec("DELETE FROM permissions WHERE path LIKE '/facade-test/%'")

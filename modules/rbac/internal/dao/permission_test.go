@@ -31,7 +31,7 @@ func TestFirstByAPIPointNotFound(t *testing.T) {
 func TestConvergeDuplicateAPIPoints(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserPermission{}))
 
 	cleanup := func() {
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'conv-test-%')")
@@ -99,7 +99,7 @@ func TestConvergeDuplicateAPIPoints(t *testing.T) {
 func TestConvergeResurrectsSoftDeletedBinding(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserPermission{}))
 
 	cleanup := func() {
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'conv-res-%')")
@@ -152,7 +152,7 @@ func TestConvergeResurrectsSoftDeletedBinding(t *testing.T) {
 func TestConvergeSkipsNonAPIPoints(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserPermission{}))
 
 	cleanup := func() {
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'conv-nonapi-%')")

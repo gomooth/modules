@@ -27,7 +27,8 @@ type IPermission interface {
 	// ListByIDs 按 id 集批量查询。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Permission, error)
 	// ConvergeDuplicateAPIPoints 存量重复权限点收敛（同 (method, path, type)
-	// 组内保留最小 id）：迁移绑定后软删多余行，返回（收敛行数, 迁移绑定数）。
+	// 组内保留最小 id）：迁移角色绑定、用户直授与页面入口引用后软删多余行，
+	// 返回（收敛行数, 迁移绑定数——页面入口改指不计入）。
 	ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int64, error)
 }
 
@@ -105,19 +106,17 @@ func (u *permission) Paginate(ctx context.Context, option dbquery.IQuery[filter.
 	return list, total, nil
 }
 
-// PermissionsOfUser 用户的启用权限点集（经角色 join；停用角色/权限点不参与授权；
-// perm2 多角色共享经 DISTINCT 去重）。
+// PermissionsOfUser 用户的启用权限点集：角色路径 ∪ 直授（DISTINCT 去重——多角色
+// 共享与直授重叠的同一点只计一次；停用角色/权限点不参与授权）；按 id 升序
+// ——缓存载荷稳定。
 func (u *permission) PermissionsOfUser(ctx context.Context, userID uint) ([]model.Permission, error) {
 	var perms []model.Permission
-	err := u.db.WithContext(ctx).
-		Model(&model.Permission{}).
-		Distinct().
-		Joins("JOIN role_permissions rp ON rp.permission_id = permissions.id AND rp.deleted_at IS NULL").
-		Joins("JOIN rbac_user_roles rur ON rur.role_id = rp.role_id AND rur.deleted_at IS NULL").
-		Joins("JOIN roles r ON r.id = rur.role_id AND r.state = 1 AND r.deleted_at IS NULL").
-		Where("rur.user_id = ? AND permissions.state = 1", userID).
-		Find(&perms).Error
-	if err != nil {
+	if err := whereUserHoldsPermission(
+		u.db.WithContext(ctx).Model(&model.Permission{}).Distinct(),
+		userID,
+	).Where("permissions.state = 1").
+		Order("permissions.id ASC").
+		Find(&perms).Error; err != nil {
 		return nil, wrapDBErr(err)
 	}
 	return perms, nil
@@ -153,10 +152,12 @@ func (u *permission) getSortMapping() *dbquery.SortMapping {
 }
 
 // ConvergeDuplicateAPIPoints 存量重复权限点收敛：仅 API 类型权限点按
-// (method, path) 分组，组内保留最小 id；指向多余行的角色绑定先迁移改指保留行（保留行上
-// 同角色已有活绑定则去重软删；保留行上仅有该角色已软删绑定时先复活再迁
-// （DB 唯一键不区分软删），再软删多余行。迁移先于软删：绑在较大 id 上的
-// 角色不得因收敛静默失去权限点。
+// (method, path) 分组，组内保留最小 id；指向多余行的角色绑定、用户直授与页面
+// 入口引用先迁移改指保留行（绑定在保留行上同角色/同用户已有活绑定则去重软删；
+// 保留行上仅有该角色/用户已软删绑定时先复活再迁（DB 唯一键不区分软删）），再
+// 软删多余行。迁移先于软删：绑在较大 id 上的角色与用户不得因收敛静默失去权限
+// 点；入口指向软删行的页面在合并授权时因入口不变量不可授权，须一并改指。迁移
+// 数只计角色绑定与用户直授两类（页面入口改指不计入）。
 func (u *permission) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int64, error) {
 	var rows []model.Permission
 	if err := u.db.WithContext(ctx).
@@ -194,40 +195,26 @@ func (u *permission) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int
 				continue
 			}
 			for _, extra := range g.extras {
-				// ① 复活迁移：保留行上该角色的绑定已软删（DB 唯一键仍占用）
-				// 时，先复活该行再计入迁移——直接改指会撞 uk_role_permission，
-				// 角色会两头落空
-				res := tx.Exec(
-					"UPDATE role_permissions SET deleted_at = NULL, updated_at = ? "+
-						"WHERE permission_id = ? AND deleted_at IS NOT NULL "+
-						"AND role_id IN (SELECT role_id FROM (SELECT role_id FROM role_permissions WHERE permission_id = ? AND deleted_at IS NULL) dup)",
-					now, g.keep, extra,
-				)
-				if res.Error != nil {
-					return res.Error
+				// 角色绑定与用户直授同一迁移规则
+				n, err := migrateBindingsToKeeper(tx, "role_permissions", "role_id", g.keep, extra, now)
+				if err != nil {
+					return err
 				}
-				moved += res.RowsAffected
-
-				// ② 与保留行同角色（活绑定）的去重绑定软删
+				moved += n
+				n, err = migrateBindingsToKeeper(tx, "rbac_user_permissions", "user_id", g.keep, extra, now)
+				if err != nil {
+					return err
+				}
+				moved += n
+				// 页面入口引用改指保留行（先于多余行软删）：仅未删菜单——软删
+				// 菜单视同不存在，不改写；updated_at 同绑定迁移口径随改指刷新
 				if err := tx.Exec(
-					"UPDATE role_permissions SET deleted_at = ? "+
-						"WHERE permission_id = ? AND deleted_at IS NULL "+
-						"AND role_id IN (SELECT role_id FROM (SELECT role_id FROM role_permissions WHERE permission_id = ? AND deleted_at IS NULL) dup)",
-					now, extra, g.keep,
+					"UPDATE menus SET permission_id = ?, updated_at = ? "+
+						"WHERE permission_id = ? AND deleted_at IS NULL",
+					g.keep, now, extra,
 				).Error; err != nil {
 					return err
 				}
-
-				// ③ 其余活绑定改指保留行
-				res = tx.Exec(
-					"UPDATE role_permissions SET permission_id = ?, updated_at = ? "+
-						"WHERE permission_id = ? AND deleted_at IS NULL",
-					g.keep, now, extra,
-				)
-				if res.Error != nil {
-					return res.Error
-				}
-				moved += res.RowsAffected
 			}
 			if err := tx.Delete(&model.Permission{}, g.extras).Error; err != nil {
 				return err
@@ -240,6 +227,52 @@ func (u *permission) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int
 		return 0, 0, wrapDBErr(err)
 	}
 	return merged, moved, nil
+}
+
+// migrateBindingsToKeeper 把绑定表（role_permissions / rbac_user_permissions）中
+// 指向被收敛权限点 extra 的活绑定迁到保留行 keep（调用方已在事务内）：
+//  1. 复活迁移：保留行上同归属（角色/用户）的绑定已软删（DB 唯一键仍占用）
+//     时先复活——直接改指会撞唯一键，归属两头落空；
+//  2. 与保留行同归属的活绑定去重软删；
+//  3. 其余活绑定改指保留行。
+//
+// table 与 ownerCol 为包内字面量常量（非外部输入）。子查询包一层派生表是
+// MySQL 对「UPDATE 的 FROM 子句引用目标表」的限制。返回迁移（含复活）的绑定数。
+func migrateBindingsToKeeper(tx *gorm.DB, table, ownerCol string, keep, extra uint, now time.Time) (int64, error) {
+	// 某权限点上活绑定的归属集（占位符按各语句自己的权限点绑定）
+	holders := "SELECT " + ownerCol + " FROM (SELECT " + ownerCol + " FROM " + table +
+		" WHERE permission_id = ? AND deleted_at IS NULL) dup"
+	var moved int64
+
+	res := tx.Exec(
+		"UPDATE "+table+" SET deleted_at = NULL, updated_at = ? "+
+			"WHERE permission_id = ? AND deleted_at IS NOT NULL "+
+			"AND "+ownerCol+" IN ("+holders+")",
+		now, keep, extra,
+	)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	moved += res.RowsAffected
+
+	if err := tx.Exec(
+		"UPDATE "+table+" SET deleted_at = ? "+
+			"WHERE permission_id = ? AND deleted_at IS NULL "+
+			"AND "+ownerCol+" IN ("+holders+")",
+		now, extra, keep,
+	).Error; err != nil {
+		return moved, err
+	}
+
+	res = tx.Exec(
+		"UPDATE "+table+" SET permission_id = ?, updated_at = ? "+
+			"WHERE permission_id = ? AND deleted_at IS NULL",
+		keep, now, extra,
+	)
+	if res.Error != nil {
+		return moved, res.Error
+	}
+	return moved + res.RowsAffected, nil
 }
 
 // ListByIDs 按 id 集批量查询（空集返回空）。

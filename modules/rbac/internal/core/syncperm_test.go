@@ -23,7 +23,8 @@ import (
 func TestSyncPermissions(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(dao.DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
+		&model.RbacUserPermission{}))
 
 	cleanup := func() {
 		db.Exec("DELETE FROM role_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE path LIKE '/sync-test/%')")
@@ -131,7 +132,7 @@ func TestSyncPermissionsReadErrorAborts(t *testing.T) {
 func TestSyncPermissionsConvergeLegacy(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(dao.DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}))
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserPermission{}))
 
 	const path = "/sync-test/legacy-dup"
 	cleanup := func() {
@@ -182,7 +183,7 @@ func TestSyncPermissionsConvergeLegacy(t *testing.T) {
 func TestSyncPermissionsConcurrent(t *testing.T) {
 	ctx := context.Background()
 	db, _ := global.Database().Get(dao.DBName())
-	require.NoError(t, db.AutoMigrate(&model.Permission{}))
+	require.NoError(t, db.AutoMigrate(&model.Permission{}, &model.RbacUserPermission{}))
 
 	const path = "/sync-test/conc"
 	cleanup := func() {

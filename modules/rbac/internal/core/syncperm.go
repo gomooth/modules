@@ -37,7 +37,7 @@ type SyncStats struct {
 	Created       int   // 新建权限点数
 	Exists        int   // 既有命中数（不动）
 	Merged        int64 // 存量重复权限点收敛行数
-	MovedBindings int64 // 收敛时迁移到保留行的角色绑定数
+	MovedBindings int64 // 收敛时迁移到保留行的角色绑定与用户直授数
 }
 
 // SyncPermissions 路由权限点同步（命令 rbac:sync-permissions 的实现体）：
@@ -48,7 +48,8 @@ type SyncStats struct {
 //   - 路由消失 → 既有权限点保留（绑定侧自决清理）
 //
 // 同步开始前对存量重复权限点做收敛（同 (method, path, type) 保留最小 id，
-// 角色绑定先迁移后软删，统计计入 Merged/MovedBindings）；全程持同步互斥锁
+// 角色绑定、用户直授与页面入口引用先迁移后软删，统计计入 Merged/MovedBindings
+// ——页面入口改指不计入 MovedBindings）；全程持同步互斥锁
 // （locker 未启用降级进程内互斥并告警；锁被他持报 ErrSyncOccupied 退出）。
 // 尾部统一失效权限集缓存。
 func SyncPermissions(ctx context.Context, mount func(*gin.Engine)) (*SyncStats, error) {

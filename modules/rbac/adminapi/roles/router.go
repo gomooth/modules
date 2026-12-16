@@ -24,6 +24,10 @@ func Register(router gin.IRouter) {
 		ra.GET("/users/:userID", api.UserRoles)
 		ra.PUT("/users/:userID", api.ReplaceUserRoles)
 
+		// 用户-权限点直授（账号直授权限：与角色授权取并集；同一管理边界）
+		ra.GET("/users/:userID/permissions", api.UserPermissions)
+		ra.PUT("/users/:userID/permissions", api.ReplaceUserPermissions)
+
 		// 当前登录者 profile（前端路由判定数据源）
 		router.GET("/profile", api.Profile)
 	}

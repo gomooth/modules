@@ -37,7 +37,8 @@ func seedGuard(t *testing.T) {
 	// 自持迁移：本包用例需要的表按 model 即 DDL 权威自建
 	// （测试进程不跑模块迁移 BootHook）。
 	require.NoError(t, db.AutoMigrate(
-		&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}, &model.Menu{},
+		&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}, &model.RbacUserPermission{},
+		&model.Menu{},
 	))
 
 	super, err := dao.NewRole().FirstByTitle(ctx, core.RoleSuper)
