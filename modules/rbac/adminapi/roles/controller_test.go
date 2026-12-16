@@ -2,11 +2,17 @@ package roles
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"server-api/modules/account"
 	"server-api/modules/rbac/internal/ecode"
@@ -54,4 +60,25 @@ func TestReplaceUserRolesRequestValidate(t *testing.T) {
 	ok := &svc.ReplaceUserRolesRequest{RoleIDs: []uint{1, 2}}
 	assert.NoError(t, ok.Validate())
 	assert.NoError(t, (&svc.ReplaceUserRolesRequest{}).Validate(), "空列表=清空绑定，放行")
+}
+
+// TestReplaceUserRolesWithoutUserUnauthorized 无登录用户拒绝 401：操作者身份
+// 取自请求上下文，缺失即拒、不进入授权判定。
+func TestReplaceUserRolesWithoutUserUnauthorized(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "userID", Value: "812"}}
+	c.Request = httptest.NewRequest(http.MethodPut, "/admin/rbac/roles/users/812",
+		strings.NewReader(`{"roleIds":[1]}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	new(Controller).ReplaceUserRoles(c)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "body: %s", w.Body.String())
+	var res struct {
+		Code int `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+	assert.Equal(t, xcode.Unauthorized.Code(), res.Code)
 }

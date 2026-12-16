@@ -29,7 +29,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 		return
 	}
 
-	records, total, err := new(svc.Service).Paginate(ctx, &in)
+	records, total, err := new(svc.Service).Paginate(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -52,7 +52,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 		return
 	}
 
-	entity, err := new(svc.Service).Create(ctx, &in)
+	entity, err := new(svc.Service).Create(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -70,7 +70,7 @@ func (c *Controller) Detail(ctx *gin.Context) {
 		return
 	}
 
-	entity, err := new(svc.Service).First(ctx, uint(id))
+	entity, err := new(svc.Service).First(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -99,7 +99,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 		return
 	}
 
-	entity, err := new(svc.Service).Modify(ctx, uint(id), &in)
+	entity, err := new(svc.Service).Modify(ctx.Request.Context(), uint(id), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -117,7 +117,7 @@ func (c *Controller) Delete(ctx *gin.Context) {
 		return
 	}
 
-	if err := new(svc.Service).Delete(ctx, uint(id)); nil != err {
+	if err := new(svc.Service).Delete(ctx.Request.Context(), uint(id)); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -135,7 +135,7 @@ func (c *Controller) Permissions(ctx *gin.Context) {
 		return
 	}
 
-	records, err := new(svc.Service).PermissionsOfRole(ctx, uint(id))
+	records, err := new(svc.Service).PermissionsOfRole(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -160,7 +160,7 @@ func (c *Controller) ReplacePermissions(ctx *gin.Context) {
 		return
 	}
 
-	if err := new(svc.Service).ReplacePermissions(ctx, uint(id), in.PermissionIDs); nil != err {
+	if err := new(svc.Service).ReplacePermissions(ctx.Request.Context(), uint(id), in.PermissionIDs); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -179,7 +179,7 @@ func (c *Controller) UserRoles(ctx *gin.Context) {
 	}
 
 	// 复用 profile 出口形态（角色列表）
-	p, err := new(svc.Service).Profile(ctx, uint(userID))
+	p, err := new(svc.Service).Profile(ctx.Request.Context(), uint(userID))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -188,9 +188,18 @@ func (c *Controller) UserRoles(ctx *gin.Context) {
 	rru.Retrieve(p.Roles)
 }
 
-// ReplaceUserRoles 用户-角色全量替换。
+// ReplaceUserRoles 用户-角色全量替换（操作者=当前登录用户，授权边界在
+// service/dao 判定：非 super 不得授 super 或改动 super 持有人的角色集、只能
+// 授自己持有的角色；任何人不得移除自己的 super 角色）。
 func (c *Controller) ReplaceUserRoles(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
+
+	htx, err := httpcontext.Parse(ctx)
+	if err != nil || htx == nil || htx.User() == nil || htx.User().GetID() == 0 {
+		rru.WithError(xerror.NewXCode(xcode.Unauthorized))
+		return
+	}
+	actorID := htx.User().GetID()
 
 	userID := valutil.Int(ctx.Param("userID"))
 	if userID <= 0 {
@@ -208,12 +217,12 @@ func (c *Controller) ReplaceUserRoles(ctx *gin.Context) {
 		rru.WithError(err)
 		return
 	}
-	if err := ensureUserExists(ctx, int64(userID)); nil != err {
+	if err := ensureUserExists(ctx.Request.Context(), int64(userID)); nil != err {
 		rru.WithError(err)
 		return
 	}
 
-	if err := new(svc.Service).ReplaceUserRoles(ctx, uint(userID), in.RoleIDs); nil != err {
+	if err := new(svc.Service).ReplaceUserRoles(ctx.Request.Context(), actorID, uint(userID), in.RoleIDs); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -232,14 +241,14 @@ func (c *Controller) Profile(ctx *gin.Context) {
 	}
 	userID := user.User().GetID()
 
-	p, err := new(svc.Service).Profile(ctx, userID)
+	p, err := new(svc.Service).Profile(ctx.Request.Context(), userID)
 	if nil != err {
 		rru.WithError(err)
 		return
 	}
 
 	// 菜单树（menus 能力包——前端动态路由；super=全量启用菜单）
-	menuTree, err := new(menusSvc.Service).MenusOfUser(ctx, userID)
+	menuTree, err := new(menusSvc.Service).MenusOfUser(ctx.Request.Context(), userID)
 	if nil != err {
 		rru.WithError(err)
 		return

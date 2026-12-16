@@ -23,7 +23,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 		return
 	}
 
-	records, total, err := new(svc.Service).Paginate(ctx, &in)
+	records, total, err := new(svc.Service).Paginate(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -41,7 +41,7 @@ func (c *Controller) Detail(ctx *gin.Context) {
 		return
 	}
 
-	entity, err := new(svc.Service).First(ctx, uint(id))
+	entity, err := new(svc.Service).First(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return

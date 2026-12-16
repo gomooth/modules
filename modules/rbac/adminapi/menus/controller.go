@@ -16,7 +16,7 @@ type Controller struct{}
 // Tree 菜单全树。
 func (c *Controller) Tree(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
-	tree, err := new(svc.Service).Tree(ctx)
+	tree, err := new(svc.Service).Tree(ctx.Request.Context())
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -38,7 +38,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 		return
 	}
 
-	created, err := new(svc.Service).Create(ctx, &in)
+	created, err := new(svc.Service).Create(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -54,7 +54,7 @@ func (c *Controller) Detail(ctx *gin.Context) {
 		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
 		return
 	}
-	got, err := new(svc.Service).First(ctx, uint(id))
+	got, err := new(svc.Service).First(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -81,7 +81,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 		return
 	}
 
-	modified, err := new(svc.Service).Modify(ctx, uint(id), &in)
+	modified, err := new(svc.Service).Modify(ctx.Request.Context(), uint(id), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -97,7 +97,7 @@ func (c *Controller) Delete(ctx *gin.Context) {
 		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
 		return
 	}
-	if err := new(svc.Service).Delete(ctx, uint(id)); nil != err {
+	if err := new(svc.Service).Delete(ctx.Request.Context(), uint(id)); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -112,7 +112,7 @@ func (c *Controller) RoleMenus(ctx *gin.Context) {
 		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
 		return
 	}
-	ids, err := new(svc.Service).MenusOfRole(ctx, uint(id))
+	ids, err := new(svc.Service).MenusOfRole(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -135,7 +135,7 @@ func (c *Controller) ReplaceRoleMenus(ctx *gin.Context) {
 		return
 	}
 
-	if err := new(svc.Service).ReplaceRoleMenus(ctx, uint(id), in.MenuIDs); nil != err {
+	if err := new(svc.Service).ReplaceRoleMenus(ctx.Request.Context(), uint(id), in.MenuIDs); nil != err {
 		rru.WithError(err)
 		return
 	}

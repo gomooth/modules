@@ -20,6 +20,8 @@ import (
 // 修复后并发窗口内至多一个成功、至少一个被拒，落库后仍有有效持有人。
 // 断言按「至少一拒」口径：行锁串行化语义依赖驱动（MySQL/PostgreSQL
 // FOR UPDATE；sqlite 单写者），不钉死「恰好一成功」。
+// 只有 super 持有人才能改动 super 持有人的角色集，故两位持有人互为
+// 操作者：各自把**对方**换绑为普通角色（新集合不含 super）。
 func TestReplaceUserRolesConcurrentLastSuperHolder(t *testing.T) {
 	setupRoles(t)
 	ctx := context.Background()
@@ -33,7 +35,7 @@ func TestReplaceUserRolesConcurrentLastSuperHolder(t *testing.T) {
 	require.NoError(t, err)
 	require.NotZero(t, super.ID, "super 角色行必须就位")
 
-	// 两个 super 持有人 701/702；各自换绑为普通角色（新集合不含 super）
+	// 两个 super 持有人 701/702；各自被对方换绑为普通角色（新集合不含 super）
 	bind := dao.NewRbacUserRole()
 	_, err = bind.BindFirstOrCreate(ctx, 701, super.ID)
 	require.NoError(t, err)
@@ -56,7 +58,8 @@ func TestReplaceUserRolesConcurrentLastSuperHolder(t *testing.T) {
 			defer done.Done()
 			ready.Done()
 			<-start
-			errs[i] = svc.ReplaceUserRoles(context.Background(), uid, newRoles)
+			// 操作者=另一位持有人，目标=uid
+			errs[i] = svc.ReplaceUserRoles(context.Background(), users[1-i], uid, newRoles)
 		}(i, uid)
 	}
 	ready.Wait()

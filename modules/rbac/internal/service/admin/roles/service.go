@@ -6,6 +6,7 @@ import (
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 
 	"server-api/modules/rbac/internal/core"
 	"server-api/modules/rbac/internal/dao"
@@ -128,14 +129,113 @@ func (s *Service) ReplacePermissions(ctx context.Context, roleID uint, permissio
 	return core.InvalidatePermSet(ctx)
 }
 
-// ReplaceUserRoles 用户-角色全量替换（dao 事务原子；缓存失效挂尾；
-// 换绑后系统必须仍有至少一个有效 super 持有人——守卫在事务内判定：
-// 启用角色+有效绑定口径，并发换绑经行锁串行化后事务内重判）。
-func (s *Service) ReplaceUserRoles(ctx context.Context, userID uint, roleIDs []uint) error {
-	if err := dao.NewRbacUserRole().ReplaceUserRoles(ctx, userID, roleIDs, core.RoleSuper); err != nil {
+// beforeReplaceUserRolesTxHook 预检通过后、事务执行前的注入缝，仅测试设置
+// （模拟预检与事务之间的状态变化）。生产代码不得设置。
+var beforeReplaceUserRolesTxHook func()
+
+// ReplaceUserRoles 用户-角色全量替换（dao 事务原子；缓存失效挂尾）。
+// 授权守卫在事务内判定为准（启用角色+有效绑定口径，并发换绑经行锁串行化
+// 后事务内重判）；进入事务前先做一遍非事务预检，同样的规则序、不进事务即拒。
+func (s *Service) ReplaceUserRoles(ctx context.Context, actorID, userID uint, roleIDs []uint) error {
+	if err := precheckReplaceUserRoles(ctx, actorID, userID, roleIDs); err != nil {
+		return err
+	}
+	if beforeReplaceUserRolesTxHook != nil {
+		beforeReplaceUserRolesTxHook()
+	}
+	if err := dao.NewRbacUserRole().ReplaceUserRoles(ctx, actorID, userID, roleIDs, core.RoleSuper); err != nil {
 		return err
 	}
 	return core.InvalidatePermSet(ctx)
+}
+
+// precheckReplaceUserRoles 非事务预检：与事务内守卫同一规则序（最后持有人 →
+// 授 super 资格 → 自摘 super → 授予范围），让明显越界的请求不进事务即拒。
+// 结论不作为授权依据——预检与事务之间的状态变化由事务内复判兜底；边界读
+// 出错的落向与事务内一致（只收紧不放开）。
+func precheckReplaceUserRoles(ctx context.Context, actorID, userID uint, roleIDs []uint) error {
+	bind := dao.NewRbacUserRole()
+	superID := uint(0)
+	super, err := dao.NewRole().FirstByTitle(ctx, core.RoleSuper)
+	if err == nil {
+		superID = super.ID
+		// 最后持有人守卫（事务内同序先行）：读失败则跳过，交事务内锁定读判定
+		if super.State == 1 {
+			holders, herr := bind.UserIDsOfRole(ctx, superID)
+			if herr == nil && isSoleHolder(holders, userID) && !containsID(roleIDs, superID) {
+				return xerror.NewXCode(ecode.SuperHolderProtected)
+			}
+		}
+	} else if !xerror.IsErrorCode(err, xcode.DBRecordNotFound.Code()) {
+		return err
+	}
+
+	actorSuper, err := bind.IsSuper(ctx, actorID, core.RoleSuper)
+	if err != nil {
+		actorSuper = false
+	}
+	targetHasSuper, err := bind.IsSuper(ctx, userID, core.RoleSuper)
+	if err != nil {
+		targetHasSuper = true
+	}
+	grantSuper := superID > 0 && containsID(roleIDs, superID)
+	if (grantSuper || targetHasSuper) && !actorSuper {
+		return xerror.NewXCode(ecode.RoleSuperPrivilegeRequired)
+	}
+	if actorID == userID && targetHasSuper && !grantSuper {
+		return xerror.NewXCode(ecode.RoleSelfSuperRevokeDenied)
+	}
+	if !actorSuper {
+		held, err := bind.RolesOfUserHeld(ctx, actorID)
+		if err != nil {
+			held = nil
+		}
+		current, err := bind.RoleIDsOfUser(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if _, hit := firstGrantOutsideHeld(current, roleIDs, held); hit {
+			return xerror.NewXCode(ecode.RoleGrantExceedsActor)
+		}
+	}
+	return nil
+}
+
+// isSoleHolder 用户是否为持有者集合中的唯一一位。
+func isSoleHolder(holders []uint, userID uint) bool {
+	return len(holders) == 1 && holders[0] == userID
+}
+
+// containsID id 集合包含判定。
+func containsID(ids []uint, id uint) bool {
+	for _, v := range ids {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+// firstGrantOutsideHeld 请求集里首个「现状未绑定且操作者未持有」的角色 id
+// （授予范围判定；事务内按同口径以 dao 的差集判定为准）。
+func firstGrantOutsideHeld(current, requested, held []uint) (uint, bool) {
+	cur := make(map[uint]struct{}, len(current))
+	for _, id := range current {
+		cur[id] = struct{}{}
+	}
+	heldSet := make(map[uint]struct{}, len(held))
+	for _, id := range held {
+		heldSet[id] = struct{}{}
+	}
+	for _, id := range requested {
+		if _, bound := cur[id]; bound {
+			continue
+		}
+		if _, ok := heldSet[id]; !ok {
+			return id, true
+		}
+	}
+	return 0, false
 }
 
 // PermissionsOfRole 角色当前权限点列表（替换界面的现状回显）。

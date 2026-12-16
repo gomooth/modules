@@ -14,18 +14,28 @@ import (
 	"server-api/modules/rbac/internal/model"
 )
 
-// IRbacUserRole 用户-角色绑定数据访问（全量替换语义+角色持有者扇出）。
+// IRbacUserRole 用户-角色绑定数据访问（全量替换语义+角色持有者扇出+授权边界读）。
 type IRbacUserRole interface {
 	Creates(ctx context.Context, urs []*model.RbacUserRole) error
-	// ReplaceUserRoles 用户-角色全量替换（事务原子：守卫→存在性校验→差集
-	// 三段式+复活）。superTitle 非空时启用保留角色守卫（判定与写入同事务）。
-	ReplaceUserRoles(ctx context.Context, userID uint, roleIDs []uint, superTitle string) error
+	// ReplaceUserRoles 用户-角色全量替换（事务原子：授权守卫→存在性校验→
+	// 差集三段式+复活）。actorID=操作者：非 super 操作者不得授 super、不得
+	// 改动 super 持有人的角色集、只能授自己持有的角色；任何操作者不得移除
+	// 自己的 super 角色。superTitle 非空时启用保留角色守卫（判定与写入同事务）。
+	ReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error
 	// BindFirstOrCreate 幂等绑定（只认有效绑定——返回是否新建/复活）。
 	BindFirstOrCreate(ctx context.Context, userID, roleID uint) (bool, error)
 	// DeleteByUser 清空用户的全部角色绑定（软删；PUT 全量替换的前半段）。
 	DeleteByUser(ctx context.Context, userID uint) error
 	// UserIDsOfRole 角色的全部持有者（权限缓存失效扇出）。
 	UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, error)
+	// IsSuper 用户是否为有效 super 持有人（启用保留角色+有效绑定；非事务读，
+	// service 预检用——事务内复判为准）。
+	IsSuper(ctx context.Context, userID uint, superTitle string) (bool, error)
+	// RolesOfUserHeld 用户持有的启用角色 id 集（有效绑定+启用角色）。
+	RolesOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
+	// RoleIDsOfUser 用户当前有效绑定的角色 id 集（不看角色启停——授权范围
+	// 判定的现状集）。
+	RoleIDsOfUser(ctx context.Context, userID uint) ([]uint, error)
 }
 
 type rbacUserRole struct {
@@ -99,13 +109,53 @@ func (u *rbacUserRole) UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, 
 	return ids, nil
 }
 
-// ReplaceUserRoles 用户-角色全量替换（事务原子；superTitle 非空时守卫在
-// 事务内先行——判定用的查询与绑定写入同事务，并发换绑经行锁串行化后
-// 事务内重判，最后一个有效持有人不再可能被并发换掉双双放行）。
-func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, userID uint, roleIDs []uint, superTitle string) error {
+// ReplaceUserRoles 用户-角色全量替换（事务原子；守卫全部在事务内先行——
+// 判定用的查询与绑定写入同事务，并发换绑经行锁串行化后事务内重判）。
+//
+// 授权边界依序（ARBAC：谁能分配角色；每一步只收紧）：
+//  1. 最后持有人守卫（ensureSuperHolderPreserved，行锁串行化）；
+//  2. 非 super 操作者不得授 super、不得改动 super 持有人的角色集；
+//  3. 任何操作者不得移除自己的 super 角色；
+//  4. 非 super 操作者只能授自己持有的角色（新增 ⊆ 持有集；收回不受限）。
+//
+// 边界读失败的落向是安全语义：目标侧 super 判定出错按「持 super」论，
+// 操作者判定出错按「非 super」论，持有集读错按空集论——读失败只收紧。
+func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error {
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := ensureSuperHolderPreserved(tx, userID, roleIDs, superTitle); err != nil {
+		superID, err := txSuperRoleID(tx, superTitle)
+		if err != nil {
 			return err
+		}
+		if err := ensureSuperHolderPreserved(tx, targetUserID, roleIDs, superTitle); err != nil {
+			return err
+		}
+		targetHasSuper, err := txIsSuper(tx, targetUserID, superID)
+		if err != nil {
+			targetHasSuper = true
+		}
+		grantSuper := superID > 0 && containsID(roleIDs, superID)
+		actorSuper, err := txIsSuper(tx, actorID, superID)
+		if err != nil {
+			actorSuper = false
+		}
+		if (grantSuper || targetHasSuper) && !actorSuper {
+			return xerror.NewXCode(ecode.RoleSuperPrivilegeRequired)
+		}
+		if actorID == targetUserID && targetHasSuper && !grantSuper {
+			return xerror.NewXCode(ecode.RoleSelfSuperRevokeDenied)
+		}
+		if !actorSuper {
+			held, err := txRolesOfUserHeld(tx, actorID)
+			if err != nil {
+				held = nil
+			}
+			current, err := txCurrentRoleIDs(tx, targetUserID)
+			if err != nil {
+				return err
+			}
+			if _, hit := firstNotIn(addedIDs(current, roleIDs), held); hit {
+				return xerror.NewXCode(ecode.RoleGrantExceedsActor)
+			}
 		}
 		if dedup := uniqueIDs(roleIDs); len(dedup) > 0 {
 			var cnt int64
@@ -116,9 +166,9 @@ func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, userID uint, roleID
 				return xerror.NewXCode(ecode.RolesNotFound)
 			}
 		}
-		return replaceJoinRows(tx, userID, "user_id", roleIDs,
+		return replaceJoinRows(tx, targetUserID, "user_id", roleIDs,
 			&model.RbacUserRole{}, "role_id",
-			func(rid uint) any { return &model.RbacUserRole{UserID: userID, RoleID: rid} })
+			func(rid uint) any { return &model.RbacUserRole{UserID: targetUserID, RoleID: rid} })
 	})
 }
 

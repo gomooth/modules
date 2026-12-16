@@ -22,7 +22,7 @@ func setupRoles(t *testing.T) {
 	db, _ := global.Database().Get(dao.DBName())
 	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
 	cleanup := func() {
-		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (601, 602)")
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (601, 602, 603, 604)")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'svc-roles-%')")
 		db.Exec("DELETE FROM roles WHERE title LIKE 'svc-roles-%'")
 	}
@@ -111,23 +111,26 @@ func TestRolePermissionsReplace(t *testing.T) {
 }
 
 // TestUserRoleReplace 用户角色全量替换（PUT）语义：差集增删+失效扇出。
+// 操作者为 super 持有人（可授予任意角色）。
 func TestUserRoleReplace(t *testing.T) {
 	setupRoles(t)
 	ctx := context.Background()
+	bindSuper(t, 603)
+	actor := uint(603)
 
 	role, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-bind", State: 1, DataScope: 1})
 	require.NoError(t, err)
 
 	svc := new(Service)
-	require.NoError(t, svc.ReplaceUserRoles(ctx, 601, []uint{role.ID}))
-	require.NoError(t, svc.ReplaceUserRoles(ctx, 602, []uint{role.ID}))
+	require.NoError(t, svc.ReplaceUserRoles(ctx, actor, 601, []uint{role.ID}))
+	require.NoError(t, svc.ReplaceUserRoles(ctx, actor, 602, []uint{role.ID}))
 
 	roles, err := dao.NewRole().RolesOfUser(ctx, 601)
 	require.NoError(t, err)
 	assert.Len(t, roles, 1)
 
 	// 601 换绑为空（清空）
-	require.NoError(t, svc.ReplaceUserRoles(ctx, 601, nil))
+	require.NoError(t, svc.ReplaceUserRoles(ctx, actor, 601, nil))
 	roles, err = dao.NewRole().RolesOfUser(ctx, 601)
 	require.NoError(t, err)
 	assert.Empty(t, roles)
@@ -138,7 +141,7 @@ func TestUserRoleReplace(t *testing.T) {
 	assert.Len(t, roles, 1)
 
 	// 不存在的角色拒绝
-	err = svc.ReplaceUserRoles(ctx, 601, []uint{99999})
+	err = svc.ReplaceUserRoles(ctx, actor, 601, []uint{99999})
 	assert.Error(t, err)
 }
 

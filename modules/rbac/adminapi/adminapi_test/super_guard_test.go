@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/global"
@@ -130,11 +131,13 @@ func TestHTTPLastSuperHolderReplaceRejected(t *testing.T) {
 }
 
 // TestHTTPNonLastSuperHolderReplaceAllowed 非最后一个持有人换绑放行：
-// 另有 813 同持 super，811 换成普通角色不触守卫。
+// 另有 813 同持 super，811 换成普通角色不触最后持有人守卫。改动 super
+// 持有人的角色集须由 super 持有人操作——此处操作者为另一位持有人 813。
 func TestHTTPNonLastSuperHolderReplaceAllowed(t *testing.T) {
-	r := superRouter(t)
+	seedGuard(t)
+	r := NewRouter(813)
 	ctx := context.Background()
-	ensureAccountUsers(t, 811, 813)
+	ensureAccountUsers(t, 811)
 	viewer := createRole(t, "httptest-super-guard-viewer2")
 	t.Cleanup(func() {
 		db, _ := global.Database().Get(dao.DBName())
@@ -150,4 +153,31 @@ func TestHTTPNonLastSuperHolderReplaceAllowed(t *testing.T) {
 		"roleIds": []uint{viewer},
 	})
 	require.Equal(t, http.StatusOK, code, "非最后持有人换绑应放行，body: %s", body)
+}
+
+// TestHTTPNonLastSuperHolderSelfRevokeDenied 非最后一个持有人也不能移除
+// 自己的 super 角色（自摘拒绝，与最后持有人守卫是两条规则）。
+func TestHTTPNonLastSuperHolderSelfRevokeDenied(t *testing.T) {
+	r := superRouter(t)
+	ctx := context.Background()
+	ensureAccountUsers(t, 811, 813)
+	viewer := createRole(t, "httptest-super-guard-viewer3")
+	t.Cleanup(func() {
+		db, _ := global.Database().Get(dao.DBName())
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (811, 813) OR role_id = ?", viewer)
+		db.Exec("DELETE FROM roles WHERE id = ?", viewer)
+		_ = core.InvalidatePermSet(context.Background())
+	})
+	super, err := dao.NewRole().FirstByTitle(ctx, core.RoleSuper)
+	require.NoError(t, err)
+	require.NoError(t, dao.NewRbacUserRole().Creates(ctx, []*model.RbacUserRole{{UserID: 813, RoleID: super.ID}}))
+
+	code, body := Do(r, http.MethodPut, "/admin/rbac/roles/users/811", map[string]any{
+		"roleIds": []uint{viewer},
+	})
+	assertBizError(t, code, body, http.StatusBadRequest, ecode.RoleSelfSuperRevokeDenied.Code())
+
+	ids, err := dao.NewRbacUserRole().RoleIDsOfUser(ctx, 811)
+	require.NoError(t, err)
+	assert.Equal(t, []uint{super.ID}, ids, "拒绝时零变更：811 仍持 super")
 }
