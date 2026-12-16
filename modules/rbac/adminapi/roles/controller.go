@@ -125,8 +125,8 @@ func (c *Controller) Delete(ctx *gin.Context) {
 	rru.Delete(nil)
 }
 
-// Permissions 角色当前权限点列表（替换界面回显）。
-func (c *Controller) Permissions(ctx *gin.Context) {
+// Authorization 角色授权快照（菜单 id 集 + 权限点 id 集，各升序；授权界面回显）。
+func (c *Controller) Authorization(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
 	id := valutil.Int(ctx.Param("id"))
@@ -135,18 +135,28 @@ func (c *Controller) Permissions(ctx *gin.Context) {
 		return
 	}
 
-	records, err := new(svc.Service).PermissionsOfRole(ctx.Request.Context(), uint(id))
+	snapshot, err := new(svc.Service).Authorization(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return
 	}
 
-	rru.Retrieve(records)
+	rru.Retrieve(snapshot)
 }
 
-// ReplacePermissions 角色-权限全量替换（差集增删保留交集）。
-func (c *Controller) ReplacePermissions(ctx *gin.Context) {
+// ReplaceAuthorization 角色授权全量替换（菜单绑定与权限点绑定单事务双写；
+// 操作者=当前登录用户，授权边界在 service/dao 判定：非 super 不得新增自身
+// 未持有的权限点；保留角色 super 的授权不可替换；勾选页面须连同入口权限点
+// 一并授权）。
+func (c *Controller) ReplaceAuthorization(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
+
+	htx, err := httpcontext.Parse(ctx)
+	if err != nil || htx == nil || htx.User() == nil || htx.User().GetID() == 0 {
+		rru.WithError(xerror.NewXCode(xcode.Unauthorized))
+		return
+	}
+	actorID := htx.User().GetID()
 
 	id := valutil.Int(ctx.Param("id"))
 	if id <= 0 {
@@ -154,13 +164,18 @@ func (c *Controller) ReplacePermissions(ctx *gin.Context) {
 		return
 	}
 
-	var in svc.ReplacePermissionsRequest
+	var in svc.AuthorizationSnapshot
 	if err := ctx.ShouldBindJSON(&in); nil != err {
 		rru.WithError(err)
 		return
 	}
 
-	if err := new(svc.Service).ReplacePermissions(ctx.Request.Context(), uint(id), in.PermissionIDs); nil != err {
+	if err := in.Validate(); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	if err := new(svc.Service).ReplaceAuthorization(ctx.Request.Context(), actorID, uint(id), &in); nil != err {
 		rru.WithError(err)
 		return
 	}

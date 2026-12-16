@@ -49,11 +49,6 @@ func (in *ModifyRequest) Validate() error {
 	return nil
 }
 
-// ReplacePermissionsRequest 角色-权限全量替换。
-type ReplacePermissionsRequest struct {
-	PermissionIDs []uint `json:"permissionIds"`
-}
-
 // ReplaceUserRolesRequest 用户-角色全量替换。
 type ReplaceUserRolesRequest struct {
 	RoleIDs []uint `json:"roleIds"`

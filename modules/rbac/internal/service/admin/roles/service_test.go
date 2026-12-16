@@ -5,12 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/global"
 	"server-api/modules/rbac/internal/attr"
 	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/model"
 	"server-api/testhelper"
 )
@@ -20,7 +23,9 @@ func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) 
 func setupRoles(t *testing.T) {
 	t.Helper()
 	db, _ := global.Database().Get(dao.DBName())
-	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
+	// 角色授权合并写入同时落菜单绑定：menus/role_menus 两表一并自建
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
+		&model.Menu{}, &model.RoleMenu{}))
 	cleanup := func() {
 		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (601, 602, 603, 604)")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'svc-roles-%')")
@@ -73,41 +78,81 @@ func TestRolesCRUD(t *testing.T) {
 	assert.Error(t, err, "软删后详情应 404 语义")
 }
 
-// TestRolePermissionsReplace 角色-权限全量替换语义（PUT）：
-// 差集增删、保留交集；写后失效；不存在的权限点拒绝。
-func TestRolePermissionsReplace(t *testing.T) {
+// TestRoleAuthorizationReplace 角色授权全量替换（PUT）语义：差集增删、保留
+// 交集；写后失效；不存在的权限点拒绝且零变更；非 super 操作者新增未持有权限点
+// 预检即拒；保留角色 super 的授权不可替换。操作者为 super 持有人（可授任意权限点）。
+func TestRoleAuthorizationReplace(t *testing.T) {
 	setupRoles(t)
 	ctx := context.Background()
+	super := bindSuper(t, 603)
+	actor := uint(603)
 
 	role, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-perm", State: 1, DataScope: 1})
 	require.NoError(t, err)
 
 	db, _ := global.Database().Get(dao.DBName())
-	p1 := &model.Permission{Type: 1, Title: "r1", Method: "GET", Path: "/admin/rbac/svc-r1", State: 1}
-	p2 := &model.Permission{Type: 1, Title: "r2", Method: "GET", Path: "/admin/rbac/svc-r2", State: 1}
-	p3 := &model.Permission{Type: 1, Title: "r3", Method: "GET", Path: "/admin/rbac/svc-r3", State: 1}
+	p1 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "r1", Method: "GET", Path: "/admin/rbac/svc-r1", State: 1}
+	p2 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "r2", Method: "GET", Path: "/admin/rbac/svc-r2", State: 1}
+	p3 := &model.Permission{Type: attr.PermissionTypeAPI, Title: "r3", Method: "GET", Path: "/admin/rbac/svc-r3", State: 1}
 	require.NoError(t, db.Create(p1).Error)
 	require.NoError(t, db.Create(p2).Error)
 	require.NoError(t, db.Create(p3).Error)
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM permissions WHERE path IN (?, ?, ?)", p1.Path, p2.Path, p3.Path)
+	})
 
-	// 初次全量：[p1, p2]
-	require.NoError(t, new(Service).ReplacePermissions(ctx, role.ID, []uint{p1.ID, p2.ID}))
-	ids, err := dao.NewRolePermission().PermissionIDsOfRole(ctx, role.ID)
+	svc := new(Service)
+	// 初次全量：[p1, p2]（乱序提交，回读升序）
+	require.NoError(t, svc.ReplaceAuthorization(ctx, actor, role.ID,
+		&AuthorizationSnapshot{PermissionIDs: []uint{p2.ID, p1.ID}}))
+	got, err := svc.Authorization(ctx, role.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{p1.ID, p2.ID}, ids)
+	assert.Equal(t, []uint{p1.ID, p2.ID}, got.PermissionIDs)
+	assert.Empty(t, got.MenuIDs)
 
 	// 再替换：[p2, p3]——p1 删、p2 留、p3 增
-	require.NoError(t, new(Service).ReplacePermissions(ctx, role.ID, []uint{p2.ID, p3.ID}))
-	ids, err = dao.NewRolePermission().PermissionIDsOfRole(ctx, role.ID)
+	require.NoError(t, svc.ReplaceAuthorization(ctx, actor, role.ID,
+		&AuthorizationSnapshot{PermissionIDs: []uint{p3.ID, p2.ID}}))
+	got, err = svc.Authorization(ctx, role.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{p2.ID, p3.ID}, ids, "全量替换语义：差集增删保留交集")
+	assert.Equal(t, []uint{p2.ID, p3.ID}, got.PermissionIDs, "全量替换语义：差集增删保留交集")
 
 	// 不存在的权限点 → 拒绝且零变更
-	err = new(Service).ReplacePermissions(ctx, role.ID, []uint{p3.ID, 99999})
+	err = svc.ReplaceAuthorization(ctx, actor, role.ID, &AuthorizationSnapshot{PermissionIDs: []uint{p3.ID, 99999}})
 	assert.Error(t, err, "绑定不存在的权限点应拒绝")
-	ids, err = dao.NewRolePermission().PermissionIDsOfRole(ctx, role.ID)
+	got, err = svc.Authorization(ctx, role.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{p2.ID, p3.ID}, ids, "拒绝时零变更（事务回滚语义）")
+	assert.Equal(t, []uint{p2.ID, p3.ID}, got.PermissionIDs, "拒绝时零变更（事务回滚语义）")
+
+	// 非 super 操作者（604 无绑定）新增未持有权限点：预检即拒
+	assertServiceCode(t, svc.ReplaceAuthorization(ctx, 604, role.ID,
+		&AuthorizationSnapshot{PermissionIDs: []uint{p1.ID}}), ecode.AuthorizationExceedsActor.Code())
+	// 保留角色 super 的授权不可替换
+	assertServiceCode(t, svc.ReplaceAuthorization(ctx, actor, super.ID,
+		&AuthorizationSnapshot{PermissionIDs: []uint{p1.ID}}), ecode.RoleSuperProtected.Code())
+	// 角色不存在：写入与回读均报错
+	assert.Error(t, svc.ReplaceAuthorization(ctx, actor, 99999, &AuthorizationSnapshot{}), "角色不存在应拒绝")
+	_, err = svc.Authorization(ctx, 99999)
+	assert.Error(t, err, "角色不存在回读应报错")
+
+	got, err = svc.Authorization(ctx, role.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []uint{p2.ID, p3.ID}, got.PermissionIDs, "拒绝时零变更")
+}
+
+// TestAuthorizationSnapshotValidate 请求校验：任一 id 为 0 拒绝（参数错误）；
+// 空集=清空绑定，放行。
+func TestAuthorizationSnapshotValidate(t *testing.T) {
+	assert.NoError(t, (&AuthorizationSnapshot{MenuIDs: []uint{1}, PermissionIDs: []uint{2}}).Validate())
+	assert.NoError(t, (&AuthorizationSnapshot{}).Validate(), "空集=清空绑定，放行")
+
+	err := (&AuthorizationSnapshot{MenuIDs: []uint{1, 0}}).Validate()
+	assert.Error(t, err)
+	assert.True(t, xerror.IsErrorCode(err, xcode.RequestParamError.Code()), "菜单 id 为 0 应返回参数错误，got %v", err)
+
+	err = (&AuthorizationSnapshot{PermissionIDs: []uint{0}}).Validate()
+	assert.Error(t, err)
+	assert.True(t, xerror.IsErrorCode(err, xcode.RequestParamError.Code()), "权限点 id 为 0 应返回参数错误，got %v", err)
 }
 
 // TestUserRoleReplace 用户角色全量替换（PUT）语义：差集增删+失效扇出。

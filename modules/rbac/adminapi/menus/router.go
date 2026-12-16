@@ -14,9 +14,5 @@ func Register(router gin.IRouter) {
 		ma.GET("/:id", api.Detail)
 		ma.PUT("/:id", api.Modify)
 		ma.DELETE("/:id", api.Delete)
-
-		// 角色-菜单绑定（嵌套资源）
-		ma.GET("/:id/role-menus", api.RoleMenus)
-		ma.PUT("/:id/role-menus", api.ReplaceRoleMenus)
 	}
 }

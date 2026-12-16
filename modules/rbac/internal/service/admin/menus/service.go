@@ -9,7 +9,8 @@ import (
 	"server-api/modules/rbac/internal/model"
 )
 
-// Service 菜单管理能力包（树 CRUD+角色-菜单替换+用户菜单树出口）。
+// Service 菜单管理能力包（树 CRUD+用户菜单树出口；角色-菜单绑定归角色授权
+// 合并写入，见 roles 能力包）。
 type Service struct{}
 
 // Tree 启用菜单全树（管理面列表；全树缓存——版本号失效同权限集）。
@@ -82,19 +83,6 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 	return core.InvalidatePermSet(ctx)
 }
 
-// ReplaceRoleMenus 角色-菜单全量替换（dao 事务原子；缓存失效挂尾）。
-func (s *Service) ReplaceRoleMenus(ctx context.Context, roleID uint, menuIDs []uint) error {
-	if err := dao.NewRoleMenu().ReplaceRoleMenus(ctx, roleID, menuIDs); err != nil {
-		return err
-	}
-	return core.InvalidatePermSet(ctx)
-}
-
-// MenusOfRole 角色当前菜单 id 集（替换界面回显）。
-func (s *Service) MenusOfRole(ctx context.Context, roleID uint) ([]uint, error) {
-	return dao.NewRoleMenu().MenuIDsOfRole(ctx, roleID)
-}
-
 // MenusOfUser 用户菜单树（profile 出口；super=全量启用菜单——含未分配；
 // 其余按角色授权过滤）。
 func (s *Service) MenusOfUser(ctx context.Context, userID uint) ([]MenuNode, error) {
@@ -163,18 +151,4 @@ func toEntity(m *model.Menu) *entity {
 		ParentID: m.ParentID, Title: m.Title, Type: uint8(m.Type), Path: m.Path,
 		PermissionID: m.PermissionID, Sort: m.Sort, Hidden: m.Hidden, State: m.State,
 	}
-}
-
-// uniqueIDs 去重保序。
-func uniqueIDs(ids []uint) []uint {
-	seen := make(map[uint]struct{}, len(ids))
-	out := make([]uint, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	return out
 }

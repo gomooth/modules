@@ -4,23 +4,19 @@ import (
 	"context"
 
 	"github.com/gomooth/framework/dbrepo"
-	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
-	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/model"
 )
 
-// IRolePermission 角色-权限关联数据访问（全量替换语义的原子块）。
+// IRolePermission 角色-权限关联数据访问（全量替换归角色授权合并写入，见
+// IRoleAuthorization）。
 type IRolePermission interface {
 	Creates(ctx context.Context, rps []*model.RolePermission) error
-	// ReplacePermissions 角色-权限全量替换（差集三段式+复活——事务原子：
-	// 存在性校验→删差→增差（软删行复活）；不存在即回滚零变更）。
-	ReplacePermissions(ctx context.Context, roleID uint, permissionIDs []uint) error
-	// DeleteByRole 清空角色的全部权限关联（软删；PUT 全量替换的前半段）。
+	// DeleteByRole 清空角色的全部权限关联（软删）。
 	DeleteByRole(ctx context.Context, roleID uint) error
-	// PermissionIDsOfRole 角色当前的权限点 id 集（PUT 替换的差集计算用）。
+	// PermissionIDsOfRole 角色当前的权限点 id 集（授权范围判定的现状集）。
 	PermissionIDsOfRole(ctx context.Context, roleID uint) ([]uint, error)
 }
 
@@ -56,31 +52,5 @@ func (u *rolePermission) DeleteByRole(ctx context.Context, roleID uint) error {
 }
 
 func (u *rolePermission) PermissionIDsOfRole(ctx context.Context, roleID uint) ([]uint, error) {
-	var ids []uint
-	err := u.db.WithContext(ctx).
-		Model(&model.RolePermission{}).
-		Where("role_id = ?", roleID).
-		Pluck("permission_id", &ids).Error
-	if err != nil {
-		return nil, wrapDBErr(err)
-	}
-	return ids, nil
-}
-
-// ReplacePermissions 角色-权限全量替换（事务原子）。
-func (u *rolePermission) ReplacePermissions(ctx context.Context, roleID uint, permissionIDs []uint) error {
-	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if dedup := uniqueIDs(permissionIDs); len(dedup) > 0 {
-			var cnt int64
-			if err := tx.Model(&model.Permission{}).Where("id IN ?", dedup).Count(&cnt).Error; err != nil {
-				return wrapDBErr(err)
-			}
-			if cnt != int64(len(dedup)) {
-				return xerror.NewXCode(ecode.PermissionsNotFound)
-			}
-		}
-		return replaceJoinRows(tx, roleID, "role_id", permissionIDs,
-			&model.RolePermission{}, "permission_id",
-			func(pid uint) any { return &model.RolePermission{RoleID: roleID, PermissionID: pid} })
-	})
+	return txPermissionIDsOfRole(u.db.WithContext(ctx), roleID)
 }

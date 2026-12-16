@@ -31,7 +31,7 @@ func TestMatchPermission(t *testing.T) {
 		{"前缀授权不越界", []model.Permission{apiPerm("GET", "/admin/rbac/users/*")}, "GET", "/admin/rbac/usersx/101", false},
 		{"参数段通配命中", []model.Permission{apiPerm("PUT", "/admin/rbac/roles/:id")}, "PUT", "/admin/rbac/roles/5", true},
 		{"参数段通配不吞多段", []model.Permission{apiPerm("PUT", "/admin/rbac/roles/:id")}, "PUT", "/admin/rbac/roles/5/extra", false},
-		{"参数段+前缀组合", []model.Permission{apiPerm("GET", "/admin/rbac/roles/:id/permissions")}, "GET", "/admin/rbac/roles/7/permissions", true},
+		{"参数段+前缀组合", []model.Permission{apiPerm("GET", "/admin/rbac/roles/:id/authorization")}, "GET", "/admin/rbac/roles/7/authorization", true},
 		{"空权限集拒绝", nil, "GET", "/admin/rbac/roles", false},
 		{"停用权限点不参与", []model.Permission{{Type: attr.PermissionTypeAPI, Method: "GET", Path: "/admin/rbac/roles", State: 0}}, "GET", "/admin/rbac/roles", false},
 		{"非 API 点不参与", []model.Permission{{Type: attr.PermissionTypeMenu, Method: "GET", Path: "/admin/rbac/roles", State: 1}}, "GET", "/admin/rbac/roles", false},

@@ -16,9 +16,9 @@ func Register(router gin.IRouter) {
 		ra.PUT("/:id", api.Modify)
 		ra.DELETE("/:id", api.Delete)
 
-		// 角色-权限全量替换（嵌套资源：角色名下的权限集）
-		ra.GET("/:id/permissions", api.Permissions)
-		ra.PUT("/:id/permissions", api.ReplacePermissions)
+		// 角色授权（菜单绑定 + 权限点绑定合并读写：角色名下的嵌套资源）
+		ra.GET("/:id/authorization", api.Authorization)
+		ra.PUT("/:id/authorization", api.ReplaceAuthorization)
 
 		// 用户-角色绑定（管理面紧凑单域承载；用户资源以 id 直挂）
 		ra.GET("/users/:userID", api.UserRoles)

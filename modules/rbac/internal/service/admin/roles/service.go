@@ -16,7 +16,8 @@ import (
 )
 
 // Service 角色管理能力包（面适配服务，只被 adminapi import；覆盖角色
-// CRUD、角色-权限/用户-角色全量替换、profile 出口——管理面紧凑单域）。
+// CRUD、角色授权（菜单+权限点）合并读写、用户-角色全量替换、profile 出口
+// ——管理面紧凑单域）。
 type Service struct{}
 
 // Paginate 角色分页列表。
@@ -118,15 +119,67 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 	return core.InvalidatePermSet(ctx)
 }
 
-// ReplacePermissions 角色-权限全量替换（dao 事务原子；缓存失效挂尾）。
-func (s *Service) ReplacePermissions(ctx context.Context, roleID uint, permissionIDs []uint) error {
+// Authorization 角色授权快照（菜单 id 集 + 权限点 id 集，各升序；授权界面回显）。
+func (s *Service) Authorization(ctx context.Context, roleID uint) (*AuthorizationSnapshot, error) {
 	if _, err := dao.NewRole().First(ctx, roleID); err != nil {
+		return nil, err
+	}
+	snapshot, err := dao.NewRoleAuthorization().AuthorizationOfRole(ctx, roleID)
+	if err != nil {
+		return nil, err
+	}
+	return &AuthorizationSnapshot{MenuIDs: snapshot.MenuIDs, PermissionIDs: snapshot.PermissionIDs}, nil
+}
+
+// ReplaceAuthorization 角色授权全量替换（菜单绑定与权限点绑定 dao 单事务双写；
+// 缓存失效挂尾）。授权守卫在事务内判定为准；进入事务前先做一遍非事务预检
+// （角色存在 → 保留角色 → 授予范围），同样的规则序、不进事务即拒——菜单/
+// 权限点存在性与入口点不变量由事务内守卫判定（dao 复查为准）。
+func (s *Service) ReplaceAuthorization(ctx context.Context, actorID, roleID uint, in *AuthorizationSnapshot) error {
+	if err := precheckReplaceAuthorization(ctx, actorID, roleID, in); err != nil {
 		return err
 	}
-	if err := dao.NewRolePermission().ReplacePermissions(ctx, roleID, permissionIDs); err != nil {
+	if err := dao.NewRoleAuthorization().ReplaceAuthorizationGuarded(ctx, actorID, roleID,
+		in.MenuIDs, in.PermissionIDs, core.RoleSuper); err != nil {
 		return err
 	}
 	return core.InvalidatePermSet(ctx)
+}
+
+// precheckReplaceAuthorization 非事务预检：与事务内守卫同一规则序（角色存在 →
+// 保留角色 super 受保护 → 授予范围），让明显越界的请求不进事务即拒；角色
+// 不存在按事务内同码论。结论不作为授权依据——预检与事务之间的状态变化由
+// 事务内复判兜底；边界读出错的落向与事务内一致（只收紧不放开）。
+func precheckReplaceAuthorization(ctx context.Context, actorID, roleID uint, in *AuthorizationSnapshot) error {
+	record, err := dao.NewRole().First(ctx, roleID)
+	if err != nil {
+		if xerror.IsErrorCode(err, xcode.DBRecordNotFound.Code()) {
+			return xerror.NewXCode(ecode.RolesNotFound)
+		}
+		return err
+	}
+	if record.Title == core.RoleSuper {
+		return xerror.NewXCode(ecode.RoleSuperProtected)
+	}
+	bind := dao.NewRbacUserRole()
+	actorSuper, err := bind.IsSuper(ctx, actorID, core.RoleSuper)
+	if err != nil {
+		actorSuper = false
+	}
+	if !actorSuper {
+		held, err := bind.PermissionIDsOfUserHeld(ctx, actorID)
+		if err != nil {
+			held = nil
+		}
+		current, err := dao.NewRolePermission().PermissionIDsOfRole(ctx, roleID)
+		if err != nil {
+			return err
+		}
+		if _, hit := dao.FirstNotIn(dao.AddedIDs(current, in.PermissionIDs), held); hit {
+			return xerror.NewXCode(ecode.AuthorizationExceedsActor)
+		}
+	}
+	return nil
 }
 
 // beforeReplaceUserRolesTxHook 预检通过后、事务执行前的注入缝，仅测试设置
@@ -194,7 +247,7 @@ func precheckReplaceUserRoles(ctx context.Context, actorID, userID uint, roleIDs
 		if err != nil {
 			return err
 		}
-		if _, hit := firstGrantOutsideHeld(current, roleIDs, held); hit {
+		if _, hit := dao.FirstNotIn(dao.AddedIDs(current, roleIDs), held); hit {
 			return xerror.NewXCode(ecode.RoleGrantExceedsActor)
 		}
 	}
@@ -214,45 +267,6 @@ func containsID(ids []uint, id uint) bool {
 		}
 	}
 	return false
-}
-
-// firstGrantOutsideHeld 请求集里首个「现状未绑定且操作者未持有」的角色 id
-// （授予范围判定；事务内按同口径以 dao 的差集判定为准）。
-func firstGrantOutsideHeld(current, requested, held []uint) (uint, bool) {
-	cur := make(map[uint]struct{}, len(current))
-	for _, id := range current {
-		cur[id] = struct{}{}
-	}
-	heldSet := make(map[uint]struct{}, len(held))
-	for _, id := range held {
-		heldSet[id] = struct{}{}
-	}
-	for _, id := range requested {
-		if _, bound := cur[id]; bound {
-			continue
-		}
-		if _, ok := heldSet[id]; !ok {
-			return id, true
-		}
-	}
-	return 0, false
-}
-
-// PermissionsOfRole 角色当前权限点列表（替换界面的现状回显）。
-func (s *Service) PermissionsOfRole(ctx context.Context, roleID uint) ([]*permBrief, error) {
-	ids, err := dao.NewRolePermission().PermissionIDsOfRole(ctx, roleID)
-	if err != nil {
-		return nil, err
-	}
-	perms, err := dao.NewPermission().ListByIDs(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*permBrief, 0, len(perms))
-	for i := range perms {
-		out = append(out, toPermBrief(&perms[i]))
-	}
-	return out, nil
 }
 
 // Profile 当前登录者的角色与权限集（前端路由判定数据源）。

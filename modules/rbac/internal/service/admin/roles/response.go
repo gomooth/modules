@@ -2,6 +2,8 @@ package roles
 
 import (
 	"github.com/gomooth/pkg/http/httpmodel"
+	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 )
 
 // entity 角色响应模型（能力包私有，经 Controller 透传给 restful 框架）。
@@ -40,4 +42,24 @@ type ProfileEntity struct {
 	Roles       []*roleBrief `json:"roles"`
 	Permissions []*permBrief `json:"permissions"`
 	IsSuper     bool         `json:"isSuper"`
+}
+
+// AuthorizationSnapshot 角色授权（请求体与响应体同形）：菜单 id 集与权限点
+// id 集（响应升序、空集为空数组）。PUT 为全量替换语义，空集=清空对应绑定；
+// 勾选页面须连同其入口权限点一并授权。
+type AuthorizationSnapshot struct {
+	MenuIDs       []uint `json:"menuIds"`
+	PermissionIDs []uint `json:"permissionIds"`
+}
+
+// Validate 请求校验：菜单与权限点 id 必须为正（空列表=清空绑定，放行）。
+func (in *AuthorizationSnapshot) Validate() error {
+	for _, ids := range [][]uint{in.MenuIDs, in.PermissionIDs} {
+		for _, id := range ids {
+			if id == 0 {
+				return xerror.NewXCode(xcode.RequestParamError, "菜单与权限点 id 必须大于 0")
+			}
+		}
+	}
+	return nil
 }

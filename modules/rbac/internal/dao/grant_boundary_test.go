@@ -62,18 +62,18 @@ func seedBoundary(t *testing.T) boundaryRoles {
 
 // TestAddedIDsAndFirstNotIn 纯函数：请求集 − 现状集（去重保序）；首个未持有项。
 func TestAddedIDsAndFirstNotIn(t *testing.T) {
-	assert.Equal(t, []uint{3}, addedIDs([]uint{1, 2}, []uint{2, 3, 3}), "请求集 − 现状集，重复请求去重")
-	assert.Equal(t, []uint{4, 3}, addedIDs([]uint{1}, []uint{4, 3}), "按请求顺序保序")
-	assert.Empty(t, addedIDs([]uint{1}, []uint{1}), "全部已持有 → 空")
-	assert.Empty(t, addedIDs(nil, nil))
+	assert.Equal(t, []uint{3}, AddedIDs([]uint{1, 2}, []uint{2, 3, 3}), "请求集 − 现状集，重复请求去重")
+	assert.Equal(t, []uint{4, 3}, AddedIDs([]uint{1}, []uint{4, 3}), "按请求顺序保序")
+	assert.Empty(t, AddedIDs([]uint{1}, []uint{1}), "全部已持有 → 空")
+	assert.Empty(t, AddedIDs(nil, nil))
 
-	id, hit := firstNotIn([]uint{3, 4}, []uint{1, 3})
+	id, hit := FirstNotIn([]uint{3, 4}, []uint{1, 3})
 	assert.True(t, hit)
 	assert.Equal(t, uint(4), id)
 
-	_, hit = firstNotIn([]uint{3}, []uint{1, 3})
+	_, hit = FirstNotIn([]uint{3}, []uint{1, 3})
 	assert.False(t, hit)
-	_, hit = firstNotIn(nil, nil)
+	_, hit = FirstNotIn(nil, nil)
 	assert.False(t, hit)
 }
 

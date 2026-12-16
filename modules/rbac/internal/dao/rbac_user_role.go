@@ -7,7 +7,6 @@ import (
 	"github.com/gomooth/framework/dbrepo"
 	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"server-api/internal/global"
 	"server-api/modules/rbac/internal/ecode"
@@ -33,6 +32,9 @@ type IRbacUserRole interface {
 	IsSuper(ctx context.Context, userID uint, superTitle string) (bool, error)
 	// RolesOfUserHeld 用户持有的启用角色 id 集（有效绑定+启用角色）。
 	RolesOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
+	// PermissionIDsOfUserHeld 用户经角色路径持有的权限点 id 集（有效绑定+
+	// 启用角色+有效关联；不看权限点启停——非事务读，service 预检用）。
+	PermissionIDsOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
 	// RoleIDsOfUser 用户当前有效绑定的角色 id 集（不看角色启停——授权范围
 	// 判定的现状集）。
 	RoleIDsOfUser(ctx context.Context, userID uint) ([]uint, error)
@@ -153,7 +155,7 @@ func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, actorID, targetUser
 			if err != nil {
 				return err
 			}
-			if _, hit := firstNotIn(addedIDs(current, roleIDs), held); hit {
+			if _, hit := FirstNotIn(AddedIDs(current, roleIDs), held); hit {
 				return xerror.NewXCode(ecode.RoleGrantExceedsActor)
 			}
 		}
@@ -181,15 +183,7 @@ func ensureSuperHolderPreserved(tx *gorm.DB, userID uint, roleIDs []uint, superT
 	if superTitle == "" {
 		return nil
 	}
-	locking := func(q *gorm.DB) *gorm.DB {
-		switch tx.Dialector.Name() {
-		case "mysql", "postgres":
-			return q.Clauses(clause.Locking{Strength: "UPDATE"})
-		default:
-			// 其余驱动（sqlite 等）写事务本身串行化，不加行锁子句
-			return q
-		}
-	}
+	locking := rowLocking(tx)
 
 	var super model.Role
 	if err := locking(tx.Model(&model.Role{}).Where("title = ?", superTitle)).First(&super).Error; err != nil {

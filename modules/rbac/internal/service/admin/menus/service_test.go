@@ -106,28 +106,6 @@ func TestMenuTreeCRUD(t *testing.T) {
 	require.NoError(t, svc.Delete(ctx, created.ID))
 }
 
-// TestRoleMenusReplace 角色-菜单全量替换（差集+复活+拒绝零变更）。
-func TestRoleMenusReplace(t *testing.T) {
-	m1, m11, m12, roleA := seedMenus(t)
-	ctx := context.Background()
-	svc := new(Service)
-
-	require.NoError(t, svc.ReplaceRoleMenus(ctx, roleA, []uint{m12}))
-	ids, err := dao.NewRoleMenu().MenuIDsOfRole(ctx, roleA)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{m12}, ids)
-
-	require.NoError(t, svc.ReplaceRoleMenus(ctx, roleA, []uint{m1, m11}))
-	ids, err = dao.NewRoleMenu().MenuIDsOfRole(ctx, roleA)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{m1, m11}, ids, "差集三段式复活语义")
-
-	require.Error(t, svc.ReplaceRoleMenus(ctx, roleA, []uint{99999}))
-	ids, err = dao.NewRoleMenu().MenuIDsOfRole(ctx, roleA)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{m1, m11}, ids, "拒绝时零变更")
-}
-
 // TestMenusOfUser 用户菜单树过滤。
 func TestMenusOfUser(t *testing.T) {
 	seedMenus(t)

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"server-api/modules/rbac/internal/model"
 )
@@ -121,8 +122,9 @@ func txCurrentRoleIDs(tx *gorm.DB, userID uint) ([]uint, error) {
 	return ids, nil
 }
 
-// addedIDs 请求集 − 现状集（去重，按请求顺序保序）——本次真正新增的角色。
-func addedIDs(current, requested []uint) []uint {
+// AddedIDs 请求集 − 现状集（去重，按请求顺序保序）——本次真正新增的 id。
+// 授予范围判定只约束新增（收回不受限）；service 预检与事务内守卫共用。
+func AddedIDs(current, requested []uint) []uint {
 	cur := make(map[uint]struct{}, len(current))
 	for _, id := range current {
 		cur[id] = struct{}{}
@@ -142,8 +144,8 @@ func addedIDs(current, requested []uint) []uint {
 	return added
 }
 
-// firstNotIn 候选集中首个不在持有集内的 id（候选集有序→按序判定）。
-func firstNotIn(candidates, held []uint) (uint, bool) {
+// FirstNotIn 候选集中首个不在持有集内的 id（候选集有序→按序判定）。
+func FirstNotIn(candidates, held []uint) (uint, bool) {
 	if len(candidates) == 0 {
 		return 0, false
 	}
@@ -169,6 +171,20 @@ func containsID(ids []uint, id uint) bool {
 	return false
 }
 
+// rowLocking 按方言返回行级写锁子句包装（FOR UPDATE——当前读：读最新已提交值、
+// 并发写在锁定行上串行化）；其余驱动（sqlite 等）写事务本身串行化，不加子句。
+// 返回的包装作用于查询链末（finisher 之前）。
+func rowLocking(tx *gorm.DB) func(*gorm.DB) *gorm.DB {
+	return func(q *gorm.DB) *gorm.DB {
+		switch tx.Dialector.Name() {
+		case "mysql", "postgres":
+			return q.Clauses(clause.Locking{Strength: "UPDATE"})
+		default:
+			return q
+		}
+	}
+}
+
 // IsSuper 用户是否为有效 super 持有人（启用保留角色 + 有效绑定；非事务读，
 // service 预检用——事务内以 txIsSuper 复判为准）。保留角色不存在返 false。
 func (u *rbacUserRole) IsSuper(ctx context.Context, userID uint, superTitle string) (bool, error) {
@@ -183,6 +199,12 @@ func (u *rbacUserRole) IsSuper(ctx context.Context, userID uint, superTitle stri
 // RolesOfUserHeld 用户持有的启用角色 id 集（非事务读；口径同 txRolesOfUserHeld）。
 func (u *rbacUserRole) RolesOfUserHeld(ctx context.Context, userID uint) ([]uint, error) {
 	return txRolesOfUserHeld(u.db.WithContext(ctx), userID)
+}
+
+// PermissionIDsOfUserHeld 用户经角色路径持有的权限点 id 集（非事务读；口径同
+// txPermissionIDsOfUserHeld——service 预检用，事务内复判为准）。
+func (u *rbacUserRole) PermissionIDsOfUserHeld(ctx context.Context, userID uint) ([]uint, error) {
+	return txPermissionIDsOfUserHeld(u.db.WithContext(ctx), userID)
 }
 
 // RoleIDsOfUser 用户当前有效绑定的角色 id 集（非事务读；不看角色启停）。

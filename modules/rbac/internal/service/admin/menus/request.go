@@ -40,8 +40,3 @@ type ModifyRequest struct {
 type TreeRequest struct {
 	httpmodel.SearchRequest
 }
-
-// ReplaceRoleMenusRequest 角色-菜单全量替换。
-type ReplaceRoleMenusRequest struct {
-	MenuIDs []uint `json:"menuIds"`
-}
