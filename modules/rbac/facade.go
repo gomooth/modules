@@ -75,3 +75,10 @@ func (f *facade) RolesOfUser(ctx context.Context, userID int64) ([]RoleBrief, er
 	}
 	return out, nil
 }
+
+// RegisterMenuResolver 宿主登记权限点归属菜单解析器（单值，后登记覆盖；nil=
+// 注销）：同步建行与管理端启动补解析共用同一解析器。入参为剥离端口段的
+// API 路径，返回菜单路径与是否命中。映射表属宿主，市场不内置。
+func RegisterMenuResolver(r core.MenuResolver) {
+	core.SetMenuResolver(r)
+}

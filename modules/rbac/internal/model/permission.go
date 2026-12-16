@@ -18,6 +18,7 @@ type Permission struct {
 	Method string              `gorm:"not null;size:16;default:'';comment:HTTP 方法（API 点）;index:idx_api_point,priority:1"`
 	Path   string              `gorm:"not null;size:255;default:'';comment:路由路径（API 点，含 :param 注册形态）;index:idx_api_point,priority:2,length:170"`
 	State  int8                `gorm:"not null;default:0;comment:状态（1 启用）"`
+	MenuID *uint               `gorm:"index;comment:归属菜单 id（NULL=系统未解析，0=钉为未归属，>0=归属；软引用）"`
 
 	CreatedAt time.Time      `gorm:"not null;default:current_timestamp"`
 	UpdatedAt time.Time      `gorm:"not null;default:current_timestamp"`

@@ -91,6 +91,15 @@ func (m *module) Register() {
 	// 超管种子（迁移后执行的 BootHook——幂等 FirstOrCreate）
 	registry.RegisterBootHook(SeedSuper)
 
+	// 权限点归属菜单补解析（管理端作用域启动钩子：宿主经 RegisterMenuResolver
+	// 登记了解析器才运行——路由驱动回填 NULL 归属；未登记零开销）
+	registry.RegisterBootHookScoped(registry.ScopeAdmin, func(ctx context.Context) error {
+		if !core.HasMenuResolver() {
+			return nil
+		}
+		return core.ResolvePermissionMenus(ctx)
+	})
+
 	// 权限点同步命令：-mode=cmd -cmd.name=rbac:sync-permissions（扫管理端
 	// 全路由增量入库；装后第一步）
 	registry.RegisterCommand(registry.Command{

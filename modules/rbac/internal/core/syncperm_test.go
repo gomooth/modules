@@ -56,6 +56,7 @@ func TestSyncPermissions(t *testing.T) {
 	}
 	assert.Equal(t, "GET", byPath["/sync-test/alpha"].Method)
 	assert.Equal(t, "POST", byPath["/sync-test/beta/:id"].Method, "参数路由存注册形态")
+	assert.Nil(t, byPath["/sync-test/alpha"].MenuID, "未注入解析器时新建行归属保持未解析")
 
 	// 手工改 title（既有定制保护验证）
 	require.NoError(t, db.Model(&model.Permission{}).

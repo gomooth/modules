@@ -13,4 +13,5 @@ type entity struct {
 	Method string `json:"method"`
 	Path   string `json:"path"`
 	State  int8   `json:"state"`
+	MenuID *uint  `json:"menuId"`
 }

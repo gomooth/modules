@@ -9,7 +9,8 @@ import (
 )
 
 // Menu 菜单树节点（前端动态路由数据源）：目录/菜单/按钮三级；Path=前端
-// 路由（按钮级空）；PermissionID 软引用 permissions.id（按钮级绑定 API 权限点）。
+// 路由（按钮级空）；PermissionID 软引用 permissions.id（页面入口权限点——
+// 页面菜单的入口 API 点，归属随页面不可改）。
 type Menu struct {
 	ID uint `gorm:"primaryKey"`
 
@@ -17,7 +18,7 @@ type Menu struct {
 	Title        string        `gorm:"not null;size:64;comment:显示名"`
 	Type         attr.MenuType `gorm:"not null;default:1;comment:菜单类型"`
 	Path         string        `gorm:"not null;size:255;default:'';comment:前端路由"`
-	PermissionID uint          `gorm:"not null;default:0;comment:绑定权限点 id（软引用，0=无）"`
+	PermissionID uint          `gorm:"not null;default:0;comment:页面入口权限点 id（软引用，0=无）"`
 	Sort         int           `gorm:"not null;default:0;comment:同级排序"`
 	Hidden       bool          `gorm:"not null;default:false;comment:隐藏（仍授权）"`
 	State        int8          `gorm:"not null;default:0;comment:状态（1 启用）"`

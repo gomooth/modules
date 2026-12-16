@@ -3,6 +3,7 @@ package dao
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gomooth/framework/dbquery"
@@ -26,6 +27,15 @@ type IPermission interface {
 	PermissionsOfUser(ctx context.Context, userID uint) ([]model.Permission, error)
 	// ListByIDs 按 id 集批量查询。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Permission, error)
+	// ListByAPIPoints 按 (method, path) 集取归属未解析（menu_id IS NULL）的
+	// API 权限点行（启动补解析数据源；空集返回空）。
+	ListByAPIPoints(ctx context.Context, points [][2]string) ([]model.Permission, error)
+	// SetMenuID 设置归属菜单（0=钉为未归属；编辑路径——入口锁与菜单存在性
+	// 由调用方判定）。
+	SetMenuID(ctx context.Context, id, menuID uint) error
+	// UpdateMenuIDIfNull 仅当归属仍为 NULL 时回填（启动补解析——非空值绝不
+	// 动，并发补解析/编辑互不覆盖）。返回是否有行被更新。
+	UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (bool, error)
 	// ConvergeDuplicateAPIPoints 存量重复权限点收敛（同 (method, path, type)
 	// 组内保留最小 id）：迁移角色绑定、用户直授与页面入口引用后软删多余行，
 	// 返回（收敛行数, 迁移绑定数——页面入口改指不计入）。
@@ -285,4 +295,52 @@ func (u *permission) ListByIDs(ctx context.Context, ids []uint) ([]model.Permiss
 		return nil, wrapDBErr(err)
 	}
 	return perms, nil
+}
+
+// ListByAPIPoints 按 (method, path) 集取归属未解析的 API 权限点行：仅 API
+// 类型、menu_id IS NULL、点集内命中——路由已消失的行不取（补解析路由驱动）。
+// 点集为路由表字面量（包内生成，非外部输入），OR 展开匹配。
+func (u *permission) ListByAPIPoints(ctx context.Context, points [][2]string) ([]model.Permission, error) {
+	if len(points) == 0 {
+		return []model.Permission{}, nil
+	}
+	conds := make([]string, 0, len(points))
+	args := make([]interface{}, 0, len(points)*2)
+	for _, pt := range points {
+		conds = append(conds, "(method = ? AND path = ?)")
+		args = append(args, pt[0], pt[1])
+	}
+	var perms []model.Permission
+	err := u.db.WithContext(ctx).
+		Where("type = ?", attr.PermissionTypeAPI).
+		Where("menu_id IS NULL").
+		Where(strings.Join(conds, " OR "), args...).
+		Find(&perms).Error
+	if err != nil {
+		return nil, wrapDBErr(err)
+	}
+	return perms, nil
+}
+
+// SetMenuID 设置权限点归属菜单（0=钉为未归属）。
+func (u *permission) SetMenuID(ctx context.Context, id, menuID uint) error {
+	if err := u.db.WithContext(ctx).
+		Model(&model.Permission{}).
+		Where("id = ?", id).
+		Update("menu_id", menuID).Error; err != nil {
+		return wrapDBErr(err)
+	}
+	return nil
+}
+
+// UpdateMenuIDIfNull 仅当归属仍为 NULL 时回填，返回是否有行被更新。
+func (u *permission) UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (bool, error) {
+	res := u.db.WithContext(ctx).
+		Model(&model.Permission{}).
+		Where("id = ? AND menu_id IS NULL", id).
+		Update("menu_id", menuID)
+	if res.Error != nil {
+		return false, wrapDBErr(res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }

@@ -23,6 +23,12 @@ type IMenu interface {
 	MenusOfUser(ctx context.Context, userID uint) ([]model.Menu, error)
 	// All 启用菜单全集（树形响应数据源）。
 	All(ctx context.Context) ([]model.Menu, error)
+	// AllIncludeDisabled 全量菜单（含停用；归属解析 path 索引底表）。
+	AllIncludeDisabled(ctx context.Context) ([]model.Menu, error)
+	// CountByPermissionID 以其为页面入口权限点的未删菜单数（入口锁定判定）。
+	CountByPermissionID(ctx context.Context, permissionID uint) (int64, error)
+	// ListByIDs 按 id 集批量查询（空集返回空）。
+	ListByIDs(ctx context.Context, ids []uint) ([]model.Menu, error)
 }
 
 type menu struct {
@@ -106,6 +112,45 @@ func (u *menu) All(ctx context.Context) ([]model.Menu, error) {
 		Order("sort asc, id asc").
 		Find(&menus).Error
 	if err != nil {
+		return nil, wrapDBErr(err)
+	}
+	return menus, nil
+}
+
+// AllIncludeDisabled 全量菜单（含停用）：归属解析以 path 建索引用——解析只管
+// id 指向，停用与否归展示层判定「未归属」。按 sort asc, id asc 稳定序。
+func (u *menu) AllIncludeDisabled(ctx context.Context) ([]model.Menu, error) {
+	var menus []model.Menu
+	err := u.db.WithContext(ctx).
+		Order("sort asc, id asc").
+		Find(&menus).Error
+	if err != nil {
+		return nil, wrapDBErr(err)
+	}
+	return menus, nil
+}
+
+// CountByPermissionID 以其为页面入口权限点的未删菜单数（软删行不计——软删
+// 视同不存在；停用菜单仍是入口，计入）。
+func (u *menu) CountByPermissionID(ctx context.Context, permissionID uint) (int64, error) {
+	var cnt int64
+	err := u.db.WithContext(ctx).
+		Model(&model.Menu{}).
+		Where("permission_id = ?", permissionID).
+		Count(&cnt).Error
+	if err != nil {
+		return 0, wrapDBErr(err)
+	}
+	return cnt, nil
+}
+
+// ListByIDs 按 id 集批量查询（空集返回空）。
+func (u *menu) ListByIDs(ctx context.Context, ids []uint) ([]model.Menu, error) {
+	if len(ids) == 0 {
+		return []model.Menu{}, nil
+	}
+	var menus []model.Menu
+	if err := u.db.WithContext(ctx).Where("id IN ?", ids).Find(&menus).Error; err != nil {
 		return nil, wrapDBErr(err)
 	}
 	return menus, nil

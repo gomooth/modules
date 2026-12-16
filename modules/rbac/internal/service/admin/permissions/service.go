@@ -5,8 +5,10 @@ import (
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
+	"github.com/gomooth/xerror/xcode"
 
 	"server-api/modules/rbac/internal/attr"
+	"server-api/modules/rbac/internal/core"
 	"server-api/modules/rbac/internal/dao"
 	"server-api/modules/rbac/internal/ecode"
 	"server-api/modules/rbac/internal/filter"
@@ -57,6 +59,41 @@ func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
 	return toEntity(record), nil
 }
 
+// Modify 修改权限点归属菜单（menuId 三态：省略/null 不改；0 钉为未归属；
+// >0 归属，菜单须存在）。页面入口权限点的归属随页面不可改——携带 menuId
+// 一律拒绝且入口锁定判定先于菜单存在性；写后失效权限集缓存。
+func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionRequest) (*entity, error) {
+	menuDAO := dao.NewMenu()
+	if in.MenuID != nil {
+		entryCnt, err := menuDAO.CountByPermissionID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if entryCnt > 0 {
+			return nil, xerror.NewXCode(ecode.PermissionMenuLocked)
+		}
+		if *in.MenuID > 0 {
+			if _, err := menuDAO.First(ctx, *in.MenuID); err != nil {
+				if xerror.IsErrorCode(err, xcode.DBRecordNotFound.Code()) {
+					return nil, xerror.NewXCode(ecode.MenusNotFound)
+				}
+				return nil, err
+			}
+		}
+		if err := dao.NewPermission().SetMenuID(ctx, id, *in.MenuID); err != nil {
+			return nil, err
+		}
+		if err := core.InvalidatePermSet(ctx); err != nil {
+			return nil, err
+		}
+	}
+	record, err := dao.NewPermission().First(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return toEntity(record), nil
+}
+
 // toEntity model → entity。
 func toEntity(p *model.Permission) *entity {
 	return &entity{
@@ -68,5 +105,6 @@ func toEntity(p *model.Permission) *entity {
 		Method:      p.Method,
 		Path:        p.Path,
 		State:       p.State,
+		MenuID:      p.MenuID,
 	}
 }

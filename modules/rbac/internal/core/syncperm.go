@@ -40,10 +40,24 @@ type SyncStats struct {
 	MovedBindings int64 // 收敛时迁移到保留行的角色绑定与用户直授数
 }
 
+// syncOptions 同步选项（With 系列注入；未传的字段取包级登记值）。
+type syncOptions struct {
+	menuResolver MenuResolver
+}
+
+// SyncOption 同步选项注入（用例内覆盖包级登记值）。
+type SyncOption func(*syncOptions)
+
+// WithMenuResolver 覆盖归属菜单解析器（未传时取 SetMenuResolver 登记值）。
+func WithMenuResolver(r MenuResolver) SyncOption {
+	return func(o *syncOptions) { o.menuResolver = r }
+}
+
 // SyncPermissions 路由权限点同步（命令 rbac:sync-permissions 的实现体）：
 // 以 scratch gin 引擎挂载全部管理端路由（调用方传挂载闭包），遍历路由表
 // 的（method, 注册形态 path）对 permissions 表做增量 upsert——
-//   - 不存在 → 建（type=API、state=1、title=method+path 缺省）
+//   - 不存在 → 建（type=API、state=1、title=method+path 缺省；注入了归属
+//     解析器时按解析结果写入 menu_id，命中不到菜单行静默落 NULL）
 //   - 已存在 → 不动（含手工定制 title/启停）
 //   - 路由消失 → 既有权限点保留（绑定侧自决清理）
 //
@@ -52,7 +66,16 @@ type SyncStats struct {
 // ——页面入口改指不计入 MovedBindings）；全程持同步互斥锁
 // （locker 未启用降级进程内互斥并告警；锁被他持报 ErrSyncOccupied 退出）。
 // 尾部统一失效权限集缓存。
-func SyncPermissions(ctx context.Context, mount func(*gin.Engine)) (*SyncStats, error) {
+func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncOption) (*SyncStats, error) {
+	options := syncOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	resolver := options.menuResolver
+	if resolver == nil {
+		resolver = registeredMenuResolver()
+	}
+
 	release, err := acquireSyncLock(ctx)
 	if err != nil {
 		return nil, err
@@ -73,6 +96,17 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine)) (*SyncStats, 
 		return stats, err
 	}
 
+	// 归属索引仅在注入解析器时加载（市场缺省不解析归属，零额外查询）
+	var idx menuIndex
+	if resolver != nil {
+		var menus []model.Menu
+		menus, err = dao.NewMenu().AllIncludeDisabled(ctx)
+		if err != nil {
+			return stats, err
+		}
+		idx = buildMenuIndex(menus)
+	}
+
 	for _, r := range router.Routes() {
 		existing, err := permDAO.FirstByAPIPoint(ctx, r.Method, r.Path)
 		if err != nil {
@@ -91,6 +125,7 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine)) (*SyncStats, 
 			Method: r.Method,
 			Path:   r.Path,
 			State:  1,
+			MenuID: resolveMenuID(idx, resolver, AdminAPIPath(r.Path)),
 		}); err != nil {
 			return stats, err
 		}
