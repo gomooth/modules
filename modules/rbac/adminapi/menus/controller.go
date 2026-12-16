@@ -13,10 +13,16 @@ import (
 // Controller 菜单域控制器。
 type Controller struct{}
 
-// Tree 菜单全树。
+// Tree 菜单全树（includeDisabled=true 含停用节点全树）。
 func (c *Controller) Tree(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
-	tree, err := new(svc.Service).Tree(ctx.Request.Context())
+
+	var in svc.TreeRequest
+	if err := ctx.ShouldBindQuery(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+	tree, err := new(svc.Service).Tree(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return

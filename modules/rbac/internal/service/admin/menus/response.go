@@ -14,6 +14,7 @@ type MenuNode struct {
 	PermissionID uint       `json:"permissionId"`
 	Sort         int        `json:"sort"`
 	Hidden       bool       `json:"hidden"`
+	State        int8       `json:"state"`
 	Children     []MenuNode `json:"children"`
 }
 

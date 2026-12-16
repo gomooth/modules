@@ -11,7 +11,6 @@ import (
 	"github.com/eko/gocache/lib/v4/cache"
 	"github.com/eko/gocache/lib/v4/store"
 
-	"server-api/internal/global"
 	"server-api/modules/rbac/internal/dao"
 	"server-api/modules/rbac/internal/model"
 )
@@ -34,7 +33,7 @@ const (
 // 未启用或读写失败时**降级直查**（授权链不得因组件未启用而 500——spec
 // §6.2 显式豁免；降级语义。
 func PermSetOf(ctx context.Context, userID uint) ([]model.Permission, error) {
-	cacher, err := global.StringCacheManager()
+	cacher, err := stringCacher()
 	if err != nil {
 		return dao.NewPermission().PermissionsOfUser(ctx, userID)
 	}
@@ -67,7 +66,7 @@ func PermSetOf(ctx context.Context, userID uint) ([]model.Permission, error) {
 // 的 bump 同时失效两者；Cache 未启用降级直查）。permcheck 的 super 短路判定
 // 与登录闸共享本缓存（避免每请求直查 join）。
 func RolesOfUserCached(ctx context.Context, userID uint) ([]model.Role, error) {
-	cacher, err := global.StringCacheManager()
+	cacher, err := stringCacher()
 	if err != nil {
 		return dao.NewRole().RolesOfUser(ctx, userID)
 	}
@@ -94,7 +93,7 @@ func RolesOfUserCached(ctx context.Context, userID uint) ([]model.Role, error) {
 // InvalidatePermSet 权限集全失效（版本号 bump——角色/绑定/权限点写路径
 // 尾部统一调用；Cache 未启用为 no-op）。
 func InvalidatePermSet(ctx context.Context) error {
-	cacher, err := global.StringCacheManager()
+	cacher, err := stringCacher()
 	if err != nil {
 		return nil
 	}

@@ -27,6 +27,8 @@ type IMenu interface {
 	AllIncludeDisabled(ctx context.Context) ([]model.Menu, error)
 	// CountByPermissionID 以其为页面入口权限点的未删菜单数（入口锁定判定）。
 	CountByPermissionID(ctx context.Context, permissionID uint) (int64, error)
+	// CountChildren 未删子节点数（删除守卫——有子菜单禁止直删父节点）。
+	CountChildren(ctx context.Context, id uint) (int64, error)
 	// ListByIDs 按 id 集批量查询（空集返回空）。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Menu, error)
 }
@@ -88,11 +90,13 @@ func (u *menu) Paginate(ctx context.Context, option dbquery.IQuery[filter.Menu])
 	return list, total, nil
 }
 
-// MenusOfUser 用户授权的启用菜单。
+// MenusOfUser 用户授权的启用菜单。同一菜单经多个角色到达时在查询源头去重
+// （DISTINCT 作用于菜单全列——join 只取 menus.* 列，去重即按整行；方言无关）。
 func (u *menu) MenusOfUser(ctx context.Context, userID uint) ([]model.Menu, error) {
 	var menus []model.Menu
 	err := u.db.WithContext(ctx).
 		Model(&model.Menu{}).
+		Distinct().
 		Joins("JOIN role_menus rm ON rm.menu_id = menus.id AND rm.deleted_at IS NULL").
 		Joins("JOIN rbac_user_roles rur ON rur.role_id = rm.role_id AND rur.deleted_at IS NULL").
 		Joins("JOIN roles r ON r.id = rur.role_id AND r.state = 1 AND r.deleted_at IS NULL").
@@ -137,6 +141,19 @@ func (u *menu) CountByPermissionID(ctx context.Context, permissionID uint) (int6
 	err := u.db.WithContext(ctx).
 		Model(&model.Menu{}).
 		Where("permission_id = ?", permissionID).
+		Count(&cnt).Error
+	if err != nil {
+		return 0, wrapDBErr(err)
+	}
+	return cnt, nil
+}
+
+// CountChildren 未删子节点数（软删行不计——软删视同不存在）。
+func (u *menu) CountChildren(ctx context.Context, id uint) (int64, error) {
+	var cnt int64
+	err := u.db.WithContext(ctx).
+		Model(&model.Menu{}).
+		Where("parent_id = ?", id).
 		Count(&cnt).Error
 	if err != nil {
 		return 0, wrapDBErr(err)

@@ -1,8 +1,6 @@
 package menus
 
 import (
-	"github.com/gomooth/pkg/http/httpmodel"
-
 	"server-api/modules/rbac/internal/attr"
 )
 
@@ -36,7 +34,7 @@ type ModifyRequest struct {
 	CreateRequest
 }
 
-// TreeRequest 树查询参数。
+// TreeRequest 树查询参数（includeDisabled=含停用节点全树——不走缓存直查）。
 type TreeRequest struct {
-	httpmodel.SearchRequest
+	IncludeDisabled bool `form:"includeDisabled"`
 }

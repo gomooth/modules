@@ -1,11 +1,14 @@
 package dao
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/logger"
 
 	"server-api/internal/global"
 	"server-api/modules/rbac/internal/attr"
@@ -94,6 +97,40 @@ func TestMenusOfUser(t *testing.T) {
 	menus, err = NewMenu().MenusOfUser(ctx, 999)
 	require.NoError(t, err)
 	assert.Empty(t, menus, "无绑定用户空集")
+}
+
+// TestMenusOfUserDedupsAcrossRoles 同一菜单经两个角色到达时在查询源头去重：
+// 用户持角色 A、B，两角色都绑定「系统」目录——MenusOfUser 只返回一行（DISTINCT
+// 作用于菜单全列，方言无关；用户菜单树的 join 重复行不再只靠上层树构建的首行
+// 去重兜底）。SQL 形态经临时捕获 gorm 日志钉住（用例结束还原 logger）。
+func TestMenusOfUserDedupsAcrossRoles(t *testing.T) {
+	seedMenuDept(t)
+	ctx := context.Background()
+	db, _ := global.Database().Get(DBName())
+
+	// 角色 B 同样绑定「系统」（其 role_menus 行落在种子的 id 段清理范围内）；
+	// 用户 801 再持角色 B → 「系统」经两角色到达
+	roleB := &model.Role{Title: "md-role-b", State: 1}
+	require.NoError(t, NewRole().Create(ctx, roleB))
+	t.Cleanup(func() { db.Exec("DELETE FROM roles WHERE title = ?", roleB.Title) })
+	var system model.Menu
+	require.NoError(t, db.Where("title = ?", "系统").First(&system).Error)
+	require.NoError(t, NewRoleMenu().Creates(ctx, []*model.RoleMenu{{RoleID: roleB.ID, MenuID: system.ID}}))
+	require.NoError(t, NewRbacUserRole().Creates(ctx, []*model.RbacUserRole{{UserID: 801, RoleID: roleB.ID}}))
+
+	// 捕获实际执行的 SQL（Info 级打印每条语句）
+	var sqlLog bytes.Buffer
+	prevLogger := db.Logger
+	db.Logger = logger.New(log.New(&sqlLog, "", 0), logger.Config{LogLevel: logger.Info})
+	t.Cleanup(func() { db.Logger = prevLogger })
+
+	menus, err := NewMenu().MenusOfUser(ctx, 801)
+	require.NoError(t, err)
+	require.Len(t, menus, 2, "经两角色到达的「系统」只返回一次 + 页面A")
+	for _, m := range menus {
+		assert.Contains(t, []string{"系统", "页面A"}, m.Title, "去重不丢菜单、不混入未授权/停用菜单")
+	}
+	assert.Regexp(t, `SELECT DISTINCT`, sqlLog.String(), "去重须落在查询源头（SELECT DISTINCT）")
 }
 
 // TestUserDepartment 用户部门绑定 join 与主部门。
