@@ -37,7 +37,7 @@ func (s *Service) Tree(ctx context.Context, in *TreeRequest) ([]MenuNode, error)
 // Create 创建菜单（挂载点存在性守卫：parentId > 0 时父菜单须存在且未软删；
 // 入口权限点存在性守卫：permissionId > 0 时权限点须存在且未软删——入口悬空的
 // 页面在合并授权时因入口不变量不可授权，建入口处即拒绝）。
-func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error) {
+func (s *Service) Create(ctx context.Context, in *CreateRequest) (*MenuEntity, error) {
 	if err := ensureParentExists(ctx, in.ParentID); err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error
 }
 
 // First 菜单详情。
-func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
+func (s *Service) First(ctx context.Context, id uint) (*MenuEntity, error) {
 	record, err := dao.NewMenu().First(ctx, id)
 	if err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
 
 // Modify 修改菜单（挂载点守卫：父缺失拒绝；移入自身或自身子树拒绝——成环使
 // 子树脱离根集合；入口权限点存在性守卫同 Create）。
-func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*entity, error) {
+func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*MenuEntity, error) {
 	record, err := dao.NewMenu().First(ctx, id)
 	if err != nil {
 		return nil, err
@@ -439,8 +439,8 @@ func buildMenuTree(menus []model.Menu) []MenuNode {
 	return materialize(roots)
 }
 
-func toEntity(m *model.Menu) *entity {
-	return &entity{
+func toEntity(m *model.Menu) *MenuEntity {
+	return &MenuEntity{
 		ID:       m.ID,
 		ParentID: m.ParentID, Title: m.Title, Type: uint8(m.Type), Path: m.Path,
 		PermissionID: m.PermissionID, Sort: m.Sort, Hidden: m.Hidden, State: m.State,

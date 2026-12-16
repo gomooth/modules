@@ -38,6 +38,14 @@ func migrate(ctx context.Context) error {
 		&model.UserDepartment{}:     "用户-部门绑定（一人多部门）",
 		&model.RoleDepartment{}:     "角色自定义部门集（scope 策略配套）",
 	}
+	// 旧名索引退役：权限点唯一索引改名（idx_api_point → idx_permissions_method_path）
+	// 后，gorm AutoMigrate 只建新不删旧——改名前的装机库须显式摘除旧索引，
+	// 否则同名旧索引与新索引并存；新装机库无旧索引，此步为幂等空操作。
+	if db.Migrator().HasIndex(&model.Permission{}, "idx_api_point") {
+		if err := db.Migrator().DropIndex(&model.Permission{}, "idx_api_point"); err != nil {
+			return fmt.Errorf("rbac migrate: drop legacy permission index failed: %w", err)
+		}
+	}
 	for table, comment := range tables {
 		if err := database.AutoMigrateWithComment(db, table, comment); err != nil {
 			return fmt.Errorf("rbac migrate %T failed: %w", table, err)

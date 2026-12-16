@@ -39,6 +39,7 @@ func TestAdminAPIRouteTable(t *testing.T) {
 		"/admin/rbac/roles/:id":                       {"DELETE", "GET", "PUT"},
 		"/admin/rbac/roles/:id/authorization":         {"GET", "PUT"},
 		"/admin/rbac/roles/:id/scope":                 {"PUT"},
+		"/admin/rbac/roles/users":                     {"GET"},
 		"/admin/rbac/roles/users/:userID":             {"GET", "PUT"},
 		"/admin/rbac/roles/users/:userID/permissions": {"GET", "PUT"},
 		"/admin/rbac/menus":                           {"GET", "POST"},

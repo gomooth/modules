@@ -34,6 +34,9 @@ type IRole interface {
 	Update(ctx context.Context, id uint, r *model.Role, fields ...string) error
 	Paginate(ctx context.Context, option dbquery.IQuery[filter.Role]) ([]*model.Role, uint, error)
 	RolesOfUser(ctx context.Context, userID uint) ([]model.Role, error)
+	// RolesOfUsers 批量取多用户的启用角色（软删与停用不计入；同一用户的角色
+	// 按 id 升序；无角色用户无键，由调用方补空集条目）。
+	RolesOfUsers(ctx context.Context, userIDs []uint) (map[uint][]model.Role, error)
 	// SetScope 角色数据权限设置（data_scope+自定义部门集替换——跨 role 与
 	// role_departments 事务原子）。
 	SetScope(ctx context.Context, roleID uint, scope attr.DataScope, departmentIDs []uint) error
@@ -141,18 +144,46 @@ func (u *role) Paginate(ctx context.Context, option dbquery.IQuery[filter.Role])
 	return list, total, nil
 }
 
-// RolesOfUser 用户持有的启用角色（软删除与停用角色均不参与授权）。
+// RolesOfUser 用户持有的启用角色（软删除与停用角色均不参与授权；按角色 id 升序）。
 func (u *role) RolesOfUser(ctx context.Context, userID uint) ([]model.Role, error) {
 	var roles []model.Role
 	err := u.db.WithContext(ctx).
 		Model(&model.Role{}).
 		Joins("JOIN rbac_user_roles rur ON rur.role_id = roles.id AND rur.deleted_at IS NULL").
 		Where("rur.user_id = ? AND roles.state = 1", userID).
+		Order("roles.id ASC").
 		Find(&roles).Error
 	if err != nil {
 		return nil, wrapDBErr(err)
 	}
 	return roles, nil
+}
+
+// RolesOfUsers 批量取多用户的启用角色（软删与停用不计入；同一用户的角色按
+// id 升序）。返回按 user_id 分组的映射——无角色用户无键，由调用方补空集条目。
+func (u *role) RolesOfUsers(ctx context.Context, userIDs []uint) (map[uint][]model.Role, error) {
+	out := make(map[uint][]model.Role, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		model.Role
+		UserID uint `gorm:"column:user_id"`
+	}
+	err := u.db.WithContext(ctx).
+		Model(&model.Role{}).
+		Select("roles.*, rur.user_id").
+		Joins("JOIN rbac_user_roles rur ON rur.role_id = roles.id AND rur.deleted_at IS NULL").
+		Where("rur.user_id IN ? AND roles.state = 1", userIDs).
+		Order("roles.id ASC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, wrapDBErr(err)
+	}
+	for i := range rows {
+		out[rows[i].UserID] = append(out[rows[i].UserID], rows[i].Role)
+	}
+	return out, nil
 }
 
 func (u *role) buildFilter(f *filter.Role, db *gorm.DB) *gorm.DB {
@@ -190,6 +221,22 @@ func wrapDBErr(err error) error {
 		return xerror.NewXCode(xcode.DBRecordNotFound)
 	}
 	return xerror.WrapWithXCode(err, xcode.DBFailed)
+}
+
+// IsUniqueViolation 唯一索引冲突的跨方言判定（错误文本小写归一后匹配：
+// MySQL「Duplicate entry」、sqlite「UNIQUE constraint failed」、PostgreSQL
+// 「duplicate key」与 SQLSTATE 标注「sqlstate 23505」——按标注整体匹配，
+// 正文恰好含同一串数字的错误不误判）。用于唯一索引兜底并发窗口的业务码
+// 归一——错误文案命不中即非唯一冲突，不误伤普通失败。
+func IsUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "unique constraint") ||
+		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "sqlstate 23505")
 }
 
 // SetScope 角色数据权限设置（事务原子）。

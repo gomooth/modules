@@ -22,7 +22,7 @@ import (
 type Service struct{}
 
 // Paginate 权限点分页列表。
-func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity, uint, error) {
+func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*PermissionEntity, uint, error) {
 	if err := in.Validate(); err != nil {
 		return nil, 0, err
 	}
@@ -49,7 +49,7 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
 		return nil, 0, err
 	}
 
-	out := make([]*entity, 0, len(records))
+	out := make([]*PermissionEntity, 0, len(records))
 	for _, r := range records {
 		out = append(out, toEntity(r))
 	}
@@ -57,7 +57,7 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
 }
 
 // First 权限点详情。
-func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
+func (s *Service) First(ctx context.Context, id uint) (*PermissionEntity, error) {
 	record, err := dao.NewPermission().First(ctx, id)
 	if err != nil {
 		return nil, err
@@ -92,7 +92,7 @@ func (s *Service) Sync(ctx context.Context) (*SyncResult, error) {
 // 不改；0 钉为未归属；>0 归属，菜单须存在）。名称去首尾空白后落库。页面入口
 // 权限点的归属随页面不可改——携带 menuId 一律拒绝且入口锁定判定先于菜单
 // 存在性、先于一切写（拒绝零写）；写后失效权限集缓存。
-func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionRequest) (*entity, error) {
+func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionRequest) (*PermissionEntity, error) {
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
@@ -143,9 +143,9 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyPermissionReque
 	return entity, nil
 }
 
-// toEntity model → entity。
-func toEntity(p *model.Permission) *entity {
-	return &entity{
+// toEntity model → PermissionEntity。
+func toEntity(p *model.Permission) *PermissionEntity {
+	return &PermissionEntity{
 		ID:          p.ID,
 		CreatedTime: p.CreatedAt.Format("2006-01-02 15:04:05"),
 		UpdatedTime: p.UpdatedAt.Format("2006-01-02 15:04:05"),

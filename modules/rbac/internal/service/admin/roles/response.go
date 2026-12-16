@@ -6,8 +6,8 @@ import (
 	"github.com/gomooth/xerror/xcode"
 )
 
-// entity 角色响应模型（能力包私有，经 Controller 透传给 restful 框架）。
-type entity struct {
+// RoleEntity 角色响应模型（经 Controller 透传给 restful 框架）。
+type RoleEntity struct {
 	httpmodel.ResponseModel
 
 	Title     string `json:"title"`
@@ -16,16 +16,16 @@ type entity struct {
 	DataScope uint8  `json:"dataScope"`
 }
 
-// roleBrief 角色简要（绑定列表/profile 出口形态）。
-type roleBrief struct {
+// RoleBrief 角色简要（绑定列表/profile 出口形态）。
+type RoleBrief struct {
 	httpmodel.ResponseModel
 
 	Title string `json:"title"`
 	State int8   `json:"state"`
 }
 
-// permBrief 权限点简要（角色权限列表/profile 出口形态）。
-type permBrief struct {
+// PermBrief 权限点简要（角色权限列表/profile 出口形态）。
+type PermBrief struct {
 	httpmodel.ResponseModel
 
 	Type   uint8  `json:"type"`
@@ -39,9 +39,9 @@ type permBrief struct {
 // 对超管放行全部菜单，勿只依赖 permissions 数组：超管权限集为全放行
 // 短路、数组可为空）。
 type ProfileEntity struct {
-	Roles       []*roleBrief `json:"roles"`
-	Permissions []*permBrief `json:"permissions"`
-	IsSuper     bool         `json:"isSuper"`
+	Roles       []RoleBrief `json:"roles"`
+	Permissions []PermBrief `json:"permissions"`
+	IsSuper     bool        `json:"isSuper"`
 }
 
 // AuthorizationSnapshot 角色授权（请求体与响应体同形）：菜单 id 集与权限点

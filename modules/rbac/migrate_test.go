@@ -10,6 +10,7 @@ import (
 	"server-api/internal/global"
 	"server-api/internal/registry"
 	"server-api/modules/rbac/internal/dao"
+	"server-api/modules/rbac/internal/model"
 	"server-api/testhelper"
 )
 
@@ -39,4 +40,30 @@ func TestRbacMigrationRegisteredAndRunnable(t *testing.T) {
 		require.NoError(t, db.Table(table).Count(&cnt).Error, "表 %s 应存在", table)
 		assert.GreaterOrEqual(t, cnt, int64(0))
 	}
+}
+
+// TestMigrateDropsLegacyPermissionIndex 权限点唯一索引改名收口：改名前的装机
+// 库携旧名索引（gorm AutoMigrate 只建新不删旧），迁移应摘旧名、新名就位；
+// 新装机库无旧名索引，此步为幂等空操作。
+func TestMigrateDropsLegacyPermissionIndex(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+
+	// 权限点表就位（新名索引随 AutoMigrate 建出），再补旧名索引模拟既有装机库
+	// （MySQL 旧索引走 path 前缀长度——767 字节索引上限；sqlite/PostgreSQL
+	// 无前缀长度语法，全列建）
+	require.NoError(t, db.AutoMigrate(&model.Permission{}))
+	legacyDDL := "CREATE INDEX idx_api_point ON permissions (method, path)"
+	if db.Dialector.Name() == "mysql" {
+		legacyDDL = "CREATE INDEX idx_api_point ON permissions (method, path(170))"
+	}
+	require.NoError(t, db.Exec(legacyDDL).Error)
+	t.Cleanup(func() {
+		_ = db.Migrator().DropIndex(&model.Permission{}, "idx_api_point")
+	})
+
+	require.NoError(t, migrate(context.Background()))
+
+	assert.False(t, db.Migrator().HasIndex(&model.Permission{}, "idx_api_point"), "旧名索引应被摘除")
+	assert.True(t, db.Migrator().HasIndex(&model.Permission{}, "idx_permissions_method_path"), "新名索引应存在")
 }

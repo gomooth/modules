@@ -4,8 +4,8 @@ import (
 	"github.com/gomooth/pkg/http/httpmodel"
 )
 
-// entity 权限点响应模型。
-type entity struct {
+// PermissionEntity 权限点响应模型。
+type PermissionEntity struct {
 	httpmodel.ResponseModel
 
 	Type   uint8  `json:"type"`

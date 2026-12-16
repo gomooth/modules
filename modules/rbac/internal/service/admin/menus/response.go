@@ -18,8 +18,8 @@ type MenuNode struct {
 	Children     []MenuNode `json:"children"`
 }
 
-// entity 菜单平铺响应（CRUD 单资源）。
-type entity struct {
+// MenuEntity 菜单平铺响应（CRUD 单资源）。
+type MenuEntity struct {
 	httpmodel.ResponseModel
 
 	ParentID     uint   `json:"parentId"`

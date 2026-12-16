@@ -22,7 +22,9 @@ func Register(router gin.IRouter) {
 		ra.GET("/:id/authorization", api.Authorization)
 		ra.PUT("/:id/authorization", api.ReplaceAuthorization)
 
-		// 用户-角色绑定（管理面紧凑单域承载；用户资源以 id 直挂）
+		// 用户-角色绑定（管理面紧凑单域承载；用户资源以 id 直挂；
+		// 批量查询为静态段路由，gin 静态段优先于 :userID 参数段）
+		ra.GET("/users", api.BatchUserRoles)
 		ra.GET("/users/:userID", api.UserRoles)
 		ra.PUT("/users/:userID", api.ReplaceUserRoles)
 

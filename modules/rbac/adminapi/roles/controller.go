@@ -2,6 +2,8 @@ package roles
 
 import (
 	"context"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/httpcontext"
@@ -312,6 +314,64 @@ func (c *Controller) ReplaceUserPermissions(ctx *gin.Context) {
 	rru.WithMessage("替换成功")
 }
 
+// batchUserRolesRequest 批量查询用户角色的查询串请求。
+type batchUserRolesRequest struct {
+	UserIDs string `form:"userIds"`
+}
+
+// BatchUserRoles 批量查询用户角色（userIds 逗号分隔，≤200 个，去重；条目
+// 按 userId 升序，无角色用户返回空角色条目）。
+func (c *Controller) BatchUserRoles(ctx *gin.Context) {
+	rru := lang.NewResponse(ctx, true)
+
+	var in batchUserRolesRequest
+	if err := ctx.ShouldBindQuery(&in); nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	userIDs, err := parseBatchUserIDs(in.UserIDs)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	items, err := new(svc.Service).RolesOfUsers(ctx.Request.Context(), userIDs)
+	if nil != err {
+		rru.WithError(err)
+		return
+	}
+
+	rru.Retrieve(items)
+}
+
+// maxBatchUserIDs 批量查询单次用户数上限。
+const maxBatchUserIDs = 200
+
+// parseBatchUserIDs userIds 逗号分隔解析：逐段须为正整数、至多 200 个、去重
+// （非正、非数字或超上限均按请求参数错误拒绝）。
+func parseBatchUserIDs(raw string) ([]uint, error) {
+	parts := strings.Split(raw, ",")
+	if len(parts) > maxBatchUserIDs {
+		return nil, xerror.NewXCode(xcode.RequestParamError)
+	}
+	seen := make(map[uint]struct{}, len(parts))
+	ids := make([]uint, 0, len(parts))
+	for _, part := range parts {
+		v, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || v <= 0 {
+			return nil, xerror.NewXCode(xcode.RequestParamError)
+		}
+		id := uint(v)
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 // Profile 当前登录者角色与权限集+菜单树（前端动态路由数据源）。
 func (c *Controller) Profile(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
@@ -336,15 +396,15 @@ func (c *Controller) Profile(ctx *gin.Context) {
 		return
 	}
 
-	rru.Retrieve(profilePayload{Roles: p.Roles, Permissions: p.Permissions, IsSuper: p.IsSuper, Menus: menuTree})
+	rru.Retrieve(ProfilePayload{Roles: p.Roles, Permissions: p.Permissions, IsSuper: p.IsSuper, Menus: menuTree})
 }
 
-// profilePayload profile 响应聚合（roles 域聚合 menus 能力包——面层组合）。
-type profilePayload struct {
-	Roles       interface{} `json:"roles"`
-	Permissions interface{} `json:"permissions"`
-	IsSuper     bool        `json:"isSuper"`
-	Menus       interface{} `json:"menus"`
+// ProfilePayload profile 响应聚合（roles 域聚合 menus 能力包——面层组合）。
+type ProfilePayload struct {
+	Roles       []svc.RoleBrief     `json:"roles"`
+	Permissions []svc.PermBrief     `json:"permissions"`
+	IsSuper     bool                `json:"isSuper"`
+	Menus       []menusSvc.MenuNode `json:"menus"`
 }
 
 // ensureUserExists 目标用户存在性校验（换绑与直授共用；经 account facade 只读查询）。

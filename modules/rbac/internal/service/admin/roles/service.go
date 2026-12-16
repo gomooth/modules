@@ -2,7 +2,7 @@ package roles
 
 import (
 	"context"
-	"strings"
+	"sort"
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
@@ -20,7 +20,7 @@ import (
 type Service struct{}
 
 // Paginate 角色分页列表。
-func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity, uint, error) {
+func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*RoleEntity, uint, error) {
 	records, total, err := dao.NewRole().Paginate(ctx, dbquery.NewQuery(
 		filter.Role{
 			TitleLike: in.FilterTitleLike,
@@ -33,7 +33,7 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
 		return nil, 0, err
 	}
 
-	out := make([]*entity, 0, len(records))
+	out := make([]*RoleEntity, 0, len(records))
 	for _, r := range records {
 		out = append(out, toEntity(r))
 	}
@@ -42,7 +42,7 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*entity,
 
 // Create 创建角色（标题唯一冲突经唯一索引+兜底判定 → 业务错误码；
 // 保留名 super 拒绝新建）。
-func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error) {
+func (s *Service) Create(ctx context.Context, in *CreateRequest) (*RoleEntity, error) {
 	if in.Title == core.RoleSuper {
 		return nil, xerror.NewXCode(ecode.RoleSuperProtected)
 	}
@@ -69,7 +69,7 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*entity, error
 }
 
 // First 角色详情。
-func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
+func (s *Service) First(ctx context.Context, id uint) (*RoleEntity, error) {
 	record, err := dao.NewRole().First(ctx, id)
 	if err != nil {
 		return nil, err
@@ -79,7 +79,7 @@ func (s *Service) First(ctx context.Context, id uint) (*entity, error) {
 
 // Modify 修改角色（标题改判唯一冲突；保留名 super 只放行备注与数据范围
 // 类字段——改标题或停用均拒绝）。
-func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*entity, error) {
+func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*RoleEntity, error) {
 	record, err := dao.NewRole().First(ctx, id)
 	if err != nil {
 		return nil, err
@@ -206,12 +206,12 @@ var beforeReplaceUserRolesTxHook func()
 
 // UserPermissions 用户直授权限点列表（仅直授集，不含经角色路径获得的权限点；
 // 按权限点 id 升序，空集为空数组）。指向已软删权限点的直授不计入。
-func (s *Service) UserPermissions(ctx context.Context, userID uint) ([]*permBrief, error) {
+func (s *Service) UserPermissions(ctx context.Context, userID uint) ([]PermBrief, error) {
 	ids, err := dao.NewRbacUserPermission().PermissionIDsOfUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*permBrief, 0, len(ids))
+	out := make([]PermBrief, 0, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -219,7 +219,7 @@ func (s *Service) UserPermissions(ctx context.Context, userID uint) ([]*permBrie
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[uint]*permBrief, len(perms))
+	byID := make(map[uint]PermBrief, len(perms))
 	for i := range perms {
 		byID[perms[i].ID] = toPermBrief(&perms[i])
 	}
@@ -263,6 +263,36 @@ func (s *Service) ReplaceUserPermissions(ctx context.Context, actorID, userID ui
 // （验证预检拒绝不进事务 / 模拟预检与事务之间的状态变化）。生产代码不得设置。
 var beforeReplaceUserPermissionsTxHook func()
 
+// UserRolesItem 用户角色批量查询条目（无角色用户为空角色条目——空数组非 null）。
+type UserRolesItem struct {
+	UserID uint        `json:"userId"`
+	Roles  []RoleBrief `json:"roles"`
+}
+
+// RolesOfUsers 批量查询用户角色（条目按 userId 升序返回；软删与停用角色
+// 不计入；无角色用户返回空角色条目）。
+func (s *Service) RolesOfUsers(ctx context.Context, userIDs []uint) ([]UserRolesItem, error) {
+	rolesByUser, err := dao.NewRole().RolesOfUsers(ctx, userIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	ordered := make([]uint, len(userIDs))
+	copy(ordered, userIDs)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
+
+	out := make([]UserRolesItem, 0, len(ordered))
+	for _, id := range ordered {
+		roles := rolesByUser[id]
+		item := UserRolesItem{UserID: id, Roles: make([]RoleBrief, 0, len(roles))}
+		for i := range roles {
+			item.Roles = append(item.Roles, toRoleBrief(&roles[i]))
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 // Profile 当前登录者的角色与权限集（前端路由判定数据源）。
 func (s *Service) Profile(ctx context.Context, userID uint) (*ProfileEntity, error) {
 	roles, err := dao.NewRole().RolesOfUser(ctx, userID)
@@ -274,7 +304,7 @@ func (s *Service) Profile(ctx context.Context, userID uint) (*ProfileEntity, err
 		return nil, err
 	}
 
-	p := &ProfileEntity{Roles: make([]*roleBrief, 0, len(roles)), Permissions: make([]*permBrief, 0, len(perms))}
+	p := &ProfileEntity{Roles: make([]RoleBrief, 0, len(roles)), Permissions: make([]PermBrief, 0, len(perms))}
 	for i := range roles {
 		if roles[i].Title == core.RoleSuper {
 			p.IsSuper = true
@@ -287,9 +317,9 @@ func (s *Service) Profile(ctx context.Context, userID uint) (*ProfileEntity, err
 	return p, nil
 }
 
-// toEntity model → entity。
-func toEntity(r *model.Role) *entity {
-	return &entity{
+// toEntity model → RoleEntity。
+func toEntity(r *model.Role) *RoleEntity {
+	return &RoleEntity{
 		ID:          r.ID,
 		CreatedTime: r.CreatedAt.Format("2006-01-02 15:04:05"),
 		UpdatedTime: r.UpdatedAt.Format("2006-01-02 15:04:05"),
@@ -300,8 +330,8 @@ func toEntity(r *model.Role) *entity {
 	}
 }
 
-func toRoleBrief(r *model.Role) *roleBrief {
-	return &roleBrief{
+func toRoleBrief(r *model.Role) RoleBrief {
+	return RoleBrief{
 		ID:          r.ID,
 		CreatedTime: r.CreatedAt.Format("2006-01-02 15:04:05"),
 		UpdatedTime: r.UpdatedAt.Format("2006-01-02 15:04:05"),
@@ -310,8 +340,8 @@ func toRoleBrief(r *model.Role) *roleBrief {
 	}
 }
 
-func toPermBrief(p *model.Permission) *permBrief {
-	return &permBrief{
+func toPermBrief(p *model.Permission) PermBrief {
+	return PermBrief{
 		ID:          p.ID,
 		CreatedTime: p.CreatedAt.Format("2006-01-02 15:04:05"),
 		UpdatedTime: p.UpdatedAt.Format("2006-01-02 15:04:05"),
@@ -322,12 +352,8 @@ func toPermBrief(p *model.Permission) *permBrief {
 	}
 }
 
-// isDuplicateEntry 唯一索引冲突（底层驱动差异——按错误文本宽松判定，
-// 冲突兜底语义：标题唯一索引兜底并发窗口）。
+// isDuplicateEntry 唯一索引冲突兜底判定（跨方言文案归一在 dao.IsUniqueViolation
+// ——标题唯一索引兜底并发窗口）。
 func isDuplicateEntry(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "Duplicate entry") || strings.Contains(msg, "UNIQUE constraint failed")
+	return dao.IsUniqueViolation(err)
 }

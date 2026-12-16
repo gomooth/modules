@@ -1,6 +1,8 @@
 package departments
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/httpcontext"
 	"github.com/gomooth/utils/valutil"
@@ -24,7 +26,7 @@ func (c *Controller) Tree(ctx *gin.Context) {
 		return
 	}
 
-	tree, err := new(svc.Service).Tree(ctx, user.User().GetID())
+	tree, err := new(svc.Service).Tree(ctx.Request.Context(), user.User().GetID())
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -46,7 +48,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 		return
 	}
 
-	created, err := new(svc.Service).Create(ctx, &in)
+	created, err := new(svc.Service).Create(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -62,7 +64,7 @@ func (c *Controller) Detail(ctx *gin.Context) {
 		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
 		return
 	}
-	got, err := new(svc.Service).First(ctx, uint(id))
+	got, err := new(svc.Service).First(ctx.Request.Context(), uint(id))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -89,7 +91,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 		return
 	}
 
-	modified, err := new(svc.Service).Modify(ctx, uint(id), &in)
+	modified, err := new(svc.Service).Modify(ctx.Request.Context(), uint(id), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -105,7 +107,7 @@ func (c *Controller) Delete(ctx *gin.Context) {
 		rru.WithError(xerror.NewXCode(xcode.RequestParamError))
 		return
 	}
-	if err := new(svc.Service).Delete(ctx, uint(id)); nil != err {
+	if err := new(svc.Service).Delete(ctx.Request.Context(), uint(id)); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -121,7 +123,7 @@ func (c *Controller) UserDepartments(ctx *gin.Context) {
 		return
 	}
 
-	depts, err := userDepartmentsOf(ctx, uint(userID))
+	depts, err := userDepartmentsOf(ctx.Request.Context(), uint(userID))
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -149,7 +151,7 @@ func (c *Controller) ReplaceUserDepartments(ctx *gin.Context) {
 		return
 	}
 
-	if err := new(svc.Service).ReplaceUserDepartments(ctx, uint(userID), in.Departments); nil != err {
+	if err := new(svc.Service).ReplaceUserDepartments(ctx.Request.Context(), uint(userID), in.Departments); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -171,7 +173,7 @@ func (c *Controller) SetRoleScope(ctx *gin.Context) {
 		return
 	}
 
-	if err := new(svc.Service).SetRoleScope(ctx, uint(id), &in); nil != err {
+	if err := new(svc.Service).SetRoleScope(ctx.Request.Context(), uint(id), &in); nil != err {
 		rru.WithError(err)
 		return
 	}
@@ -179,6 +181,6 @@ func (c *Controller) SetRoleScope(ctx *gin.Context) {
 }
 
 // userDepartmentsOf 用户绑定列表（dao 查询经 service 出口形态）。
-func userDepartmentsOf(ctx *gin.Context, userID uint) (any, error) {
+func userDepartmentsOf(ctx context.Context, userID uint) (any, error) {
 	return new(bindService).userDepartments(ctx, userID)
 }

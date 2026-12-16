@@ -71,14 +71,16 @@ func TestRbacJoinSemantics(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, perms, 3, "用户 102 经角色 A+B 应得 3 个权限点（perm2 去重）")
 
-	// RolesOfUser：101 → [A]；102 → [A, B]
+	// RolesOfUser：101 → [A]；102 → [A, B]（角色按 id 升序）
 	roles, err := NewRole().RolesOfUser(ctx, 101)
 	require.NoError(t, err)
 	assert.Len(t, roles, 1)
 
 	roles, err = NewRole().RolesOfUser(ctx, 102)
 	require.NoError(t, err)
-	assert.Len(t, roles, 2)
+	if assert.Len(t, roles, 2) {
+		assert.Equal(t, []uint{roleA.ID, roleB.ID}, []uint{roles[0].ID, roles[1].ID}, "角色按 id 升序")
+	}
 
 	// UserIDsOfRole：角色 A → [101, 102]（失效扇出）
 	ids, err := NewRbacUserRole().UserIDsOfRole(ctx, roleA.ID)

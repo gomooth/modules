@@ -2,6 +2,7 @@ package roles
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -252,7 +253,7 @@ func TestUserPermissionReplace(t *testing.T) {
 }
 
 // userPermissionList service 直授列表回读。
-func userPermissionList(t *testing.T, svc *Service, ctx context.Context, userID uint) []*permBrief {
+func userPermissionList(t *testing.T, svc *Service, ctx context.Context, userID uint) []PermBrief {
 	t.Helper()
 	list, err := svc.UserPermissions(ctx, userID)
 	require.NoError(t, err)
@@ -261,7 +262,7 @@ func userPermissionList(t *testing.T, svc *Service, ctx context.Context, userID 
 }
 
 // permBriefIDs 权限点简要列表的 id 序列（保持顺序）。
-func permBriefIDs(list []*permBrief) []uint {
+func permBriefIDs(list []PermBrief) []uint {
 	ids := make([]uint, 0, len(list))
 	for _, p := range list {
 		ids = append(ids, p.ID)
@@ -332,4 +333,79 @@ func TestEntityConversion(t *testing.T) {
 	assert.Equal(t, "用户列表", pb.Title)
 	assert.Equal(t, "GET", pb.Method)
 	assert.Equal(t, "/users", pb.Path)
+}
+
+// TestIsUniqueViolationDialects 唯一冲突跨方言识别：MySQL/sqlite/PostgreSQL
+// 三种驱动文案命中；其余错误（含仅列名含 unique 的普通错误、正文恰好含 23505
+// 数字的非唯一冲突错误、其他 SQLSTATE 的约束错误）不误判。
+func TestIsUniqueViolationDialects(t *testing.T) {
+	hits := []string{
+		// MySQL：Duplicate entry
+		"Error 1062 (23000): Duplicate entry 'svc-dup' for key 'roles.title'",
+		// sqlite：UNIQUE constraint failed
+		"UNIQUE constraint failed: roles.title",
+		// PostgreSQL：duplicate key + SQLSTATE 23505（驱动原样文案）
+		`ERROR: duplicate key value violates unique constraint "roles_title_key" (SQLSTATE 23505)`,
+		`ERROR: duplicate key value violates unique constraint "x" (SQLSTATE 23505)`,
+	}
+	for _, msg := range hits {
+		assert.True(t, dao.IsUniqueViolation(errors.New(msg)), "应识别为唯一冲突: %s", msg)
+	}
+
+	misses := []string{
+		"Error 1146 (42S02): Table 'platform.roles' doesn't exist",
+		"Unknown column 'unique_title' in 'field list'",
+		"database is locked",
+		// 正文含 23505 数字但非 SQLSTATE 标注
+		"Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction id=1235050",
+		"pq: could not serialize access due to concurrent update, trace=23505",
+		// 其他 SQLSTATE 的约束错误不是唯一冲突（23503 外键违反）
+		`ERROR: insert or update on table "role_permissions" violates foreign key constraint "fk" (SQLSTATE 23503)`,
+	}
+	for _, msg := range misses {
+		assert.False(t, dao.IsUniqueViolation(errors.New(msg)), "不应误判为唯一冲突: %q", msg)
+	}
+	assert.False(t, dao.IsUniqueViolation(nil))
+
+	// 服务层唯一冲突兜底走同一判定
+	assert.True(t, isDuplicateEntry(errors.New("UNIQUE constraint failed: roles.title")))
+	assert.False(t, isDuplicateEntry(errors.New("boom")))
+	assert.False(t, isDuplicateEntry(nil))
+}
+
+// TestRolesOfUsersFiltersInactive 批量用户角色：停用角色不计入、无角色用户
+// 空角色条目（空数组非 null）、条目按 userId 升序。
+func TestRolesOfUsersFiltersInactive(t *testing.T) {
+	setupRoles(t)
+	ctx := context.Background()
+
+	active, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-batch-active", State: 1, DataScope: 1})
+	require.NoError(t, err)
+	inactive, err := new(Service).Create(ctx, &CreateRequest{Title: "svc-roles-batch-off", State: 1, DataScope: 1})
+	require.NoError(t, err)
+
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.Create(&model.RbacUserRole{UserID: 603, RoleID: active.ID}).Error)
+	require.NoError(t, db.Create(&model.RbacUserRole{UserID: 603, RoleID: inactive.ID}).Error)
+	require.NoError(t, db.Create(&model.RbacUserRole{UserID: 602, RoleID: active.ID}).Error)
+	require.NoError(t, db.Model(&model.Role{}).Where("id = ?", inactive.ID).Update("state", 0).Error)
+
+	// 入参乱序（604 无任何绑定）：条目仍按 userId 升序
+	items, err := new(Service).RolesOfUsers(ctx, []uint{604, 602, 603})
+	require.NoError(t, err)
+	require.Len(t, items, 3, "每个查询用户各一条目")
+	assert.Equal(t, []uint{602, 603, 604}, []uint{items[0].UserID, items[1].UserID, items[2].UserID})
+
+	// 用户 602：仅启用角色计入
+	if assert.Len(t, items[0].Roles, 1) {
+		assert.Equal(t, active.ID, items[0].Roles[0].ID)
+	}
+	// 用户 603：停用角色不计入
+	if assert.Len(t, items[1].Roles, 1, "用户 603 的停用角色不应计入") {
+		assert.Equal(t, active.ID, items[1].Roles[0].ID)
+	}
+	// 用户 604：无角色用户为空数组条目（非 null）
+	if assert.NotNil(t, items[2].Roles, "无角色用户应为空数组而非 null") {
+		assert.Empty(t, items[2].Roles)
+	}
 }

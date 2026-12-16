@@ -90,7 +90,7 @@ func (u *userDepartment) PrimaryDepartmentOfUser(ctx context.Context, userID uin
 	var dept model.Department
 	err := u.db.WithContext(ctx).
 		Model(&model.Department{}).
-		Joins("JOIN user_departments ud ON ud.department_id = departments.id AND ud.deleted_at IS NULL AND ud.is_primary = 1").
+		Joins("JOIN user_departments ud ON ud.department_id = departments.id AND ud.deleted_at IS NULL AND ud.is_primary = TRUE").
 		Where("ud.user_id = ? AND departments.state = 1", userID).
 		First(&dept).Error
 	if err != nil {
