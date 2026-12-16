@@ -4,6 +4,7 @@
 package rbac_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -43,6 +44,25 @@ func TestModuleRegisteredViaManifest(t *testing.T) {
 	// 守卫/登录闸注入位
 	assert.True(t, len(registry.AdminRoleChecks()) > 0, "守卫角色段注入位应就位")
 	assert.True(t, len(registry.AdminLoginGates()) > 0, "登录闸注入位应就位")
+
+	// 管理端默认角色钩子（单值注入位）：四函数齐备
+	hook, ok := registry.AdminRoleHookFunc()
+	assert.True(t, ok, "RegisterAll 后管理端默认角色钩子应已登记")
+	assert.NotNil(t, hook.IsSuper, "IsSuper 必填")
+	assert.NotNil(t, hook.CheckDefaultRole, "CheckDefaultRole 应齐备")
+	assert.NotNil(t, hook.BindRole, "BindRole 应齐备")
+	assert.NotNil(t, hook.FallbackDefaultRoleID, "FallbackDefaultRoleID 应齐备")
+
+	// 管理端作用域启动钩子含默认数据种子（只在 api 进程形态执行）
+	seedHook := reflect.ValueOf(rbac.SeedDefaults).Pointer()
+	seedRegistered := false
+	for _, hook := range registry.BootHooksScoped(registry.ScopeAdmin) {
+		if reflect.ValueOf(hook).Pointer() == seedHook {
+			seedRegistered = true
+			break
+		}
+	}
+	assert.True(t, seedRegistered, "管理端作用域启动钩子应含 SeedDefaults")
 
 	// 迁移登记非空
 	assert.NotEmpty(t, registry.Migrations(), "迁移登记应就位")

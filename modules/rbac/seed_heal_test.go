@@ -189,8 +189,9 @@ func TestHealRestoreBinding(t *testing.T) {
 }
 
 // TestHealSkipWhenAccountNotHolder 入口账号在账号模块不持 super：
-// 不绑定（告警留档走日志，行为面以绑定数断言）。
+// 不绑定（告警留档走日志——捕获到缓冲断言留痕，行为面以绑定数断言）。
 func TestHealSkipWhenAccountNotHolder(t *testing.T) {
+	logs := captureLogs(t)
 	const uid = uint(1)
 	setSuperConfig(t, true, uid)
 	ensureAccountSuperHolder(t, uid, false)
@@ -201,10 +202,13 @@ func TestHealSkipWhenAccountNotHolder(t *testing.T) {
 
 	assert.EqualValues(t, 0, validBindCount(t, uid), "不满足账号持有事实不得绑定")
 	assert.NotNil(t, superRowUnscoped(t), "super 角色行本身仍应确保存在")
+	assert.True(t, logHas(logs, "WARN", "未持有 super 角色"), "跳过绑定须告警留痕")
 }
 
-// TestHealDisabledWarnsOnly 开关关闭：既有 super 停用只告警不修复。
+// TestHealDisabledWarnsOnly 开关关闭：既有 super 停用只告警不修复（告警捕获到
+// 缓冲断言留痕）。
 func TestHealDisabledWarnsOnly(t *testing.T) {
+	logs := captureLogs(t)
 	const uid = uint(1)
 	setSuperConfig(t, false, uid)
 	ensureAccountSuperHolder(t, uid, true)
@@ -218,6 +222,7 @@ func TestHealDisabledWarnsOnly(t *testing.T) {
 
 	row := superRowUnscoped(t)
 	assert.EqualValues(t, 0, row.State, "开关关闭不得修复停用态")
+	assert.True(t, logHas(logs, "WARN", "纠正开关关闭"), "只告警不修复须告警留痕")
 }
 
 // TestHealOffStillCreatesMissingSuper 开关关闭但 super 完全不存在：

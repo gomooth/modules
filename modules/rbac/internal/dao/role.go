@@ -3,6 +3,7 @@ package dao
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/framework/dbrepo"
@@ -36,6 +37,9 @@ type IRole interface {
 	// SetScope 角色数据权限设置（data_scope+自定义部门集替换——跨 role 与
 	// role_departments 事务原子）。
 	SetScope(ctx context.Context, roleID uint, scope attr.DataScope, departmentIDs []uint) error
+	// CreateRoleWithBindings 预置角色一次性建线（按名 Unscoped 存在即返 false
+	// 不写；否则单事务建启用态角色 + 全部可解析的权限点绑定）。
+	CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error)
 }
 
 type role struct {
@@ -218,4 +222,78 @@ func (u *role) SetScope(ctx context.Context, roleID uint, scope attr.DataScope, 
 			&model.RoleDepartment{}, "department_id",
 			func(did uint) any { return &model.RoleDepartment{RoleID: roleID, DepartmentID: did} })
 	})
+}
+
+// CreateRoleWithBindings 预置角色一次性建线（种子用）：按名 Unscoped 已存在
+// （含停用/软删）返回 false 不写——绝不重置既有角色的授权、不复活被删角色；
+// 不存在则单事务建角色（启用态）与全部可解析的权限点绑定，返回 true（角色与
+// 绑定同生同滚，不留「已建未绑」的半配置角色）。权限引用经回调在事务外解析
+// （回调可能查库——事务内不得再从连接池取连接）；缺行引用跳过不阻断。
+// 数据范围未设取最窄（本部门——fail-secure 方向）；自定义范围（种子不携带
+// 部门集，建出的角色看不到任何数据）、非法范围与空标题报参数错误。
+func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error) {
+	if len(seed.Title) == 0 {
+		return false, xerror.NewXCode(xcode.DBRequestParamError)
+	}
+	scope := seed.DataScope
+	switch {
+	case scope == 0:
+		scope = attr.DataScopeSelfDept
+	case scope == attr.DataScopeCustom:
+		return false, xerror.NewXCode(xcode.DBRequestParamError)
+	default:
+		if _, err := attr.ParseDataScope(uint8(scope)); err != nil {
+			return false, xerror.NewXCode(xcode.DBRequestParamError)
+		}
+	}
+	permIDs := resolveSeedPermissionIDs(seed.Permissions, resolvePermission)
+
+	created := false
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var cnt int64
+		if err := tx.Unscoped().Model(&model.Role{}).Where("title = ?", seed.Title).Count(&cnt).Error; err != nil {
+			return err
+		}
+		if cnt > 0 {
+			return nil
+		}
+		role := &model.Role{Title: seed.Title, Remark: seed.Remark, State: 1, DataScope: scope}
+		if err := tx.Create(role).Error; err != nil {
+			return err
+		}
+		if len(permIDs) > 0 {
+			rows := make([]*model.RolePermission, 0, len(permIDs))
+			for _, pid := range permIDs {
+				rows = append(rows, &model.RolePermission{RoleID: role.ID, PermissionID: pid})
+			}
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
+	})
+	if err != nil {
+		return false, wrapDBErr(err)
+	}
+	return created, nil
+}
+
+// resolveSeedPermissionIDs 权限引用 → 权限点 id 集（去重保序；缺行与畸形引用
+// 不计；回调 nil 则为空）。"METHOD /path" 以首个空格切分。
+func resolveSeedPermissionIDs(refs []string, resolvePermission func(method, path string) (uint, bool)) []uint {
+	if resolvePermission == nil {
+		return nil
+	}
+	ids := make([]uint, 0, len(refs))
+	for _, ref := range refs {
+		method, path, ok := strings.Cut(ref, " ")
+		if !ok {
+			continue
+		}
+		if id, found := resolvePermission(method, path); found && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return uniqueIDs(ids)
 }

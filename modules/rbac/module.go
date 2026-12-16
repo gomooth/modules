@@ -74,6 +74,24 @@ func superHealOptions() superSeedOptions {
 	return opts
 }
 
+// defaultRoleTitle 建号兜底默认角色名（[modules.rbac] default_role；空=未配置）。
+// 读取形态同 superHealOptions：类型异常按未配置处理并告警。
+func defaultRoleTitle() string {
+	m, ok := config.Current().Modules["rbac"]
+	if !ok {
+		return ""
+	}
+	switch v := m.Extras["default_role"].(type) {
+	case string:
+		return v
+	default:
+		if raw, exists := m.Extras["default_role"]; exists {
+			slog.Warn("rbac: default_role 配置类型异常（仅接受 string），按未配置处理", "value", raw)
+		}
+	}
+	return ""
+}
+
 // Register 装配入口：登记面/任务/命令/消费者（由 modules/modules.go 清单调用）。
 func (m *module) Register() {
 
@@ -88,11 +106,21 @@ func (m *module) Register() {
 	// fail-secure 契约同上）
 	registry.RegisterAdminLoginGate(adminLoginGate)
 
+	// 管理端默认角色钩子（单值注入位：account 的超管判定/自动建号链路消费；
+	// 登记即接管、卸载本模块自动回退出厂默认——四函数齐备）
+	registry.RegisterAdminRoleHook(newAdminRoleHook())
+
 	// 超管种子（迁移后执行的 BootHook——幂等 FirstOrCreate）
 	registry.RegisterBootHook(SeedSuper)
 
+	// 默认数据种子（管理端作用域启动钩子：宿主经 RegisterDefaultSeed 登记了
+	// 菜单树/预置角色才运行——未登记零开销）
+	registry.RegisterBootHookScoped(registry.ScopeAdmin, SeedDefaults)
+
 	// 权限点归属菜单补解析（管理端作用域启动钩子：宿主经 RegisterMenuResolver
-	// 登记了解析器才运行——路由驱动回填 NULL 归属；未登记零开销）
+	// 登记了解析器才运行——路由驱动回填 NULL 归属；未登记零开销）。须登记在
+	// 默认数据种子之后：种子内嵌的同步先于菜单建线、归属无从解析，由本钩子在
+	// 同一轮启动内补齐——每轮启动只解析这一次
 	registry.RegisterBootHookScoped(registry.ScopeAdmin, func(ctx context.Context) error {
 		if !core.HasMenuResolver() {
 			return nil

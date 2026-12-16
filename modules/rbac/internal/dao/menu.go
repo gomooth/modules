@@ -31,6 +31,9 @@ type IMenu interface {
 	CountChildren(ctx context.Context, id uint) (int64, error)
 	// ListByIDs 按 id 集批量查询（空集返回空）。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Menu, error)
+	// CreateBaseline 菜单树基线一次性建线（含软删全表计数 >0 即返 false 不写；
+	// 否则单事务递归建行，页面入口权限点经回调解析为 permission_id）。
+	CreateBaseline(ctx context.Context, seeds []model.MenuSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error)
 }
 
 type menu struct {
