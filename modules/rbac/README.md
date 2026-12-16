@@ -2,10 +2,38 @@
 
 ecode: 101xxx
 
-Rbac 领域模块（mooth new-module 生成， 模块解剖）。
+角色/菜单/部门/数据权限/权限点领域模块（管理端成品）。安装后管理端登录
+由「持任一启用角色」把关，接口访问按角色授权的菜单与权限点判定。
 
 ## 面
-- adminapi（管理端，薄：controller 与路由挂载）
+
+- adminapi（管理端；路由前缀 `/admin/rbac`）
+
+### 端点总览
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET/POST /roles`、`GET/PUT/DELETE /roles/:id` | 角色分页/新建/详情/修改/删除 |
+| `PUT /roles/:id/scope` | 角色数据权限范围设置 |
+| `GET/PUT /roles/:id/authorization` | 角色授权合并读写：菜单绑定 + 权限点绑定一次取回、单事务双写（取代下线的两对分配端点） |
+| `GET/PUT /roles/users/:userID` | 用户角色换绑读写 |
+| `GET /roles/users?userIds=` | 批量用户角色查询（≤200 个） |
+| `GET/PUT /roles/users/:userID/permissions` | 账号直授权限读写：与角色授权取并集构成用户实际权限 |
+| `GET /profile` | 当前登录者 profile（角色/权限点/菜单树聚合；前端路由判定数据源） |
+| `GET/POST /menus`、`GET/PUT/DELETE /menus/:id` | 菜单全树/新建/详情/修改/删除（`includeDisabled=true` 含停用全树） |
+| `GET/POST /departments`、`GET/PUT/DELETE /departments/:id` | 部门树/新建/详情/修改/删除 |
+| `GET/PUT /departments/users/:userID` | 用户部门绑定读写（主部门至多一个） |
+| `GET /permissions` | 权限点分页（单页上限 500） |
+| `GET /permissions/:id` | 权限点详情 |
+| `POST /permissions/sync` | 路由扫描同步权限点（互斥，同时仅一个同步在跑；亦可走命令 `-mode=cmd -cmd.name=rbac:sync-permissions`） |
+| `PUT /permissions/:id` | 权限点编辑：名称与启停（全量替换）+ 归属菜单三态 |
+
+已下线：`GET/PUT /roles/:id/permissions` 与 `GET/PUT /menus/:id/role-menus`
+（由 `GET/PUT /roles/:id/authorization` 取代）。权限点同步不删已下线路由的
+既有权限点行，建议在管理面停用。
+
+菜单治理约定：移动到自身或子菜单下拒绝（防成环）；有子菜单先删子再删；
+用户菜单树按启用全集回溯补齐目录祖先、停用目录剪除子树。
 
 ## 配置（[modules.rbac]）
 
@@ -14,12 +42,55 @@ Rbac 领域模块（mooth new-module 生成， 模块解剖）。
 | `db_connect` | `platform` | 模块使用的数据库连接名 |
 | `heal_super_role` | `true` | super 角色启动纠正开关（见下节） |
 | `super_user_id` | `1` | super 入口账号（须在账号模块持有 super 角色才参与绑定） |
+| `default_role` | （空） | 自动建号的兜底角色名（须为存在且启用的角色；配置为保留名 super 时拒绝并告警；未配置则建号不绑角色） |
+
+## 扩展点
+
+宿主（或其它模块）在装配期登记，模块启动/运行期消费：
+
+- `rbac.RegisterDefaultSeed(s)`：登记默认数据种子（`DefaultSeed` 两方法
+  `MenuTree()` 菜单树基线与 `RoleSeeds()` 预置角色；数据属宿主、模块不内置）。
+  管理端启动钩子消费：菜单基线仅在菜单表为空时一次性落库，角色按名幂等。
+- `rbac.RegisterTitleResolver(r)`：权限点标题解析器，形态
+  `func(method, path string) (title string, ok bool)`（path 为注册形态路由）。
+  标题表属宿主；同步时出厂形态标题会被解析器刷新，手改过的标题不覆盖。
+- `rbac.RegisterMenuResolver(r)`：权限点归属菜单解析器，形态为
+  「权限点路由 path → 菜单 path」：宿主收到权限点的 API path（剥离端口段），
+  返回其归属菜单 path 与是否命中（最长前缀命中由注入方自行实现）；
+  path→id 由模块自解——补解析按一次菜单全量读建 path 索引。登记后管理端
+  每次启动补解析存量 NULL 归属行；解析命中但菜单 path 无对应行时记告警、
+  该行保持未解析；归属只供展示分组，解析缺失不报错；未登记时补解析钩子
+  零开销。首启时若宿主的菜单行尚未落库，会记下这类「菜单行缺失」告警——
+  宿主菜单种子落地后的下次启动自愈（未解析行保持 NULL，每次启动重试），
+  无需处理。
+- `core.WithMenuResolver(r)`：单次权限点同步的解析器覆盖（不传取登记值）。
+  `core.ResolvePermissionMenus(ctx)` 为补解析钩子本体，仅在宿主已登记解析器
+  时由启动钩子调用。
+- `registry.RegisterSelfServiceRoute(port, method, fullPath)`：本人自助路由
+  登记（fullPath 为含端口前缀的完整路由模板，精确匹配；登出、改密等本人
+  操作——account 模块已自登记登出与改密两条）。权限校验件按端口 + method +
+  路由模板精确匹配放行本人，身份校验仍先行。
 
 ## super 保留角色
 
 角色标题 `super` 为保留名：接口层拒绝删除/停用/改标题/新建同名（改备注
 照常）；用户换绑后系统必须仍有至少一个有效 super 持有人。多个管理员同时
 换绑时，守卫以各自请求时点的持有人情况判定，高频并发场景建议串行操作。
+合并授权接口对 super 角色恒 403：super 的全权语义不经授权面改动，持有人
+增减只走用户角色换绑。
+
+授予范围约束（super 豁免；仅约束新增，收回不受限；读失败一律从严——
+目标是否 super 读失败按「持 super」论、操作者读失败按「非 super」论、
+持有集读失败按空集论）：
+
+| 面 | 操作 | 非 super 操作者的上界 | 拒绝码 |
+| --- | --- | --- | --- |
+| 用户角色换绑（UA） | `PUT /roles/users/:userID` | 新增角色 ⊆ 自身持有的启用角色 | 101023/101024/101026 |
+| 角色授权（PA） | `PUT /roles/:id/authorization` | 新增权限点 ⊆ 自身持有集；页面入口权限点须随页面一并授权 | 101025/101029 |
+| 账号直授（UP） | `PUT /roles/users/:userID/permissions` | 新增权限点 ⊆ 自身持有集 | 101024/101025 |
+
+操作者的持有集 = 角色权限 ∪ 账号直授：经直授获得的权限点，非 super 操作者
+同样可以经角色授权（PA）或账号直授（UP）再授予他人。
 
 启动时自动保障 super 可用：super 行被软删则复活、被停用则纠正回启用态、
 入口账号绑定缺失则重建（先在账号模块确认该账号持有 super 角色）。发生过
@@ -39,9 +110,21 @@ title = 'super'`）；开关打开时，下次启动会被纠正回启用状态�
 
 ## 解剖
 
-- `internal/core` 领域引擎（被所有面与 facade 共用）
+- `internal/core` 领域引擎（被所有面与 facade 共用）：授权判定与缓存
+  （`permset.go`/`match.go`）、菜单树（`menuset.go`/`tree.go`）、权限点同步
+  与标题解析器（`syncperm.go`）、权限点归属菜单（`perm_menu.go`）、数据
+  范围（`scope.go`）
 - `internal/service/<face>` 面的适配服务（能力包，互不依赖）
-- `internal/{model,dao,cache,attr,filter}` 数据与查询资产（模块私有）
-- `internal/ecode` 模块私有错误码（号段 101xxx）
+- `internal/{model,dao,cache,attr,filter}` 数据与查询资产（模块私有）：
+  授予范围守卫在 `dao/grant_boundary.go`（事务内锁定读复判），账号直授
+  表为 `rbac_user_permissions`
+- `internal/middleware/permcheck.go` 管理端权限校验件（守卫链角色段注入，
+  含本人自助路由放行）
+- `internal/ecode` 模块私有错误码（号段 101xxx，HTTP 状态映射随码声明）
+- `role_hook.go` 管理端默认角色钩子（平台 `AdminRoleHook` 注入位：
+  超管判定/自动建号接管）
+- `seed.go` super 种子（启动自动保障）；`seed_defaults.go` 默认数据种子
+  （`RegisterDefaultSeed` 登记位与启动消费）
 - `langs/` 模块 i18n 文案
-- `facade.go` 跨模块只读契约（唯一对外出口）
+- `facade.go` 跨模块只读契约（唯一对外出口；含 `RegisterMenuResolver`/
+  `RegisterTitleResolver` 登记转发）
