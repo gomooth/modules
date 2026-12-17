@@ -27,6 +27,10 @@ type RoleSeed struct {
 	// DataScope 数据权限范围：未设（0）取最窄的本部门；自定义范围（种子不携带
 	// 部门集）与非法值建线报参数错误。
 	DataScope attr.DataScope
+	// Menus 菜单绑定引用集（菜单前端路由 path，如 "/apps"；建角色时按 path 解析
+	// 为菜单行 id 写 role_menus——非 super 用户的 profile 菜单树由 role_menus
+	// 驱动，无绑定的预置角色登录后菜单为空）；缺行引用跳过不阻断。
+	Menus []string
 	// Permissions 权限点引用集（"METHOD /path"，形态同 MenuSeed.Permission）；
 	// 缺行引用跳过不阻断。
 	Permissions []string

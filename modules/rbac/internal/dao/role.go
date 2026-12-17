@@ -41,8 +41,10 @@ type IRole interface {
 	// role_departments 事务原子）。
 	SetScope(ctx context.Context, roleID uint, scope attr.DataScope, departmentIDs []uint) error
 	// CreateRoleWithBindings 预置角色一次性建线（按名 Unscoped 存在即返 false
-	// 不写；否则单事务建启用态角色 + 全部可解析的权限点绑定）。
-	CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error)
+	// 不写；否则单事务建启用态角色 + 全部可解析的菜单绑定与权限点绑定）。
+	// 两个解析回调在事务外执行（可能查库——事务内不得再从连接池取连接），
+	// 未解析的引用跳过不阻断；nil 回调对应绑定集为空。
+	CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool), resolveMenu func(path string) (uint, bool)) (bool, error)
 }
 
 type role struct {
@@ -273,12 +275,12 @@ func (u *role) SetScope(ctx context.Context, roleID uint, scope attr.DataScope, 
 
 // CreateRoleWithBindings 预置角色一次性建线（种子用）：按名 Unscoped 已存在
 // （含停用/软删）返回 false 不写——绝不重置既有角色的授权、不复活被删角色；
-// 不存在则单事务建角色（启用态）与全部可解析的权限点绑定，返回 true（角色与
-// 绑定同生同滚，不留「已建未绑」的半配置角色）。权限引用经回调在事务外解析
-// （回调可能查库——事务内不得再从连接池取连接）；缺行引用跳过不阻断。
-// 数据范围未设取最窄（本部门——fail-secure 方向）；自定义范围（种子不携带
-// 部门集，建出的角色看不到任何数据）、非法范围与空标题报参数错误。
-func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error) {
+// 不存在则单事务建角色（启用态）与全部可解析的菜单绑定、权限点绑定，返回
+// true（角色与绑定同生同滚，不留「已建未绑」的半配置角色）。两类引用经回调
+// 在事务外解析（回调可能查库——事务内不得再从连接池取连接）；缺行引用跳过
+// 不阻断。数据范围未设取最窄（本部门——fail-secure 方向）；自定义范围（种子
+// 不携带部门集，建出的角色看不到任何数据）、非法范围与空标题报参数错误。
+func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool), resolveMenu func(path string) (uint, bool)) (bool, error) {
 	if len(seed.Title) == 0 {
 		return false, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -293,6 +295,7 @@ func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, 
 			return false, xerror.NewXCode(xcode.DBRequestParamError)
 		}
 	}
+	menuIDs := resolveSeedMenuIDs(seed.Menus, resolveMenu)
 	permIDs := resolveSeedPermissionIDs(seed.Permissions, resolvePermission)
 
 	created := false
@@ -307,6 +310,15 @@ func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, 
 		role := &model.Role{Title: seed.Title, Remark: seed.Remark, State: 1, DataScope: scope}
 		if err := tx.Create(role).Error; err != nil {
 			return err
+		}
+		if len(menuIDs) > 0 {
+			rows := make([]*model.RoleMenu, 0, len(menuIDs))
+			for _, mid := range menuIDs {
+				rows = append(rows, &model.RoleMenu{RoleID: role.ID, MenuID: mid})
+			}
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
 		}
 		if len(permIDs) > 0 {
 			rows := make([]*model.RolePermission, 0, len(permIDs))
@@ -339,6 +351,24 @@ func resolveSeedPermissionIDs(refs []string, resolvePermission func(method, path
 			continue
 		}
 		if id, found := resolvePermission(method, path); found && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return uniqueIDs(ids)
+}
+
+// resolveSeedMenuIDs 菜单引用 → 菜单行 id 集（去重保序；缺行与空引用不计；
+// 回调 nil 则为空）。
+func resolveSeedMenuIDs(refs []string, resolveMenu func(path string) (uint, bool)) []uint {
+	if resolveMenu == nil {
+		return nil
+	}
+	ids := make([]uint, 0, len(refs))
+	for _, ref := range refs {
+		if ref == "" {
+			continue
+		}
+		if id, found := resolveMenu(ref); found && id > 0 {
 			ids = append(ids, id)
 		}
 	}

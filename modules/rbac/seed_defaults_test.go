@@ -109,18 +109,26 @@ const (
 	seedRefBogus       = "GET /rbac/seed-defaults/absent"
 )
 
+// 预置角色的菜单引用（菜单前端路由 path）：页面与目录各一 + 一个缺行引用。
+const (
+	seedMenuRefPage  = "/seed-defaults/page"
+	seedMenuRefRoot  = "/seed-defaults"
+	seedMenuRefBogus = "/seed-defaults/absent"
+)
+
 // sampleSeed 第一份种子：目录 > 页面（入口为角色列表路由）+ 预置角色（两形态
-// 各一引用 + 一个未解析引用）。
+// 各一引用 + 一个未解析引用；菜单绑定页面与目录各一 + 一个缺行引用）。
 func sampleSeed(roleTitle string) defaultSeedStub {
 	return defaultSeedStub{
 		menus: []model.MenuSeed{{
-			Title: "seed-defaults-root", Type: attr.MenuTypeDirectory, Path: "/seed-defaults", Sort: 1,
+			Title: "seed-defaults-root", Type: attr.MenuTypeDirectory, Path: seedMenuRefRoot, Sort: 1,
 			Children: []model.MenuSeed{
-				{Title: "seed-defaults-page", Type: attr.MenuTypePage, Path: "/seed-defaults/page", Permission: seedRefRoleListDir, Sort: 1},
+				{Title: "seed-defaults-page", Type: attr.MenuTypePage, Path: seedMenuRefPage, Permission: seedRefRoleListDir, Sort: 1},
 			},
 		}},
 		roles: []model.RoleSeed{{
 			Title: roleTitle, Remark: "seed", DataScope: attr.DataScopeSelfDept,
+			Menus:       []string{seedMenuRefPage, seedMenuRefRoot, seedMenuRefBogus},
 			Permissions: []string{seedRefRoleListDir, seedRefRoleSaveDom, seedRefBogus},
 		}},
 	}
@@ -143,11 +151,12 @@ func secondSeed() defaultSeedStub {
 }
 
 // seedSnapshot 本用例数据面的行数快照（幂等/零写入断言用）：菜单含软删、
-// 预置角色含软删、预置角色的权限绑定。
+// 预置角色含软删、预置角色的权限绑定与菜单绑定。
 type seedSnapshot struct {
-	menus    int64
-	roles    int64
-	bindings int64
+	menus        int64
+	roles        int64
+	bindings     int64
+	menuBindings int64
 }
 
 func takeSeedSnapshot(t *testing.T, db *gorm.DB) seedSnapshot {
@@ -157,6 +166,8 @@ func takeSeedSnapshot(t *testing.T, db *gorm.DB) seedSnapshot {
 	require.NoError(t, db.Unscoped().Model(&model.Role{}).Where("title LIKE 'seed-defaults-%'").Count(&s.roles).Error)
 	require.NoError(t, db.Model(&model.RolePermission{}).
 		Where("role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-defaults-%')").Count(&s.bindings).Error)
+	require.NoError(t, db.Model(&model.RoleMenu{}).
+		Where("role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-defaults-%')").Count(&s.menuBindings).Error)
 	return s
 }
 
@@ -187,6 +198,16 @@ func seedRolePermissionIDs(t *testing.T, db *gorm.DB, title string) []uint {
 	return ids
 }
 
+// seedRoleMenuIDs 预置角色（按标题）的菜单绑定 id 集。
+func seedRoleMenuIDs(t *testing.T, db *gorm.DB, title string) []uint {
+	t.Helper()
+	var role model.Role
+	require.NoError(t, db.Where("title = ?", title).First(&role).Error)
+	var ids []uint
+	require.NoError(t, db.Model(&model.RoleMenu{}).Where("role_id = ?", role.ID).Pluck("menu_id", &ids).Error)
+	return ids
+}
+
 // TestSeedDefaultsRunsOnlyWithSeeds 默认数据种子钩子：无登记空转（不取锁——
 // 以计数锁桩判别、不同步、零写入、零日志）；登记多份种子后权限点同步 + 全部
 // 菜单树聚合一次落库 + 预置角色落库，未解析引用告警；再跑幂等零变更、管理员
@@ -208,6 +229,7 @@ func TestSeedDefaultsRunsOnlyWithSeeds(t *testing.T) {
 	// 来源的权限点行。
 	cleanup := func() {
 		db.Exec("DELETE FROM menus")
+		db.Exec("DELETE FROM role_menus WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-defaults-%')")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-defaults-%')")
 		db.Exec("DELETE FROM roles WHERE title LIKE 'seed-defaults-%'")
 		db.Exec("DELETE FROM permissions WHERE path LIKE '/admin/rbac/%' OR path LIKE '/rbac/%'")
@@ -265,6 +287,13 @@ func TestSeedDefaultsRunsOnlyWithSeeds(t *testing.T) {
 		"绑定 = 两形态归一后的可解析点，未解析引用不计")
 	assert.ElementsMatch(t, []uint{menuList.ID}, seedRolePermissionIDs(t, db, "seed-defaults-role-b"),
 		"第二份种子的预置角色绑定")
+	// 预置角色的菜单绑定：本轮建线出的菜单行即刻可解析（建线先于建角色，path
+	// 索引取建线后的一次全量读）；缺行引用告警跳过不阻断
+	assert.ElementsMatch(t, []uint{root.ID, page.ID}, seedRoleMenuIDs(t, db, "seed-defaults-role"),
+		"菜单绑定 = 可解析的菜单 path 集（本轮建出的行参与解析；缺行引用不计）")
+	assert.Empty(t, seedRoleMenuIDs(t, db, "seed-defaults-role-b"), "无菜单引用的预置角色零菜单绑定")
+	assert.True(t, logHas(logs, "WARN", "菜单引用未解析"), "缺行的菜单引用须告警")
+	assert.Contains(t, logs.String(), seedMenuRefBogus, "缺行的菜单引用须告警并列出（宿主笔误可诊断）")
 
 	// 3) 再跑：幂等零变更；管理员改名/停用/定制标题不被覆盖；基线因菜单表
 	//    非空整段跳过须留痕（不静默）——记 Info 提示而非告警：每次重启都发生，
@@ -288,8 +317,13 @@ func TestSeedDefaultsRunsOnlyWithSeeds(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", entry.ID).First(&titled).Error)
 	assert.Equal(t, "手工定制", titled.Title, "同步不覆盖手工定制的权限点标题")
 
-	// 4) 锁被他持：确经取锁（计数桩）但返回 nil 不写库；换空闲锁桩重跑才落库
-	RegisterDefaultSeed(defaultSeedStub{roles: []model.RoleSeed{{Title: "seed-defaults-role-c", DataScope: attr.DataScopeAll}}})
+	// 4) 锁被他持：确经取锁（计数桩）但返回 nil 不写库；换空闲锁桩重跑才落库。
+	//    新预置角色带菜单引用：菜单表已非空（基线整段跳过），菜单 path 索引取
+	//    自既有菜单行——后续版本新增预置角色绑既有菜单的现实路径
+	RegisterDefaultSeed(defaultSeedStub{roles: []model.RoleSeed{{
+		Title: "seed-defaults-role-c", DataScope: attr.DataScopeAll,
+		Menus: []string{seedMenuRefPage, seedMenuRefRoot}, Permissions: []string{seedRefRoleListDir},
+	}}})
 	busy := injectLockStub(t, true)
 	beforeC := takeSeedSnapshot(t, db)
 	require.NoError(t, SeedDefaults(ctx), "锁被他持应跳过而非报错")
@@ -299,6 +333,9 @@ func TestSeedDefaultsRunsOnlyWithSeeds(t *testing.T) {
 	injectLockStub(t, false)
 	require.NoError(t, SeedDefaults(ctx))
 	assert.EqualValues(t, 1, seedRoleCount(t, db, "seed-defaults-role-c"), "空闲锁桩下重跑落库（证明上一步确由锁拦截）")
+	assert.ElementsMatch(t, []uint{root.ID, page.ID}, seedRoleMenuIDs(t, db, "seed-defaults-role-c"),
+		"菜单表非空（基线跳过）时新建的预置角色按既有菜单行绑定")
+	assert.ElementsMatch(t, []uint{entry.ID}, seedRolePermissionIDs(t, db, "seed-defaults-role-c"), "权限点绑定照写")
 
 	// 5) super 保留名的角色种子拒建：先移除 super 行，使「同名已存在即跳过」
 	// 规则不再兜底——只有保留名守卫能阻止种子建出带授权的 super 角色
@@ -332,6 +369,7 @@ func TestFirstBootResolvesPermissionMenusAfterSeeding(t *testing.T) {
 	// 形态）按 API 路径收窄清理——归属补解析改写的 menu_id 随行一并清掉
 	cleanup := func() {
 		db.Exec("DELETE FROM menus")
+		db.Exec("DELETE FROM role_menus WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-defaults-%')")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-defaults-%')")
 		db.Exec("DELETE FROM roles WHERE title LIKE 'seed-defaults-%'")
 		db.Exec("DELETE FROM permissions WHERE path LIKE '/admin/rbac/%' OR path LIKE '/rbac/%'")

@@ -93,8 +93,10 @@ func registeredDefaultSeeds() []DefaultSeed {
 //     跳过并记 Info 提示（稳态预期行为——菜单建成后的每次重启都如此，不告警；
 //     逐种子建线会让后续种子的菜单被「表非空」规则静默吞掉，且此后任何重启
 //     都补不回）；
-//  5. 逐种子建预置角色与权限绑定（按名幂等；同名含软删已存在即跳过；super
-//     保留名的种子拒建并告警——super 角色由超管种子独占维护）；
+//  5. 逐种子建预置角色与菜单绑定、权限绑定（按名幂等；同名含软删已存在即跳过；
+//     菜单引用按建线后一次全量读的 path 索引解析、权限引用按双形态解析，缺行
+//     告警跳过不阻断；super 保留名的种子拒建并告警——super 角色由超管种子独占
+//     维护）；
 //  6. 权限集缓存全失效。
 //
 // 权限点归属补解析不在此执行：内嵌同步先于菜单建线，同步期归属无从解析，
@@ -143,13 +145,19 @@ func SeedDefaults(ctx context.Context) error {
 				"seeds", contributors)
 		}
 	}
+	// 菜单 path 索引：建线之后取一次全量读——本轮建出的菜单行即刻可参与预置
+	// 角色的菜单绑定解析（无菜单引用零查询）
+	menuResolve, err := newSeedMenuResolver(ctx, seeds)
+	if err != nil {
+		return err
+	}
 	for _, s := range seeds {
 		for _, rs := range s.RoleSeeds() {
 			if rs.Title == core.RoleSuper {
 				slog.WarnContext(ctx, "rbac: 预置角色种子使用 super 保留名，拒建（super 角色由超管种子独占维护）")
 				continue
 			}
-			created, err := dao.NewRole().CreateRoleWithBindings(ctx, rs, resolve.resolve)
+			created, err := dao.NewRole().CreateRoleWithBindings(ctx, rs, resolve.resolve, menuResolve.resolve)
 			if err != nil {
 				return err
 			}
@@ -226,6 +234,74 @@ func newSeedPermissionResolver(ctx context.Context, seeds []DefaultSeed) (*seedP
 func (r *seedPermissionResolver) resolve(method, path string) (uint, bool) {
 	id, ok := r.ids[model.NormalizeAPIPoint(method, path)]
 	return id, ok
+}
+
+// seedMenuResolver 种子菜单引用 → 菜单行 id 的解析回调（CreateRoleWithBindings
+// 的 resolveMenu 入参）。全部引用在建角色前经一次菜单全量读建 path 索引解析
+// 进内存：事务内回调不触库；本轮基线建出的菜单行在建线之后取索引，即刻可解析。
+type seedMenuResolver struct {
+	ids map[string]uint
+}
+
+// newSeedMenuResolver 预解析全部种子的菜单引用（无引用零查询）。菜单行取含
+// 停用全量——停用菜单绑定后由用户菜单树的停用剪枝隐藏、启用即生效；软删行
+// 经 gorm 作用域不参与。未解析的引用告警列出——对应绑定按跳过处理，但宿主
+// 笔误必须可诊断；空引用不计。
+func newSeedMenuResolver(ctx context.Context, seeds []DefaultSeed) (*seedMenuResolver, error) {
+	refs := seedMenuRefs(seeds)
+	r := &seedMenuResolver{ids: make(map[string]uint, len(refs))}
+	if len(refs) == 0 {
+		return r, nil
+	}
+	menus, err := dao.NewMenu().AllIncludeDisabled(ctx)
+	if err != nil {
+		return nil, err
+	}
+	idx := make(map[string]uint, len(menus))
+	for _, m := range menus {
+		if m.Path != "" {
+			idx[m.Path] = m.ID
+		}
+	}
+	var unresolved []string
+	for _, ref := range refs {
+		if id, ok := idx[ref]; ok {
+			r.ids[ref] = id
+		} else {
+			unresolved = append(unresolved, ref)
+		}
+	}
+	if len(unresolved) > 0 {
+		slog.WarnContext(ctx, "rbac: 默认数据种子的菜单引用未解析（角色菜单绑定跳过）", "refs", strings.Join(unresolved, ", "))
+	}
+	return r, nil
+}
+
+// resolve 纯内存查找（事务内调用安全）；未解析到的引用返回 (0, false)。
+func (r *seedMenuResolver) resolve(path string) (uint, bool) {
+	id, ok := r.ids[path]
+	return id, ok
+}
+
+// seedMenuRefs 全部种子角色的菜单引用集（去重、保持首次出现序；空引用不计）。
+func seedMenuRefs(seeds []DefaultSeed) []string {
+	seen := make(map[string]struct{})
+	var refs []string
+	for _, s := range seeds {
+		for _, rs := range s.RoleSeeds() {
+			for _, ref := range rs.Menus {
+				if ref == "" {
+					continue
+				}
+				if _, dup := seen[ref]; dup {
+					continue
+				}
+				seen[ref] = struct{}{}
+				refs = append(refs, ref)
+			}
+		}
+	}
+	return refs
 }
 
 // seedPermissionRefs 全部种子的权限点引用：返回可解析引用集（"METHOD /path"，

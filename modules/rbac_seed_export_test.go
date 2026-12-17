@@ -38,7 +38,7 @@ func (hostSeed) MenuTree() []rbac.MenuSeed {
 
 func (hostSeed) RoleSeeds() []rbac.RoleSeed {
 	return []rbac.RoleSeed{
-		{Title: "host-all", DataScope: rbac.DataScopeAll},
+		{Title: "host-all", DataScope: rbac.DataScopeAll, Menus: []string{"/host/pages"}},
 		{Title: "host-dept", DataScope: rbac.DataScopeSelfDept},
 		{Title: "host-dept-children", DataScope: rbac.DataScopeSelfDeptAndChildren},
 		{Title: "host-custom", DataScope: rbac.DataScopeCustom},
@@ -64,6 +64,7 @@ func TestHostRegistersDefaultSeedViaRootPackageOnly(t *testing.T) {
 
 	roles := s.RoleSeeds()
 	require.Len(t, roles, 4, "预置角色四种数据范围各一")
+	assert.Equal(t, []string{"/host/pages"}, roles[0].Menus, "预置角色的菜单绑定引用（前端路由 path）")
 	scopes := make([]rbac.DataScope, 0, len(roles))
 	for _, r := range roles {
 		scopes = append(scopes, r.DataScope)
