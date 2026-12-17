@@ -3,6 +3,7 @@ package dao
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ type IPermission interface {
 	Delete(ctx context.Context, id uint) (int64, error)
 	Paginate(ctx context.Context, option dbquery.IQuery[filter.Permission]) ([]*model.Permission, uint, error)
 	PermissionsOfUser(ctx context.Context, userID uint) ([]model.Permission, error)
+	// UserIDsOfPermission 按权限点反查持有用户 id（精确 method+path 定位启用 API
+	// 点，双形态同义；「启用角色路径 ∪ 账号直授」持有者并集，去重升序）。
+	UserIDsOfPermission(ctx context.Context, method, path string) ([]uint, error)
 	// ListByIDs 按 id 集批量查询。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Permission, error)
 	// ListByAPIPoints 按 (method, path) 集取归属未解析（menu_id IS NULL）的
@@ -130,6 +134,60 @@ func (u *permission) PermissionsOfUser(ctx context.Context, userID uint) ([]mode
 		return nil, wrapDBErr(err)
 	}
 	return perms, nil
+}
+
+// UserIDsOfPermission 按权限点反查持有用户 id：先按双形态 (method, path) 精确
+// 定位启用的 API 权限点（目录/域名隔离两形态互为同义；软删行经 gorm 作用域
+// 排除、停用点与非 API 类型行不含——授权判定同样只认启用 API 点），再取
+// 「启用角色路径 ∪ 账号直授」两路持有者并集（持有定义与授权集查询
+// PermissionsOfUser 同一份），合并去重升序。super 的全权是短路语义、不经权限
+// 点绑定放权——仅持 super 的账号不在结果里。点定位为精确匹配，不做 ":x" 段与
+// "/*" 尾缀的通配展开。无启用权限点命中返回空集（非 nil）。
+func (u *permission) UserIDsOfPermission(ctx context.Context, method, path string) ([]uint, error) {
+	variants := model.APIPointPathVariants(path)
+	conds := make([]string, 0, len(variants))
+	args := make([]interface{}, 0, len(variants)*2)
+	for _, p := range variants {
+		conds = append(conds, "(method = ? AND path = ?)")
+		args = append(args, method, p)
+	}
+	var perms []model.Permission
+	if err := u.db.WithContext(ctx).
+		Where("type = ?", attr.PermissionTypeAPI).
+		Where("state = ?", 1).
+		Where(strings.Join(conds, " OR "), args...).
+		Find(&perms).Error; err != nil {
+		return nil, wrapDBErr(err)
+	}
+	if len(perms) == 0 {
+		return []uint{}, nil
+	}
+	permIDs := make([]uint, 0, len(perms))
+	for i := range perms {
+		permIDs = append(permIDs, perms[i].ID)
+	}
+
+	// 角色路径：有效用户-角色绑定（软删经 gorm 作用域排除）+ 启用角色 + 有效角色-权限关联
+	var roleIDs []uint
+	if err := u.db.WithContext(ctx).
+		Model(&model.RbacUserRole{}).
+		Joins("JOIN role_permissions rp ON rp.role_id = rbac_user_roles.role_id AND rp.deleted_at IS NULL").
+		Joins("JOIN roles r ON r.id = rbac_user_roles.role_id AND r.state = 1 AND r.deleted_at IS NULL").
+		Where("rp.permission_id IN ?", permIDs).
+		Pluck("rbac_user_roles.user_id", &roleIDs).Error; err != nil {
+		return nil, wrapDBErr(err)
+	}
+	// 直授路径：有效直授行（软删经 gorm 作用域排除）
+	var directIDs []uint
+	if err := u.db.WithContext(ctx).
+		Model(&model.RbacUserPermission{}).
+		Where("permission_id IN ?", permIDs).
+		Pluck("user_id", &directIDs).Error; err != nil {
+		return nil, wrapDBErr(err)
+	}
+	ids := uniqueIDs(append(roleIDs, directIDs...))
+	slices.Sort(ids)
+	return ids, nil
 }
 
 func (u *permission) buildFilter(f *filter.Permission, db *gorm.DB) *gorm.DB {
