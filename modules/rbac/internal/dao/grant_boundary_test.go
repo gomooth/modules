@@ -81,7 +81,7 @@ func TestAddedIDsAndFirstNotIn(t *testing.T) {
 
 // TestTxRolesOfUserHeldOnlyActive 持有集口径 = 有效绑定 + 启用角色：停用角色
 // 与软删绑定均不计入；现状集只看绑定有效性（授权范围按「新增」判定）。
-// 非事务读与事务读同口径；super 判定按同一有效持有口径。
+// super 判定按同一有效持有口径。
 func TestTxRolesOfUserHeldOnlyActive(t *testing.T) {
 	r := seedBoundary(t)
 	ctx := context.Background()
@@ -107,9 +107,6 @@ func TestTxRolesOfUserHeldOnlyActive(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []uint{r.low, disabled.ID}, current, "现状集=有效绑定，不看角色启停")
 
-	held, err = NewRbacUserRole().RolesOfUserHeld(ctx, noRoleUser)
-	require.NoError(t, err)
-	assert.Equal(t, []uint{r.low}, held)
 	current, err = NewRbacUserRole().RoleIDsOfUser(ctx, noRoleUser)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []uint{r.low, disabled.ID}, current)
@@ -131,12 +128,9 @@ func TestTxRolesOfUserHeldOnlyActive(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, id, "保留角色不存在返回 0")
 
-	isSuper, err = NewRbacUserRole().IsSuper(ctx, superHolderUser, superTitle)
+	isSuper, err = txIsSuper(db.WithContext(ctx), lowOnlyUser, r.super)
 	require.NoError(t, err)
-	assert.True(t, isSuper)
-	isSuper, err = NewRbacUserRole().IsSuper(ctx, lowOnlyUser, superTitle)
-	require.NoError(t, err)
-	assert.False(t, isSuper)
+	assert.False(t, isSuper, "仅持非保留角色不是有效 super（未绑定保留角色）")
 }
 
 // TestTxPermissionIDsOfUserHeldIgnoresPermissionState 经角色路径的权限点集

@@ -170,7 +170,7 @@ func (r boundaryReader) currentRoleIDs(userID uint) ([]uint, error) {
 	return ids, nil
 }
 
-// 以下裸读（不加锁、注入缝不触发）供导出读方法与用例直调，口径与
+// 以下裸读（不加锁、注入缝不触发）供 RoleIDsOfUser 与用例直调，口径与
 // boundaryReader 同名读一致；授权边界的预检与事务内判定走各替换判定函数，
 // 不经这些裸读。
 
@@ -293,29 +293,6 @@ func rowLocking(tx *gorm.DB) func(*gorm.DB) *gorm.DB {
 			return q
 		}
 	}
-}
-
-// IsSuper 用户是否为有效 super 持有人（启用保留角色 + 有效绑定；非事务裸读，
-// 不加锁）。保留角色不存在返 false。授权边界的预检与事务内判定统一经 dao 内
-// 的替换判定函数，不经本方法。
-func (u *rbacUserRole) IsSuper(ctx context.Context, userID uint, superTitle string) (bool, error) {
-	r := boundaryReader{db: u.db.WithContext(ctx)}
-	superID, err := r.superRoleID(superTitle)
-	if err != nil {
-		return false, err
-	}
-	return r.isSuper(userID, superID)
-}
-
-// RolesOfUserHeld 用户持有的启用角色 id 集（非事务裸读；口径同判定内持有集读）。
-func (u *rbacUserRole) RolesOfUserHeld(ctx context.Context, userID uint) ([]uint, error) {
-	return txRolesOfUserHeld(u.db.WithContext(ctx), userID)
-}
-
-// PermissionIDsOfUserHeld 用户持有的权限点 id 集（角色路径 ∪ 直授；非事务裸读，
-// 口径同判定内持有集读）。
-func (u *rbacUserRole) PermissionIDsOfUserHeld(ctx context.Context, userID uint) ([]uint, error) {
-	return txPermissionIDsOfUserHeld(u.db.WithContext(ctx), userID)
 }
 
 // RoleIDsOfUser 用户当前有效绑定的角色 id 集（非事务裸读；不看角色启停）。
