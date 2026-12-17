@@ -54,8 +54,9 @@ func menuCountUnscoped(t *testing.T, db *gorm.DB) int64 {
 // 回调只登记一次、从不移除：gorm 移除回调会打 WARN 污染用例输出；生效范围由
 // 开关控制——仅本用例置位、结束清 nil，其余用例期间恒 nil、零影响。
 type baselineCreateFault struct {
-	menuTitle string // 命中的菜单行标题（空=不命中菜单行）
-	bindings  bool   // 是否命中预置角色的权限绑定行
+	menuTitle    string // 命中的菜单行标题（空=不命中菜单行）
+	bindings     bool   // 是否命中预置角色的权限绑定行
+	menuBindings bool   // 是否命中预置角色的菜单绑定行
 }
 
 var (
@@ -82,6 +83,10 @@ func armBaselineCreateFault(t *testing.T, f baselineCreateFault) {
 				if f.bindings {
 					_ = tx.AddError(errors.New("injected bind failure"))
 				}
+			case *[]*model.RoleMenu:
+				if f.menuBindings {
+					_ = tx.AddError(errors.New("injected menu bind failure"))
+				}
 			}
 		}))
 		baselineFaultRegistered = true
@@ -98,6 +103,100 @@ func rolePermissionIDs(t *testing.T, db *gorm.DB, roleID uint) []uint {
 	return ids
 }
 
+// roleMenuIDs 角色的菜单绑定 id 集。
+func roleMenuIDs(t *testing.T, db *gorm.DB, roleID uint) []uint {
+	t.Helper()
+	var ids []uint
+	require.NoError(t, db.Model(&model.RoleMenu{}).Where("role_id = ?", roleID).Pluck("menu_id", &ids).Error)
+	return ids
+}
+
+// TestCreateRoleWithBindingsMenuBindings 预置角色的菜单绑定：Menus 引用经回调
+// 解析为菜单行 id，与权限点绑定同事务写入 role_menus（命中绑定）；缺行引用
+// （回调未命中）与空引用跳过不阻断——角色照建、其余绑定照写（缺行告警在
+// 种子解析层，dao 只认回调结论）；无回调零菜单绑定；菜单绑定写入失败时角色
+// 行随事务回滚（同生同滚，不留「已建未绑」的半配置角色）。
+func TestCreateRoleWithBindingsMenuBindings(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RoleMenu{}, &model.Menu{}))
+
+	// 菜单表硬清空回到首启形态（本包写菜单表的用例各自收尾清理）
+	cleanup := func() {
+		db.Exec("DELETE FROM role_menus WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-menu-%')")
+		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'seed-menu-%')")
+		db.Exec("DELETE FROM menus")
+		db.Exec("DELETE FROM permissions WHERE path LIKE '%/seed-menu-test/%'")
+		db.Exec("DELETE FROM roles WHERE title LIKE 'seed-menu-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	root := &model.Menu{Title: "seed-menu-root", Type: attr.MenuTypeDirectory, Path: "/seed-menu", State: 1}
+	require.NoError(t, NewMenu().Create(ctx, root))
+	page := &model.Menu{Title: "seed-menu-page", Type: attr.MenuTypePage, Path: "/seed-menu/page", ParentID: root.ID, State: 1}
+	require.NoError(t, NewMenu().Create(ctx, page))
+	perm := &model.Permission{Type: attr.PermissionTypeAPI, Title: "p", Method: "GET", Path: "/seed-menu-test/pages", State: 1}
+	require.NoError(t, NewPermission().Create(ctx, perm))
+	resolvePerm := baselineResolve(map[string]uint{model.NormalizeAPIPoint("GET", perm.Path): perm.ID})
+	resolveMenu := func(path string) (uint, bool) {
+		switch path {
+		case root.Path:
+			return root.ID, true
+		case page.Path:
+			return page.ID, true
+		}
+		return 0, false
+	}
+
+	// 命中绑定（去重）+ 缺行与空引用跳过；权限点绑定照写
+	created, err := NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{
+		Title: "seed-menu-role", DataScope: attr.DataScopeAll,
+		Menus:       []string{page.Path, root.Path, page.Path, "/seed-menu/absent", ""},
+		Permissions: []string{"GET /seed-menu-test/pages"},
+	}, resolvePerm, resolveMenu)
+	require.NoError(t, err)
+	assert.True(t, created, "不存在的预置角色应创建")
+	var role model.Role
+	require.NoError(t, db.Where("title = ?", "seed-menu-role").First(&role).Error)
+	assert.ElementsMatch(t, []uint{root.ID, page.ID}, roleMenuIDs(t, db, role.ID),
+		"菜单绑定 = 可解析的 path 集（去重；缺行与空引用不计）")
+	assert.ElementsMatch(t, []uint{perm.ID}, rolePermissionIDs(t, db, role.ID), "权限点绑定照写")
+
+	// 同名已存在：跳过零写入（既有菜单绑定不被重置）
+	require.NoError(t, db.Where("role_id = ?", role.ID).Delete(&model.RoleMenu{}).Error)
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{
+		Title: "seed-menu-role", DataScope: attr.DataScopeAll, Menus: []string{root.Path},
+	}, nil, resolveMenu)
+	require.NoError(t, err)
+	assert.False(t, created, "同名角色已存在不得重建")
+	assert.Empty(t, roleMenuIDs(t, db, role.ID), "既有角色的菜单绑定不被种子重置")
+
+	// 无菜单回调：建角色零菜单绑定，权限点绑定不受影响
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{
+		Title: "seed-menu-role-nocb", DataScope: attr.DataScopeAll,
+		Menus: []string{root.Path}, Permissions: []string{"GET /seed-menu-test/pages"},
+	}, resolvePerm, nil)
+	require.NoError(t, err)
+	assert.True(t, created)
+	var nocb model.Role
+	require.NoError(t, db.Where("title = ?", "seed-menu-role-nocb").First(&nocb).Error)
+	assert.Empty(t, roleMenuIDs(t, db, nocb.ID), "无菜单回调零菜单绑定")
+	assert.ElementsMatch(t, []uint{perm.ID}, rolePermissionIDs(t, db, nocb.ID))
+
+	// 菜单绑定写入失败：角色行随事务回滚（经 gorm 创建回调在菜单绑定行建行时
+	// 注入失败，方言无关）
+	armBaselineCreateFault(t, baselineCreateFault{menuBindings: true})
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{
+		Title: "seed-menu-role-halfway", DataScope: attr.DataScopeAll, Menus: []string{root.Path},
+	}, nil, resolveMenu)
+	require.Error(t, err)
+	assert.False(t, created)
+	var halfway int64
+	require.NoError(t, db.Unscoped().Model(&model.Role{}).Where("title = ?", "seed-menu-role-halfway").Count(&halfway).Error)
+	assert.EqualValues(t, 0, halfway, "菜单绑定失败时已建的角色行随事务回滚")
+}
+
 // TestCreateBaselineIdempotent 菜单基线与预置角色的一次性建线语义：空表首启
 // 建线（树形、字段落库、页面入口经回调落值）；表非空（含软删行）跳过零写入；
 // 建线中途失败整树回滚；预置角色同名（含软删）跳过、新建时绑定数等于可解析
@@ -107,8 +206,8 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 	db, _ := global.Database().Get(DBName())
 	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.Menu{}, &model.RbacUserRole{}))
 
-	// 菜单基线以「含软删全表计数」为已初始化判据——本包仅本用例写菜单表，
-	// 硬清空即回到首启形态；角色与权限点按本用例键清理。
+	// 菜单基线以「含软删全表计数」为已初始化判据——本包写菜单表的用例各自
+	// 硬清空回到首启形态并收尾清理；角色与权限点按本用例键清理。
 	cleanup := func() {
 		db.Exec("DELETE FROM menus")
 		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'baseline-%')")
@@ -197,7 +296,7 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 			"DELETE /baseline-test/absent",   // 缺点跳过
 		},
 	}
-	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve, nil)
 	require.NoError(t, err)
 	assert.True(t, created, "不存在的预置角色应创建")
 
@@ -210,13 +309,13 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 		"绑定数等于可解析的 API 点数（归一去重、缺点不计）")
 
 	// 同名已存在：跳过零写入
-	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve, nil)
 	require.NoError(t, err)
 	assert.False(t, created, "同名角色已存在不得重建")
 
 	// 停用后仍在：跳过（绝不重置既有角色授权）
 	require.NoError(t, db.Model(&model.Role{}).Where("id = ?", role.ID).Update("state", 0).Error)
-	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve, nil)
 	require.NoError(t, err)
 	assert.False(t, created, "停用的同名角色不得重建")
 	var disabled model.Role
@@ -226,7 +325,7 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 
 	// 软删同名：跳过不复活
 	require.NoError(t, db.Delete(&model.Role{}, role.ID).Error)
-	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, roleSeed, resolve, nil)
 	require.NoError(t, err)
 	assert.False(t, created, "软删的同名角色不得重建")
 	var unscopedCnt int64
@@ -234,7 +333,7 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 	assert.EqualValues(t, 1, unscopedCnt, "不得另建第二行")
 
 	// 未设数据范围：取最窄（本部门）；无回调：建角色零绑定
-	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: "baseline-noscope", Permissions: []string{"GET /admin/baseline-test/pages"}}, nil)
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: "baseline-noscope", Permissions: []string{"GET /admin/baseline-test/pages"}}, nil, nil)
 	require.NoError(t, err)
 	assert.True(t, created)
 	var noscope model.Role
@@ -243,13 +342,13 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 	assert.Empty(t, rolePermissionIDs(t, db, noscope.ID), "无解析回调零绑定")
 
 	// 非法数据范围 / 自定义数据范围 / 空标题：参数错误不落库
-	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: "baseline-badscope", DataScope: attr.DataScope(9)}, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: "baseline-badscope", DataScope: attr.DataScope(9)}, resolve, nil)
 	assert.False(t, created)
 	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "非法数据范围应报参数错误，got %v", err)
-	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: "baseline-custom", DataScope: attr.DataScopeCustom}, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: "baseline-custom", DataScope: attr.DataScopeCustom}, resolve, nil)
 	assert.False(t, created)
 	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "自定义数据范围不携带部门集（建出的角色看不到任何数据）应报参数错误，got %v", err)
-	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: ""}, resolve)
+	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{Title: ""}, resolve, nil)
 	assert.False(t, created)
 	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "空标题应报参数错误，got %v", err)
 	for _, title := range []string{"baseline-badscope", "baseline-custom"} {
@@ -263,7 +362,7 @@ func TestCreateBaselineIdempotent(t *testing.T) {
 	armBaselineCreateFault(t, baselineCreateFault{bindings: true})
 	created, err = NewRole().CreateRoleWithBindings(ctx, model.RoleSeed{
 		Title: "baseline-halfway", DataScope: attr.DataScopeAll, Permissions: []string{"GET /admin/baseline-test/pages"},
-	}, resolve)
+	}, resolve, nil)
 	require.Error(t, err)
 	assert.False(t, created)
 	var halfway int64
