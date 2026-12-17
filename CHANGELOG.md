@@ -2,7 +2,25 @@
 
 本文件记录模板仓对外可见的变更，发版（tag）必附条目，破坏性变更显式标注。本文件不随 `mooth init` 进入你的项目；`mooth upgrade-template` 在升级报告里展示两版之间的增量，破坏性变更单列。
 
-## 未发布
+## v0.5.5（2026-12-17）
+
+守护与文档小修版：测试钩子红线守护放宽、两处 ecode 文件头残缺修复、`add-module --dry-run` 用法文档。
+
+### 变更
+
+- 守护测试 `TestForTestHooksNotInProduction` 放宽为「任何以 `ForTest` 结尾的函数不得在生产代码（非 `_test.go`）中被调用」（定义行不计）：原只匹配 `Reset*ForTest` / `Unregister*ForTest` 两类复位钩子，`Set*ForTest` / `Inject*ForTest` 等注入缝被生产代码误调用时漏检。存量项目若生产代码里有此类调用，升级后该守护转红——按提示移回测试代码即可
+
+### 修复
+
+- example 与 audit 模块 ecode 文件头「（ ，号段 Nxxx）」残缺括号（号段迁移时占位被清空留下的痕迹）
+
+### 配套
+
+- mooth ≥ v0.12.1：`mooth add-module <name> --dry-run` 预演（走完取名、特征闸、依赖与幂等校验后输出变更摘要，不写入）；旧版 mooth 无此旗标
+
+## v0.5.4（2026-12-16）
+
+账号增强版：用户邮箱全链路、禁用/删除/收回超管即时踢下线、用户软删除端点、用户域领域审计，以及供角色模块接管默认角色与自助路由放行的两个 `registry` 注入位；配套 `gomooth/pkg` v0.15.2。
 
 ### 新增
 
