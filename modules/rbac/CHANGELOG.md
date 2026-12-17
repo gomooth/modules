@@ -4,6 +4,8 @@
 
 ## 未发布
 
+## 0.2.1（2026-12-17）
+
 ### 变更
 
 - 移除 dao 层无生产调用的三个持有集读取方法（`IsSuper`/`RolesOfUserHeld`/`PermissionIDsOfUserHeld`，仅测试双路对拍使用；模块内部包，不影响对外接口）
