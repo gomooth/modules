@@ -238,9 +238,13 @@ func TestAuthorizationBoundaryIgnoresCache(t *testing.T) {
 	// 库内收回 super 绑定（绕过失效——缓存仍称 812 为 super）
 	db, _ := global.Database().Get(dao.DBName())
 	require.NoError(t, db.Where("user_id = ? AND role_id = ?", 812, super).Delete(&model.RbacUserRole{}).Error)
-	isSuper, err := dao.NewRbacUserRole().IsSuper(ctx, 812, core.RoleSuper)
-	require.NoError(t, err)
-	require.False(t, isSuper, "库内 812 已非 super")
+	// 独立读验证（不经 dao 判定路径）：812 对保留角色的活绑定已为零行
+	var superBindings int64
+	require.NoError(t, db.WithContext(ctx).Model(&model.RbacUserRole{}).
+		Joins("JOIN roles ON roles.id = rbac_user_roles.role_id AND roles.title = ? AND roles.deleted_at IS NULL", core.RoleSuper).
+		Where("rbac_user_roles.user_id = ?", 812).
+		Count(&superBindings).Error)
+	require.Zero(t, superBindings, "库内 812 已非 super")
 
 	// 命中证据：守卫链按缓存短路放行（812 无任何权限点）
 	code, body := Do(NewRouter(812), http.MethodGet, "/admin/rbac/roles", nil)

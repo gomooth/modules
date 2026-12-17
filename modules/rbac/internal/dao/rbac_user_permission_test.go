@@ -362,10 +362,6 @@ func TestTxPermissionIDsOfUserHeldIncludesDirectGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []uint{off.ID, other.ID}, ids, "直授计入持有集（不看启停）；软删直授不计入")
 
-	ids, err = NewRbacUserRole().PermissionIDsOfUserHeld(ctx, noRoleUser)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []uint{off.ID, other.ID}, ids, "非事务读同口径")
-
 	// 用户 2：经角色路径持 held + 直授 other → 并集去重
 	require.NoError(t, NewRbacUserPermission().Creates(ctx, []*model.RbacUserPermission{
 		{UserID: lowOnlyUser, PermissionID: other.ID},

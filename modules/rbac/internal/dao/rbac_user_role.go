@@ -31,14 +31,6 @@ type IRbacUserRole interface {
 	DeleteByUser(ctx context.Context, userID uint) error
 	// UserIDsOfRole 角色的全部持有者（权限缓存失效扇出）。
 	UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, error)
-	// IsSuper 用户是否为有效 super 持有人（启用保留角色+有效绑定；非事务裸读，
-	// 不加锁）。
-	IsSuper(ctx context.Context, userID uint, superTitle string) (bool, error)
-	// RolesOfUserHeld 用户持有的启用角色 id 集（有效绑定+启用角色；非事务裸读）。
-	RolesOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
-	// PermissionIDsOfUserHeld 用户持有的权限点 id 集（角色路径 ∪ 直授；不看
-	// 权限点启停；非事务裸读）。
-	PermissionIDsOfUserHeld(ctx context.Context, userID uint) ([]uint, error)
 	// RoleIDsOfUser 用户当前有效绑定的角色 id 集（不看角色启停；非事务裸读——
 	// 审计快照的现状集）。
 	RoleIDsOfUser(ctx context.Context, userID uint) ([]uint, error)
