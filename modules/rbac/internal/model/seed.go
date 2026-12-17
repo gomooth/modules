@@ -37,3 +37,13 @@ type RoleSeed struct {
 func NormalizeAPIPoint(method, path string) string {
 	return method + " " + strings.TrimPrefix(path, "/admin")
 }
+
+// APIPointPathVariants 一个业务路由 path 的两种端口隔离形态（含入参形态）：
+// 目录隔离 "/admin/<模块>/..." 与域名隔离 "/<模块>/..." 互为同义——库内行
+// 的形态随部署的端口隔离配置，两形态都查才能任一字面形态命中。
+func APIPointPathVariants(path string) []string {
+	if strings.HasPrefix(path, "/admin/") {
+		return []string{path, strings.TrimPrefix(path, "/admin")}
+	}
+	return []string{path, "/admin" + path}
+}

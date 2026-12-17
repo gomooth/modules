@@ -24,6 +24,12 @@ type IFacade interface {
 	RolesOfUser(ctx context.Context, userID int64) ([]RoleBrief, error)
 	// ScopeOf 用户数据权限（策略+部门 id 集——业务 dao 显式接入范式）。
 	ScopeOf(ctx context.Context, userID int64) (ScopeBrief, error)
+	// UsersWithPermission 按权限点反查持有用户 id（启用权限点的「启用角色路径 ∪
+	// 账号直授」持有者并集，去重升序；super 不经权限点绑定放权，不在结果里）。
+	// path 为权限点注册形态（路由字面量，含 ":param" 段；目录/域名隔离两形态
+	// 同义）——精确匹配，不做参数段与通配尾缀展开，与 HasPermission 吃请求 path
+	// 的通配判定不对称；无启用点命中返回空集（非 nil）。
+	UsersWithPermission(ctx context.Context, method, path string) ([]uint, error)
 
 	// NOTE: 新增跨模块只读出口加在此处之前
 }
@@ -74,6 +80,11 @@ func (f *facade) RolesOfUser(ctx context.Context, userID int64) ([]RoleBrief, er
 		out = append(out, RoleBrief{ID: r.ID, Title: r.Title, State: r.State})
 	}
 	return out, nil
+}
+
+// UsersWithPermission 按权限点反查持有用户 id（转调 dao 的两路并集查询）。
+func (f *facade) UsersWithPermission(ctx context.Context, method, path string) ([]uint, error) {
+	return dao.NewPermission().UserIDsOfPermission(ctx, method, path)
 }
 
 // RegisterMenuResolver 宿主登记权限点归属菜单解析器（单值，后登记覆盖；nil=

@@ -70,3 +70,53 @@ func TestFacadeReadOnlyContracts(t *testing.T) {
 	require.Len(t, roles, 1)
 	assert.Equal(t, "facade-viewer", roles[0].Title)
 }
+
+// TestFacadeUsersWithPermission 跨模块只读出口 UsersWithPermission：按权限点
+// 反查持有用户 id——启用角色持有者与直授用户两路并集、去重升序；仅持 super
+// 的账号不在结果里（全权是短路语义，不经权限点绑定放权）；无点命中返回空集。
+func TestFacadeUsersWithPermission(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
+		&model.RbacUserPermission{}))
+
+	cleanup := func() {
+		db.Exec("DELETE FROM rbac_user_permissions WHERE user_id IN (851, 852, 853)")
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id IN (851, 852, 853)")
+		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'facade-uwp-%')")
+		db.Exec("DELETE FROM permissions WHERE path LIKE '/facade-uwp/%'")
+		db.Exec("DELETE FROM roles WHERE title LIKE 'facade-uwp-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	super, err := dao.NewRole().FirstByTitle(ctx, "super")
+	if err != nil {
+		super = &model.Role{Title: "super", State: 1}
+		require.NoError(t, dao.NewRole().Create(ctx, super))
+	}
+	reviewer := &model.Role{Title: "facade-uwp-reviewer", State: 1}
+	require.NoError(t, dao.NewRole().Create(ctx, reviewer))
+	perm := &model.Permission{Type: attr.PermissionTypeAPI, Title: "复核", Method: "PUT", Path: "/admin/facade-uwp/review", State: 1}
+	require.NoError(t, dao.NewPermission().Create(ctx, perm))
+	require.NoError(t, dao.NewRolePermission().Creates(ctx, []*model.RolePermission{{RoleID: reviewer.ID, PermissionID: perm.ID}}))
+	// 852 直授插在 851 角色绑定之前：原始两路拼接为 [851, 852] 之外的顺序也能被排序归位
+	require.NoError(t, dao.NewRbacUserPermission().Creates(ctx, []*model.RbacUserPermission{{UserID: 852, PermissionID: perm.ID}}))
+	require.NoError(t, dao.NewRbacUserRole().Creates(ctx, []*model.RbacUserRole{
+		{UserID: 851, RoleID: reviewer.ID},
+		{UserID: 853, RoleID: super.ID},
+	}))
+
+	got, err := Facade.UsersWithPermission(ctx, "PUT", "/admin/facade-uwp/review")
+	require.NoError(t, err)
+	assert.Equal(t, []uint{851, 852}, got, "启用角色持有者 + 直授用户，升序；仅持 super 的 853 不含")
+
+	got, err = Facade.UsersWithPermission(ctx, "PUT", "/facade-uwp/review")
+	require.NoError(t, err)
+	assert.Equal(t, []uint{851, 852}, got, "去 /admin 前缀的域名隔离形态同结果")
+
+	got, err = Facade.UsersWithPermission(ctx, "PUT", "/admin/facade-uwp/none")
+	require.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Empty(t, got, "不存在的权限点返回空集（非 nil）")
+}

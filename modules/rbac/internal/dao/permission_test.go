@@ -252,3 +252,137 @@ func TestPermissionModifyRollsBackOnMenuWriteFailure(t *testing.T) {
 	require.NotNil(t, row.MenuID)
 	assert.Equal(t, menu.ID, *row.MenuID, "不携带归属时现值不动")
 }
+
+// TestPermissionUserIDsOfPermission 按权限点反查持有用户 id：精确 (method, path)
+// 双形态定位启用 API 点 → 「启用角色路径 ∪ 账号直授」两路并集去重升序。
+// 排除面：停用点、非 API 类型点、软删点行；停用角色、软删绑定；仅持 super
+// 的账号（全权是短路语义，不经权限点绑定放权）。原始两路结果按 [305, 301]
+// 与 [303, 301] 拼接——排序与去重都可观察。
+func TestPermissionUserIDsOfPermission(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{},
+		&model.RbacUserPermission{}))
+
+	cleanup := func() {
+		db.Exec("DELETE FROM rbac_user_permissions WHERE user_id BETWEEN 301 AND 309")
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id BETWEEN 301 AND 309")
+		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'uwp-test-%')")
+		db.Exec("DELETE FROM permissions WHERE path LIKE '%/uwp-test/%'")
+		db.Exec("DELETE FROM roles WHERE title LIKE 'uwp-test-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	// 同 (method, path) 四行：目标点（目录隔离形态落库）/ 停用行 / 非 API 类型行 / 软删行
+	newPerm := func(typ attr.PermissionType, state int8, deleted bool) *model.Permission {
+		p := &model.Permission{Type: typ, Title: "uwp", Method: "POST", Path: "/admin/uwp-test/approve", State: state}
+		require.NoError(t, NewPermission().Create(ctx, p))
+		if deleted {
+			require.NoError(t, db.Delete(&model.Permission{}, p.ID).Error)
+		}
+		return p
+	}
+	perm := newPerm(attr.PermissionTypeAPI, 1, false)
+	disabledPerm := newPerm(attr.PermissionTypeAPI, 0, false)
+	menuPerm := newPerm(attr.PermissionTypeMenu, 1, false)
+	deletedPerm := newPerm(attr.PermissionTypeAPI, 1, true)
+
+	super, err := NewRole().FirstByTitle(ctx, "super")
+	if err != nil {
+		super = &model.Role{Title: "super", State: 1}
+		require.NoError(t, NewRole().Create(ctx, super))
+	}
+	enabled := &model.Role{Title: "uwp-test-enabled", State: 1}
+	disabled := &model.Role{Title: "uwp-test-disabled", State: 0}
+	deletedBind := &model.Role{Title: "uwp-test-deleted-bind", State: 1}
+	holderDeleted := &model.Role{Title: "uwp-test-holder-deleted", State: 1}
+	holderMenu := &model.Role{Title: "uwp-test-holder-menu", State: 1}
+	for _, r := range []*model.Role{enabled, disabled, deletedBind, holderDeleted, holderMenu} {
+		require.NoError(t, NewRole().Create(ctx, r))
+	}
+	require.NoError(t, NewRolePermission().Creates(ctx, []*model.RolePermission{
+		{RoleID: enabled.ID, PermissionID: perm.ID},
+		{RoleID: disabled.ID, PermissionID: perm.ID},
+		{RoleID: deletedBind.ID, PermissionID: perm.ID},
+		{RoleID: holderDeleted.ID, PermissionID: deletedPerm.ID},
+		{RoleID: holderMenu.ID, PermissionID: menuPerm.ID},
+	}))
+	require.NoError(t, NewRbacUserRole().Creates(ctx, []*model.RbacUserRole{
+		{UserID: 305, RoleID: enabled.ID},
+		{UserID: 301, RoleID: enabled.ID},
+		{UserID: 302, RoleID: disabled.ID},
+		{UserID: 304, RoleID: super.ID},
+		{UserID: 306, RoleID: deletedBind.ID},
+		{UserID: 307, RoleID: holderDeleted.ID},
+		{UserID: 308, RoleID: holderMenu.ID},
+	}))
+	// 306 的绑定软删（唯一索引仍占位，清理由硬删收尾）
+	require.NoError(t, db.Where("user_id = ?", 306).Delete(&model.RbacUserRole{}).Error)
+	require.NoError(t, NewRbacUserPermission().Creates(ctx, []*model.RbacUserPermission{
+		{UserID: 303, PermissionID: perm.ID},
+		{UserID: 301, PermissionID: perm.ID},
+		{UserID: 309, PermissionID: disabledPerm.ID},
+	}))
+
+	want := []uint{301, 303, 305}
+	got, err := NewPermission().UserIDsOfPermission(ctx, "POST", "/admin/uwp-test/approve")
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "启用角色持有者(305/301) + 直授(303/301)：双通道 301 只出现一次、升序")
+
+	got, err = NewPermission().UserIDsOfPermission(ctx, "POST", "/uwp-test/approve")
+	require.NoError(t, err)
+	assert.Equal(t, want, got, "去 /admin 前缀的域名隔离形态同结果")
+
+	got, err = NewPermission().UserIDsOfPermission(ctx, "GET", "/admin/uwp-test/approve")
+	require.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Empty(t, got, "method 不匹配无点命中，返回空集（非 nil）")
+
+	got, err = NewPermission().UserIDsOfPermission(ctx, "POST", "/uwp-test/none")
+	require.NoError(t, err)
+	assert.NotNil(t, got)
+	assert.Empty(t, got, "不存在的权限点返回空集（非 nil）")
+}
+
+// TestPermissionUserIDsOfPermissionExactMatchOnly 反查的点定位为注册形态精确
+// 匹配：库内 ":id" 段行与 "/*" 尾缀行都不被具体请求 path 命中（与授权判定
+// HasPermission 吃请求 path 的通配展开不对称——反查吃路由字面量），只有按
+// 注册形态查才命中。
+func TestPermissionUserIDsOfPermissionExactMatchOnly(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{}, &model.RbacUserRole{}))
+
+	cleanup := func() {
+		db.Exec("DELETE FROM rbac_user_roles WHERE user_id = 311")
+		db.Exec("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE title LIKE 'uwp-exact-%')")
+		db.Exec("DELETE FROM permissions WHERE path LIKE '%/uwp-exact/%'")
+		db.Exec("DELETE FROM roles WHERE title LIKE 'uwp-exact-%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	paramPerm := &model.Permission{Type: attr.PermissionTypeAPI, Title: "审批", Method: "POST", Path: "/admin/uwp-exact/changes/:id/approve", State: 1}
+	prefixPerm := &model.Permission{Type: attr.PermissionTypeAPI, Title: "列表", Method: "GET", Path: "/admin/uwp-exact/list/*", State: 1}
+	for _, p := range []*model.Permission{paramPerm, prefixPerm} {
+		require.NoError(t, NewPermission().Create(ctx, p))
+	}
+	holder := &model.Role{Title: "uwp-exact-holder", State: 1}
+	require.NoError(t, NewRole().Create(ctx, holder))
+	require.NoError(t, NewRolePermission().Creates(ctx, []*model.RolePermission{
+		{RoleID: holder.ID, PermissionID: paramPerm.ID},
+		{RoleID: holder.ID, PermissionID: prefixPerm.ID},
+	}))
+	require.NoError(t, NewRbacUserRole().Creates(ctx, []*model.RbacUserRole{{UserID: 311, RoleID: holder.ID}}))
+
+	got, err := NewPermission().UserIDsOfPermission(ctx, "POST", "/admin/uwp-exact/changes/123/approve")
+	require.NoError(t, err)
+	assert.Empty(t, got, "具体请求 path 不命中 \":id\" 段注册行（不展开）")
+	got, err = NewPermission().UserIDsOfPermission(ctx, "GET", "/admin/uwp-exact/list/1")
+	require.NoError(t, err)
+	assert.Empty(t, got, "具体请求 path 不命中 \"/*\" 尾缀注册行（不展开）")
+	got, err = NewPermission().UserIDsOfPermission(ctx, "POST", "/admin/uwp-exact/changes/:id/approve")
+	require.NoError(t, err)
+	assert.Equal(t, []uint{311}, got, "按注册形态查才命中")
+}
