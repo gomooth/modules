@@ -75,16 +75,21 @@ func grantMenusRead(t *testing.T) {
 // 授予对应权限点后同路由 200；无注入用户 fail-secure 403。
 func TestGuardChainZeroPermissionForbidden(t *testing.T) {
 	seedGuard(t)
+	// 守卫拒绝属设计性告警路径：捕获到缓冲断言留痕，用例输出保持干净
+	logs := captureLogs(t)
 
 	code, body := Do(NewRouter(812), http.MethodGet, "/admin/rbac/menus", nil)
 	assert.Equal(t, http.StatusForbidden, code, "零权限用户应被拒 403，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "守卫拒绝须告警留痕")
 
 	grantMenusRead(t)
 	code, body = Do(NewRouter(812), http.MethodGet, "/admin/rbac/menus", nil)
 	assert.Equal(t, http.StatusOK, code, "持有权限点后同路由应放行，body: %s", body)
 
+	logs.Reset()
 	code, body = Do(NewRouter(0), http.MethodGet, "/admin/rbac/menus", nil)
 	assert.Equal(t, http.StatusForbidden, code, "无登录用户应 fail-secure 拒 403，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "无登录用户的 fail-secure 拒绝同须告警留痕")
 }
 
 // TestGuardChainSuperShortCircuit super 短路：绑定 super 的用户对未登记

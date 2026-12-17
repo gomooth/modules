@@ -1,8 +1,12 @@
 package middleware
 
 import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +24,39 @@ import (
 )
 
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
+
+// captureLogs 捕获默认 logger 的 INFO 及以上日志到缓冲（t.Cleanup 恢复缺省）；
+// JSON 形态便于按级别断言——拒绝与 fail-open 属设计性告警路径，经缓冲断言
+// 留痕，用例输出保持干净。
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	logs := &bytes.Buffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return logs
+}
+
+// logHas 缓冲日志中是否存在指定级别（slog 级别名：INFO/WARN/ERROR）且消息含
+// 指定子串的记录。
+func logHas(logs *bytes.Buffer, level, msgPart string) bool {
+	var rec struct {
+		Level string `json:"level"`
+		Msg   string `json:"msg"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if rec.Level == level && strings.Contains(rec.Msg, msgPart) {
+			return true
+		}
+	}
+	return false
+}
 
 // seedPermCheck 建种子：用户 201 持 super 角色（全短路）；用户 202 持
 // 「viewer」角色（含 GET /admin/rbac/view 路由权限点）；用户 203 无绑定。
@@ -102,26 +139,32 @@ func TestPermCheck(t *testing.T) {
 	})
 
 	t.Run("未命中且strict默认_拒403", func(t *testing.T) {
+		logs := captureLogs(t)
 		c, aborted := run(202, "POST", "/admin/rbac/view")
 		assert.True(t, aborted, "未命中权限点（strict 默认开）应拒绝")
 		assert.Equal(t, 403, c.Writer.Status())
+		assert.True(t, logHas(logs, "WARN", "permission check rejected"), "拒绝须告警留痕")
 	})
 
 	t.Run("无user_fail_secure拒403", func(t *testing.T) {
+		logs := captureLogs(t)
 		c, aborted := run(0, "GET", "/admin/rbac/view")
 		assert.True(t, aborted, "无授权用户应 fail-secure 拒绝")
 		assert.Equal(t, 403, c.Writer.Status())
+		assert.True(t, logHas(logs, "WARN", "permission check rejected"), "拒绝须告警留痕")
 	})
 
 	t.Run("未登记用户_权限集空_拒403", func(t *testing.T) {
+		logs := captureLogs(t)
 		c, aborted := run(203, "GET", "/admin/rbac/view")
 		assert.True(t, aborted, "无绑定用户权限集为空，未命中应拒绝")
 		assert.Equal(t, 403, c.Writer.Status())
+		assert.True(t, logHas(logs, "WARN", "permission check rejected"), "拒绝须告警留痕")
 	})
 }
 
 // TestPermCheckNonStrict 未命中+strict=false：放行+告警（fail-open 显式
-// 语义方向钉死——）。
+// 语义方向钉死——放行不得静默，告警经缓冲断言留痕）。
 func TestPermCheckNonStrict(t *testing.T) {
 	seedPermCheck(t)
 
@@ -130,9 +173,11 @@ func TestPermCheckNonStrict(t *testing.T) {
 	})
 	configExtrasForTest()["strict"] = false
 
+	logs := captureLogs(t)
 	c := newPermCtx(t, 202, "POST", "/admin/rbac/view")
 	PermCheck()(c)
 	assert.False(t, c.IsAborted(), "strict=false 时未登记路由放行（显式 fail-open）")
+	assert.True(t, logHas(logs, "WARN", "route not covered"), "fail-open 放行须告警留痕（不得静默放行）")
 }
 
 // configExtrasForTest 测试取 rbac 模块配置 Extras 的内存态入口。
