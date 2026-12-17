@@ -197,9 +197,10 @@ func buildEcodeModule(t *testing.T, root, module, segLine string, code int, with
 	}
 }
 
-// TestForTestHooksNotInProduction 复位钩子红线守护：ResetForTest/
-// Unregister*ForTest 仅限测试代码调用——生产文件（非 _test.go）出现
-// 即红（注释升格为机器红线）。
+// TestForTestHooksNotInProduction 测试钩子红线守护：凡以 ForTest 结尾的
+// 函数（ResetForTest / Unregister*ForTest / Set*ForTest 等复位与注入缝）
+// 仅限测试代码调用——生产文件（非 _test.go）出现调用即红（注释升格为
+// 机器红线；定义行不计，钩子本体在生产包定义是形态本身）。
 func TestForTestHooksNotInProduction(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()
 	if err != nil {
@@ -233,5 +234,40 @@ func TestForTestHooksNotInProduction(t *testing.T) {
 	}
 }
 
-// forTestCallRe 测试钩子的调用点（ResetForTest / Unregister*ForTest）。
-var forTestCallRe = regexp.MustCompile(`\b((?:Unregister\w+|Reset\w+)ForTest)\(`)
+// forTestCallRe 测试钩子的调用点：任何以 ForTest 结尾的函数调用
+// （ResetForTest / Unregister*ForTest / Set*ForTest / Inject*ForTest …）。
+var forTestCallRe = regexp.MustCompile(`\b(\w+ForTest)\(`)
+
+// TestForTestCallRe 钉住守护正则的覆盖面：复位、反注册、注入三类钩子
+// 调用都要命中；定义行同样命中正则（守护在匹配前按 `func ` 前缀跳过
+// 定义行）；不以 ForTest 结尾的普通函数不命中。
+func TestForTestCallRe(t *testing.T) {
+	cases := []struct {
+		line string
+		want string // 命中时捕获的函数名；空=不命中
+	}{
+		{"\tregistry.ResetForTest()", "ResetForTest"},
+		{"\tmqhelper.UnregisterProducerForTest(engine)", "UnregisterProducerForTest"},
+		{"\tcore.SetSyncLockerForTest(nil)", "SetSyncLockerForTest"},
+		{"\tcore.SetStringCacheOverrideForTest(c)", "SetStringCacheOverrideForTest"},
+		{"\tsome.InjectFaultForTest(fn)", "InjectFaultForTest"},
+		{"func ResetForTest() {", "ResetForTest"},
+		{"func (r *repo) SetXForTest(v int) {", "SetXForTest"},
+		{"\tforTestSuite(t)", ""},
+		{"\tresetForTesting()", ""},
+		{"\tx.ForTestHelper()", ""},
+		{"// ResetForTest() 仅限测试调用", "ResetForTest"}, // 注释里的调用形态同样计入——宁多勿漏
+	}
+	for _, c := range cases {
+		m := forTestCallRe.FindStringSubmatch(c.line)
+		if c.want == "" {
+			if m != nil {
+				t.Errorf("%q 不应命中，实际捕获 %s", c.line, m[1])
+			}
+			continue
+		}
+		if m == nil || m[1] != c.want {
+			t.Errorf("%q 应捕获 %s，实际 %v", c.line, c.want, m)
+		}
+	}
+}

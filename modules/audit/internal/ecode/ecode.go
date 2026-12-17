@@ -1,4 +1,4 @@
-// Package ecode audit 模块私有错误码（ ，号段 12xxx）。
+// Package ecode audit 模块私有错误码（号段 12xxx）。
 // 通用 100xx/101xx 见 shared/ecode；本模块码从 12001 起递增。
 package ecode
 

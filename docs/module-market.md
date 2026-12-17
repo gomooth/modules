@@ -12,6 +12,7 @@ mooth add-module rbac
 #   指定版本：mooth add-module rbac --version 0.2.0（写法 0.2.0/v0.2.0/rbac/v0.2.0 等价）
 #   装市场仓主干当前内容：mooth add-module rbac --version HEAD
 #   离线/网络不稳：mooth add-module rbac --source /path/to/modules-clone
+#   预演不写入：mooth add-module rbac --dry-run（走完取名、特征闸、依赖与幂等校验，输出变更摘要）
 
 # 2. 重启服务（装配新模块；首次启动自动建表+超管种子）
 
