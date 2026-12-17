@@ -242,11 +242,14 @@ func TestDirectGrantSatisfiesPermCheck(t *testing.T) {
 	ctx := context.Background()
 	ensureAccountUsers(t, directTargetUser)
 	path := userPermissionsPath(directTargetUser)
+	// 守卫拒绝属设计性告警路径：捕获到缓冲断言留痕，用例输出保持干净
+	logs := captureLogs(t)
 
 	// 直授前：目标用户未持有该端点权限点（经角色持有的 viaRole 是另一端点），
 	// 守卫链拒
 	code, body := Do(NewRouter(directTargetUser), http.MethodGet, path, nil)
 	assert.Equal(t, http.StatusForbidden, code, "直授前应被守卫链拒 403，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "守卫拒绝须告警留痕")
 
 	// super 直授 GET 直授列表端点的权限点（经 service 写路径——缓存随之失效）
 	get := &model.Permission{

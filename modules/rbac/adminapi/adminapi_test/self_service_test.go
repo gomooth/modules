@@ -49,12 +49,15 @@ func TestPermCheckProfileForZeroPermissionUser(t *testing.T) {
 // 可能晚于守卫构造）。登记表复位由 seedGuard 的 Cleanup 承担。
 func TestPermCheckUnregisteredAccountRouteForbidden(t *testing.T) {
 	seedGuard(t)
+	// 守卫拒绝属设计性告警路径：捕获到缓冲断言留痕，用例输出保持干净
+	logs := captureLogs(t)
 	r := NewRouter(812)
 	const logout = "/admin/account/auth/tokens"
 	mountGuarded(r, 812, http.MethodDelete, logout)
 
 	code, body := Do(r, http.MethodDelete, logout, nil)
 	assert.Equal(t, http.StatusForbidden, code, "未登记的登出路由应按权限判定拒绝，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "守卫拒绝须告警留痕")
 
 	registry.RegisterSelfServiceRoute(registry.PortAdmin, http.MethodDelete, logout)
 	code, body = Do(r, http.MethodDelete, logout, nil)
@@ -66,6 +69,8 @@ func TestPermCheckUnregisteredAccountRouteForbidden(t *testing.T) {
 // tokens/refresh" 与同模板异 method 均不得借登记放行，仍按权限判定 403。
 func TestPermCheckSelfServiceExactMatchOnly(t *testing.T) {
 	seedGuard(t)
+	// 守卫拒绝属设计性告警路径：捕获到缓冲断言留痕，用例输出保持干净
+	logs := captureLogs(t)
 	r := NewRouter(812)
 	const tokens = "/admin/account/auth/tokens"
 	mountGuarded(r, 812, http.MethodDelete, tokens)
@@ -76,11 +81,15 @@ func TestPermCheckSelfServiceExactMatchOnly(t *testing.T) {
 	code, body := Do(r, http.MethodDelete, tokens, nil)
 	require.Equal(t, http.StatusOK, code, "对照：登记的三元组本身应放行，body: %s", body)
 
+	logs.Reset()
 	code, body = Do(r, http.MethodDelete, tokens+"/refresh", nil)
 	assert.Equal(t, http.StatusForbidden, code, "更长模板是另一条路由，不得借登记放行，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "越界模板按权限判定拒绝须告警留痕")
 
+	logs.Reset()
 	code, body = Do(r, http.MethodGet, tokens, nil)
 	assert.Equal(t, http.StatusForbidden, code, "同模板异 method 不得借登记放行，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "同模板异 method 拒绝须告警留痕")
 }
 
 // TestPermCheckSelfServiceStillRequiresIdentity 本人自助放行位于身份校验之后：
@@ -89,14 +98,19 @@ func TestPermCheckSelfServiceExactMatchOnly(t *testing.T) {
 // 覆盖内置项与平台登记位，放行分支一旦前移到身份校验之前即红。
 func TestPermCheckSelfServiceStillRequiresIdentity(t *testing.T) {
 	seedGuard(t)
+	// 守卫拒绝属设计性告警路径：捕获到缓冲断言留痕，用例输出保持干净
+	logs := captureLogs(t)
 
 	code, body := Do(NewRouter(0), http.MethodGet, "/admin/rbac/profile", nil)
 	assert.Equal(t, http.StatusForbidden, code, "未登录请求 profile 须先被身份校验拒绝，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "身份校验拒绝须告警留痕")
 
 	const logout = "/admin/account/auth/tokens"
 	registry.RegisterSelfServiceRoute(registry.PortAdmin, http.MethodDelete, logout)
 	r := NewRouter(0)
 	mountGuarded(r, 0, http.MethodDelete, logout)
+	logs.Reset()
 	code, body = Do(r, http.MethodDelete, logout, nil)
 	assert.Equal(t, http.StatusForbidden, code, "未登录请求已登记的本人自助路由须先被身份校验拒绝，body: %s", body)
+	assert.True(t, logHas(logs, "WARN", "permission check rejected"), "身份校验拒绝须告警留痕")
 }
