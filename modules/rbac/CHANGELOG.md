@@ -4,6 +4,17 @@
 
 ## 未发布
 
+## 0.2.2（2026-12-17）
+
+### 新增
+
+- 跨模块只读出口 `Facade.UsersWithPermission(ctx, method, path)`：按权限点反查持有用户 id——精确 (method, path) 双形态定位启用 API 权限点（path 为权限点注册形态字面量，不展开参数段与通配尾缀；软删行、停用点、非 API 类型行不参与），取「启用角色路径 ∪ 账号直授」两路持有者并集，去重升序；super 不经权限点绑定放权，不在结果里；无点命中返回空集（非 nil）
+- `RoleSeed.Menus`：预置角色的菜单绑定引用集（菜单前端路由 path，如 `/apps`）。`SeedDefaults` 建角色时按 path 解析写 `role_menus`（菜单建线之后一次全量读建索引，本轮建出的行即刻可解析；停用菜单可绑定，由用户菜单树的停用剪枝隐藏），缺行引用告警跳过不阻断，与权限点绑定、角色行同事务同生同滚。此前预置角色只绑权限点，非 super 用户登录后菜单为空
+
+### 修复
+
+- 默认数据种子扩展点宿主实际不可实现：`DefaultSeed` 两方法返回的 `model.MenuSeed`/`model.RoleSeed` 与字段枚举 `attr.MenuType`/`attr.DataScope` 属模块私有（`internal`），根包无别名，`modules/rbac` 之外的包写不出种子。根包补导出：`MenuSeed`/`RoleSeed`/`MenuType`/`DataScope` 类型别名，菜单类型常量 `MenuTypeDirectory`/`MenuTypePage`/`MenuTypeButton`，数据范围常量 `DataScopeAll`/`DataScopeSelfDept`/`DataScopeSelfDeptAndChildren`/`DataScopeCustom`（`DefaultSeed` 接口签名不变）
+
 ## 0.2.1（2026-12-17）
 
 ### 变更

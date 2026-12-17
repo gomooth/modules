@@ -50,7 +50,18 @@ ecode: 101xxx
 
 - `rbac.RegisterDefaultSeed(s)`：登记默认数据种子（`DefaultSeed` 两方法
   `MenuTree()` 菜单树基线与 `RoleSeeds()` 预置角色；数据属宿主、模块不内置）。
-  管理端启动钩子消费：菜单基线仅在菜单表为空时一次性落库，角色按名幂等。
+  种子类型与枚举以根包形态导出，宿主只 import 根包即可构造：`MenuSeed`/
+  `RoleSeed`（及 `MenuType`/`DataScope`）类型别名，菜单类型常量
+  `MenuTypeDirectory`（目录）/`MenuTypePage`（菜单）/`MenuTypeButton`（按钮），
+  数据范围常量 `DataScopeAll`/`DataScopeSelfDept`/`DataScopeSelfDeptAndChildren`/
+  `DataScopeCustom`。管理端启动钩子消费：菜单基线仅在菜单表为空时一次性落库，
+  角色按名幂等（同名含软删已存在即跳过、绑定不重置）。`RoleSeed.Permissions`
+  为权限点引用集（`"METHOD /path"`），`RoleSeed.Menus` 为菜单前端路由 path
+  引用集（如 `/apps`）——建角色时按 path 解析写 `role_menus`（非 super 用户的
+  profile 菜单树由其驱动，无绑定的预置角色登录后菜单为空）。缺行引用告警跳过
+  不阻断，绑定与角色行同事务同生同滚。绑定的页面菜单若带入口权限点，该权限点
+  须在同种子 `Permissions` 内——与管理端授权接口的不变量一致（页面入口权限点
+  随页面一并授权，101029）；种子层不校验，缺失时用户看得到菜单、进入即 403。
 - `rbac.RegisterTitleResolver(r)`：权限点标题解析器，形态
   `func(method, path string) (title string, ok bool)`（path 为注册形态路由）。
   标题表属宿主；同步时出厂形态标题会被解析器刷新，手改过的标题不覆盖。
@@ -126,5 +137,9 @@ title = 'super'`）；开关打开时，下次启动会被纠正回启用状态�
 - `seed.go` super 种子（启动自动保障）；`seed_defaults.go` 默认数据种子
   （`RegisterDefaultSeed` 登记位与启动消费）
 - `langs/` 模块 i18n 文案
-- `facade.go` 跨模块只读契约（唯一对外出口；含 `RegisterMenuResolver`/
-  `RegisterTitleResolver` 登记转发）
+- `facade.go` 跨模块只读契约（唯一对外出口：`HasPermission`/`RolesOfUser`/
+  `ScopeOf`/`UsersWithPermission`——按权限点反查持有用户 id：path 为权限点
+  注册形态字面量（含 `:param` 段，目录/域名隔离两形态同义），精确匹配、不展开
+  参数段与通配尾缀（与 `HasPermission` 吃请求 path 的通配判定不对称）；启用
+  API 点的「启用角色路径 ∪ 账号直授」持有者并集、去重升序，super 不含，无命中
+  返回空集；含 `RegisterMenuResolver`/`RegisterTitleResolver` 登记转发）
