@@ -13,9 +13,39 @@ import (
 	"server-api/modules/rbac/internal/model"
 )
 
+// 宿主侧种子类型的根包形态：model/attr 属模块私有（internal），modules/rbac
+// 之外 import 不到——根包以别名导出，宿主只 import 根包即可构造 DefaultSeed
+// 两方法的返回值。别名与模块内类型同一（非新类型），零转换。
+type (
+	// MenuSeed 菜单树种子节点（= model.MenuSeed）。
+	MenuSeed = model.MenuSeed
+	// RoleSeed 预置角色种子（= model.RoleSeed）。
+	RoleSeed = model.RoleSeed
+	// MenuType 菜单类型（MenuSeed.Type 的类型，= attr.MenuType）。
+	MenuType = attr.MenuType
+	// DataScope 数据权限范围（RoleSeed.DataScope 的类型，= attr.DataScope）。
+	DataScope = attr.DataScope
+)
+
+// 菜单类型（MenuSeed.Type 取值）。
+const (
+	MenuTypeDirectory = attr.MenuTypeDirectory // 目录（布局节点）
+	MenuTypePage      = attr.MenuTypePage      // 菜单（路由页面）
+	MenuTypeButton    = attr.MenuTypeButton    // 按钮（权限点绑定）
+)
+
+// 数据权限范围（RoleSeed.DataScope 取值）。
+const (
+	DataScopeAll                 = attr.DataScopeAll                 // 全部
+	DataScopeSelfDept            = attr.DataScopeSelfDept            // 本部门
+	DataScopeSelfDeptAndChildren = attr.DataScopeSelfDeptAndChildren // 本部门及下级
+	DataScopeCustom              = attr.DataScopeCustom              // 自定义部门集
+)
+
 // DefaultSeed 宿主默认数据种子：菜单树基线与预置角色的数据源（数据属宿主，
 // 模块不内置任何宿主数据）。经 RegisterDefaultSeed 登记，管理端启动钩子
-// SeedDefaults 消费。
+// SeedDefaults 消费。宿主以根包形态构造返回值：MenuSeed/RoleSeed 别名与
+// MenuType*/DataScope* 常量。
 type DefaultSeed interface {
 	// MenuTree 菜单树基线（菜单表为空——含软删行——时一次性建线；空=不建）。
 	MenuTree() []model.MenuSeed
