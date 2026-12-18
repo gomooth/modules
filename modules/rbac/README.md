@@ -77,6 +77,9 @@ ecode: 101xxx
 - `core.WithMenuResolver(r)`：单次权限点同步的解析器覆盖（不传取登记值）。
   `core.ResolvePermissionMenus(ctx)` 为补解析钩子本体，仅在宿主已登记解析器
   时由启动钩子调用。
+- `rbac.ResetDefaultDataForTest()`：清空上述三类登记位（测试专用）。宿主测试
+  包若逐用例重新 `RegisterAll`，须在每例前调用，或在 `TestMain` 包级一次
+  登记——否则种子与标题解析器按登记序累积。
 - `registry.RegisterSelfServiceRoute(port, method, fullPath)`：本人自助路由
   登记（fullPath 为含端口前缀的完整路由模板，精确匹配；登出、改密等本人
   操作——account 模块已自登记登出与改密两条）。权限校验件按端口 + method +

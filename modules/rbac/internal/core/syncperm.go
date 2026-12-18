@@ -71,6 +71,21 @@ func AddTitleResolver(r TitleResolver) {
 	titleResolvers = append(titleResolvers, r)
 }
 
+// ResetTitleResolvers 清空包级标题解析器链（无生产调用方：供根包
+// ResetDefaultDataForTest 组合复位与测试逐用例重登记前调用）。
+func ResetTitleResolvers() {
+	titleResolverMu.Lock()
+	defer titleResolverMu.Unlock()
+	titleResolvers = nil
+}
+
+// HasTitleResolversForTest 是否有已登记的标题解析器（测试断言空态用）。
+func HasTitleResolversForTest() bool {
+	titleResolverMu.RLock()
+	defer titleResolverMu.RUnlock()
+	return len(titleResolvers) > 0
+}
+
 // registeredTitleResolver 登记序首个命中的标题（无命中返回空串）。
 func registeredTitleResolver(method, path string) (string, bool) {
 	titleResolverMu.RLock()

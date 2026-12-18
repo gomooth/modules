@@ -194,12 +194,14 @@ func TestFallbackDefaultRoleWarnsWhenMissing(t *testing.T) {
 	db, _ := global.Database().Get(dao.DBName())
 	require.NoError(t, db.AutoMigrate(&model.Role{}))
 	db.Exec("DELETE FROM roles WHERE title = ?", "开发")
+	t.Cleanup(func() { db.Exec("DELETE FROM roles WHERE title = ?", "开发") })
 
 	setDefaultRoleConfig(t, "开发")
 	got, err := fallbackDefaultRoleID(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, got, "角色不存在折叠为 0")
 	assert.True(t, logHas(logs, "WARN", "default_role"), "不存在须告警留痕（点名配置键）")
+	assert.True(t, logHas(logs, "WARN", "不存在"), "告警点名不存在态")
 	assert.True(t, logAttr(logs, "WARN", "role", "开发"), "告警点名角色名（结构化属性）")
 }
 
@@ -211,6 +213,7 @@ func TestFallbackDefaultRoleWarnsWhenDisabled(t *testing.T) {
 	db, _ := global.Database().Get(dao.DBName())
 	require.NoError(t, db.AutoMigrate(&model.Role{}))
 	db.Exec("DELETE FROM roles WHERE title = ?", "开发")
+	t.Cleanup(func() { db.Exec("DELETE FROM roles WHERE title = ?", "开发") })
 	disabled := &model.Role{Title: "开发", State: 0}
 	require.NoError(t, dao.NewRole().Create(ctx, disabled))
 
@@ -244,6 +247,7 @@ func TestFallbackDefaultRoleSuperStillWarns(t *testing.T) {
 	db, _ := global.Database().Get(dao.DBName())
 	require.NoError(t, db.AutoMigrate(&model.Role{}))
 	db.Exec("DELETE FROM roles WHERE title = ?", core.RoleSuper)
+	t.Cleanup(func() { db.Exec("DELETE FROM roles WHERE title = ?", core.RoleSuper) })
 	super := &model.Role{Title: core.RoleSuper, State: 1}
 	require.NoError(t, dao.NewRole().Create(ctx, super))
 
@@ -252,6 +256,7 @@ func TestFallbackDefaultRoleSuperStillWarns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, got, "super 保留角色折叠为 0")
 	assert.True(t, logHas(logs, "WARN", "default_role"), "super 保留名告警不变")
+	assert.True(t, logHas(logs, "WARN", "super 保留角色"), "钉死保留名分支文案")
 }
 
 // stubRoleDAO 覆写 FirstByTitle 的角色 DAO 桩（嵌入真实实现，仅替换被测方法）。

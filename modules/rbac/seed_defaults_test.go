@@ -482,3 +482,21 @@ func TestSeedPermissionRefsCollection(t *testing.T) {
 		"页面入口与角色引用按首次出现序去重；目录/按钮节点的字面量与空引用不计")
 	assert.Equal(t, []string{"GET/rbac/refs/malformed"}, malformed, "无空格的畸形引用单独收齐（去重）")
 }
+
+// TestResetDefaultDataForTest 复位三槽：种子切片、标题解析器链、菜单解析器
+// ——宿主测试包逐用例重登记前调用的依据；复位后空态可见、幂等无 panic。
+func TestResetDefaultDataForTest(t *testing.T) {
+	t.Cleanup(ResetDefaultDataForTest)
+	RegisterDefaultSeed(defaultSeedStub{})
+	RegisterTitleResolver(func(method, path string) (string, bool) { return "t", true })
+	RegisterMenuResolver(func(apiPath string) (string, bool) { return "/", true })
+	require.NotEmpty(t, registeredDefaultSeeds())
+	require.True(t, core.HasMenuResolver())
+
+	ResetDefaultDataForTest()
+	require.Empty(t, registeredDefaultSeeds(), "种子切片清空")
+	require.False(t, core.HasMenuResolver(), "菜单解析器注销")
+	require.False(t, core.HasTitleResolversForTest(), "标题解析器链清空")
+
+	ResetDefaultDataForTest() // 幂等、无 panic
+}

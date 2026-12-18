@@ -355,3 +355,16 @@ func TestSyncPermissionsLockFailure(t *testing.T) {
 	assert.False(t, errors.Is(err, ErrSyncOccupied), "基础设施故障不得报成同步已占用")
 	assert.True(t, errors.Is(err, errLockUnreachable), "故障应原样上抛，got %v", err)
 }
+
+// TestResetTitleResolvers 复位清空包级标题解析器链（幂等）——宿主测试
+// 包逐用例重登记前调用的依据。
+func TestResetTitleResolvers(t *testing.T) {
+	t.Cleanup(ResetTitleResolvers) // 中途失败不得把「t」解析器泄漏进后续用例
+	AddTitleResolver(func(method, path string) (string, bool) { return "t", true })
+	require.True(t, HasTitleResolversForTest(), "登记后应有解析器")
+	ResetTitleResolvers()
+	_, ok := registeredTitleResolver("GET", "/x")
+	require.False(t, ok, "复位后零命中")
+	require.False(t, HasTitleResolversForTest())
+	ResetTitleResolvers() // 幂等
+}
