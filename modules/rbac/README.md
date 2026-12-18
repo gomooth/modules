@@ -42,7 +42,7 @@ ecode: 101xxx
 | `db_connect` | `platform` | 模块使用的数据库连接名 |
 | `heal_super_role` | `true` | super 角色启动纠正开关（见下节） |
 | `super_user_id` | `1` | super 入口账号（须在账号模块持有 super 角色才参与绑定） |
-| `default_role` | （空） | 自动建号的兜底角色名（须为存在且启用的角色；配置为保留名 super 时拒绝并告警；未配置则建号不绑角色） |
+| `default_role` | （空） | 自动建号的兜底角色名（须为存在且启用的角色；配置了但不存在或已停用时告警且不授予；配置为保留名 super 时拒绝并告警；未配置则建号不绑角色） |
 
 ## 扩展点
 

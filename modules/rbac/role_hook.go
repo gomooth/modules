@@ -90,18 +90,24 @@ func bindRole(ctx context.Context, userID, roleID uint) error {
 	return core.InvalidatePermSet(ctx)
 }
 
+// newRoleDAO 角色 DAO 构造注入缝（缺省 dao.NewRole；测试注入桩）。
+var newRoleDAO = dao.NewRole
+
 // fallbackDefaultRoleID 建号链路未指定默认角色时的兜底角色：[modules.rbac]
-// default_role（角色名）。未配置、角色不存在或停用折叠为 (0, nil)——兜底失效
-// 不阻塞建号；配置为 super 保留角色同样折叠并告警：兜底角色发给每一个未指定
-// 角色的新号，误配成 super 会让所有新号成为超管（纵深防御）。
+// default_role（角色名）。未配置折叠为 (0, nil)；角色不存在或停用同样折叠
+// 但各记一条告警（点名配置键与角色名）——兜底失效不阻塞建号，也不许无踪；
+// 配置为 super 保留角色同样折叠并告警：兜底角色发给每一个未指定角色的新号，
+// 误配成 super 会让所有新号成为超管（纵深防御）。
 func fallbackDefaultRoleID(ctx context.Context) (uint, error) {
 	title := defaultRoleTitle()
 	if len(title) == 0 {
 		return 0, nil
 	}
-	r, err := dao.NewRole().FirstByTitle(ctx, title)
+	r, err := newRoleDAO().FirstByTitle(ctx, title)
 	if err != nil {
 		if xerror.IsXCode(err, xcode.DBRecordNotFound) {
+			slog.WarnContext(ctx, "rbac: default_role 指向的角色不存在，不作建号兜底（检查 [modules.rbac] default_role）",
+				"role", title)
 			return 0, nil
 		}
 		return 0, err
@@ -112,6 +118,8 @@ func fallbackDefaultRoleID(ctx context.Context) (uint, error) {
 		return 0, nil
 	}
 	if r.State != 1 {
+		slog.WarnContext(ctx, "rbac: default_role 指向的角色已停用，不作建号兜底（检查 [modules.rbac] default_role）",
+			"role", title, "role_id", r.ID)
 		return 0, nil
 	}
 	return r.ID, nil

@@ -1,7 +1,11 @@
 package rbac
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/gomooth/xerror"
@@ -162,4 +166,117 @@ func TestModuleRegistersAdminRoleHook(t *testing.T) {
 	assert.True(t, logHas(logs, "WARN", "default_role 配置类型异常"), "配置类型异常须告警留痕")
 	setDefaultRoleConfig(t, "hook-normal")
 	fallback(normal.ID, "配置为启用普通角色 → 其 id")
+}
+
+// logAttr 缓冲日志中是否存在指定级别且顶层结构化属性含指定键值对的记录
+// （JSONHandler 把 slog 属性平铺为顶层键——与 logHas 的 msg 子串断言对仗）。
+func logAttr(logs *bytes.Buffer, level, key, value string) bool {
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]interface{}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if rec["level"] == level && rec[key] == value {
+			return true
+		}
+	}
+	return false
+}
+
+// TestFallbackDefaultRoleWarnsWhenMissing 配置了但角色不存在：折叠 (0, nil)
+// 且告警点名配置键与角色名——兜底失效不再静默。
+func TestFallbackDefaultRoleWarnsWhenMissing(t *testing.T) {
+	logs := captureLogs(t)
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}))
+	db.Exec("DELETE FROM roles WHERE title = ?", "开发")
+
+	setDefaultRoleConfig(t, "开发")
+	got, err := fallbackDefaultRoleID(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, got, "角色不存在折叠为 0")
+	assert.True(t, logHas(logs, "WARN", "default_role"), "不存在须告警留痕（点名配置键）")
+	assert.True(t, logAttr(logs, "WARN", "role", "开发"), "告警点名角色名（结构化属性）")
+}
+
+// TestFallbackDefaultRoleWarnsWhenDisabled 配置了但角色已停用：折叠 (0, nil)
+// 且告警点名配置键、角色名与停用态。
+func TestFallbackDefaultRoleWarnsWhenDisabled(t *testing.T) {
+	logs := captureLogs(t)
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}))
+	db.Exec("DELETE FROM roles WHERE title = ?", "开发")
+	disabled := &model.Role{Title: "开发", State: 0}
+	require.NoError(t, dao.NewRole().Create(ctx, disabled))
+
+	setDefaultRoleConfig(t, "开发")
+	got, err := fallbackDefaultRoleID(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, got, "停用角色折叠为 0")
+	assert.True(t, logHas(logs, "WARN", "default_role"), "停用须告警留痕（点名配置键）")
+	assert.True(t, logHas(logs, "WARN", "停用"), "告警点名停用态")
+	assert.True(t, logAttr(logs, "WARN", "role", "开发"), "告警点名角色名（结构化属性）")
+}
+
+// TestFallbackDefaultRoleUnconfiguredSilent 未配置：静默折叠 (0, nil)——
+// 未配置是合理形态，不是故障。
+func TestFallbackDefaultRoleUnconfiguredSilent(t *testing.T) {
+	logs := captureLogs(t)
+	ctx := context.Background()
+
+	setDefaultRoleConfig(t, nil)
+	got, err := fallbackDefaultRoleID(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, got, "未配置折叠为 0")
+	assert.False(t, logHas(logs, "WARN", "default_role"), "未配置零告警")
+}
+
+// TestFallbackDefaultRoleSuperStillWarns 配置为 super 保留角色：既有告警与
+// 折叠行为不变（须存在 super 角色行走保留名分支）。
+func TestFallbackDefaultRoleSuperStillWarns(t *testing.T) {
+	logs := captureLogs(t)
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}))
+	db.Exec("DELETE FROM roles WHERE title = ?", core.RoleSuper)
+	super := &model.Role{Title: core.RoleSuper, State: 1}
+	require.NoError(t, dao.NewRole().Create(ctx, super))
+
+	setDefaultRoleConfig(t, core.RoleSuper)
+	got, err := fallbackDefaultRoleID(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, got, "super 保留角色折叠为 0")
+	assert.True(t, logHas(logs, "WARN", "default_role"), "super 保留名告警不变")
+}
+
+// stubRoleDAO 覆写 FirstByTitle 的角色 DAO 桩（嵌入真实实现，仅替换被测方法）。
+type stubRoleDAO struct {
+	dao.IRole
+}
+
+func (s *stubRoleDAO) FirstByTitle(context.Context, string) (*model.Role, error) {
+	return nil, errors.New("db down")
+}
+
+// TestFallbackDefaultRoleQueryErrorPropagates 查询失败（非 NotFound）：返回
+// 错误不吞、不告警——告警只属于「解析到了但不可用」，故障原样上抛。
+func TestFallbackDefaultRoleQueryErrorPropagates(t *testing.T) {
+	logs := captureLogs(t)
+	ctx := context.Background()
+
+	old := newRoleDAO
+	newRoleDAO = func() dao.IRole { return &stubRoleDAO{dao.NewRole()} }
+	t.Cleanup(func() { newRoleDAO = old })
+
+	setDefaultRoleConfig(t, "开发")
+	got, err := fallbackDefaultRoleID(ctx)
+	require.Error(t, err, "查询失败应返回错误而非吞掉")
+	assert.ErrorContains(t, err, "db down")
+	assert.Zero(t, got)
+	assert.False(t, logHas(logs, "WARN", "default_role"), "故障路径不告警（上抛即线索）")
 }
