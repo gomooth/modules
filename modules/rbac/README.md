@@ -28,6 +28,10 @@ ecode: 101xxx
 | `POST /permissions/sync` | 路由扫描同步权限点（互斥，同时仅一个同步在跑；亦可走命令 `-mode=cmd -cmd.name=rbac:sync-permissions`） |
 | `PUT /permissions/:id` | 权限点编辑：名称与启停（全量替换）+ 归属菜单三态 |
 
+存量库升级后预置角色的权限补授走命令 `-mode=cmd -cmd.name=rbac:grant-preset-permissions`
+（按登记种子清单只补缺失绑定，只加不删；内嵌与 `POST /permissions/sync` 同源的
+互斥同步）。补授失败（如并发撞唯一索引）重跑即愈，命令幂等。
+
 已下线：`GET/PUT /roles/:id/permissions` 与 `GET/PUT /menus/:id/role-menus`
 （由 `GET/PUT /roles/:id/authorization` 取代）。权限点同步不删已下线路由的
 既有权限点行，建议在管理面停用。

@@ -147,6 +147,27 @@ func (m *module) Register() {
 		},
 	})
 
+	// 预置角色权限补授命令：-mode=cmd -cmd.name=rbac:grant-preset-permissions
+	// （存量库升级后为预置角色补授新路由的权限点——种子对已存在的角色整体
+	// 跳过，绑定不随权限点登记回填；只加不删，管理员收回的绑定不被回填；
+	// 内嵌与 rbac:sync-permissions 同源的增量同步，装后第二步）
+	registry.RegisterCommand(registry.Command{
+		Name: "rbac:grant-preset-permissions",
+		Run: func(ctx context.Context, args map[string]string) error {
+			added, err := GrantPresetPermissions(ctx)
+			if err != nil {
+				if errors.Is(err, core.ErrSyncOccupied) {
+					return xerror.NewXCode(ecode.SyncOccupied)
+				}
+				return err
+			}
+			for _, role := range sortedGrantRoles(added) {
+				slog.InfoContext(ctx, "rbac: preset permissions granted", "role", role, "added", added[role])
+			}
+			return nil
+		},
+	})
+
 	// NOTE: 新面登记加在此处之前
 	// NOTE: 新任务登记加在此处之前
 	// NOTE: 新命令登记加在此处之前

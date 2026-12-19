@@ -45,6 +45,14 @@ type IRole interface {
 	// 两个解析回调在事务外执行（可能查库——事务内不得再从连接池取连接），
 	// 未解析的引用跳过不阻断；nil 回调对应绑定集为空。
 	CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool), resolveMenu func(path string) (uint, bool)) (bool, error)
+	// GrantPermissions 预置角色权限补授（只加不删）：按角色名定位未删角色，
+	// 为清单中角色尚缺的权限点补绑定——已有绑定不重复、清单外既有绑定不动；
+	// 软删绑定 = 管理员显式撤销的授权，命中的引用直接跳过（不复活、不新建、
+	// 不计新增——(role_id, permission_id) 唯一索引含软删行，恰好挡住新建）。
+	// refs 形态与 RoleSeed.Permissions 一致（"METHOD /path"），经 resolve 回调
+	// 解析为权限点 id（回调在事务外执行——可能查库）；解析不到的引用跳过。
+	// 角色不存在（含软删）→ (0, nil)。返回新增绑定条数。
+	GrantPermissions(ctx context.Context, roleTitle string, refs []string, resolve func(method, path string) (uint, bool)) (added int, err error)
 }
 
 type role struct {
@@ -336,6 +344,64 @@ func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, 
 		return false, wrapDBErr(err)
 	}
 	return created, nil
+}
+
+// GrantPermissions 预置角色权限补授（命令 rbac:grant-preset-permissions 的
+// 写路径；契约见 IRole.GrantPermissions）。引用解析在事务外（回调可能查库
+// ——事务内不得再从连接池取连接），补缺在单事务内（现状集读与写入同事务）。
+func (u *role) GrantPermissions(ctx context.Context, roleTitle string, refs []string, resolve func(method, path string) (uint, bool)) (int, error) {
+	if len(roleTitle) == 0 {
+		return 0, xerror.NewXCode(xcode.DBRequestParamError)
+	}
+	permIDs := resolveSeedPermissionIDs(refs, resolve)
+	if len(permIDs) == 0 {
+		return 0, nil
+	}
+	added := 0
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var role model.Role
+		if err := tx.Where("title = ?", roleTitle).First(&role).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil // 角色不存在（含软删）：静默跳过，不报错不建行
+			}
+			return err
+		}
+		// 现状一次 Unscoped 读拆「活跃集 + 软删集」：软删绑定 = 管理员显式
+		// 撤销的授权，补授不得静默加回——命中的 pid 直接跳过（不复活、
+		// 不新建、不计新增；同键唯一索引含软删行，恰好挡住新建路径）
+		var rows []model.RolePermission
+		if err := tx.Unscoped().Model(&model.RolePermission{}).
+			Where("role_id = ?", role.ID).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		have := make(map[uint]struct{}, len(rows))
+		revoked := make(map[uint]struct{})
+		for _, r := range rows {
+			if r.DeletedAt.Valid {
+				revoked[r.PermissionID] = struct{}{}
+				continue
+			}
+			have[r.PermissionID] = struct{}{}
+		}
+		for _, pid := range permIDs {
+			if _, ok := have[pid]; ok {
+				continue
+			}
+			if _, ok := revoked[pid]; ok {
+				continue
+			}
+			if err := tx.Create(&model.RolePermission{RoleID: role.ID, PermissionID: pid}).Error; err != nil {
+				return err
+			}
+			added++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, wrapDBErr(err)
+	}
+	return added, nil
 }
 
 // resolveSeedPermissionIDs 权限引用 → 权限点 id 集（去重保序；缺行与畸形引用
