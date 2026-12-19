@@ -10,10 +10,10 @@ import (
 
 // PaginateRequest 分页查询参数。
 type PaginateRequest struct {
-	httpmodel.SearchRequest
+	httpmodel.SearchRequest `tstype:"-,extends"`
 
-	FilterTitleLike string `form:"titleLike"`
-	FilterState     *int8  `form:"state"`
+	FilterTitleLike string `form:"titleLike" json:"titleLike,omitempty"`
+	FilterState     *int8  `form:"state" json:"state,omitempty"`
 }
 
 // CreateRequest 创建参数。
@@ -39,7 +39,7 @@ func (in *CreateRequest) Validate() error {
 
 // ModifyRequest 修改参数（复用创建参数的字段与校验）。
 type ModifyRequest struct {
-	CreateRequest
+	CreateRequest `tstype:"-,extends"`
 }
 
 func (in *ModifyRequest) Validate() error {

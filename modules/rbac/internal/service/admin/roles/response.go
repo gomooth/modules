@@ -8,7 +8,7 @@ import (
 
 // RoleEntity 角色响应模型（经 Controller 透传给 restful 框架）。
 type RoleEntity struct {
-	httpmodel.ResponseModel
+	httpmodel.ResponseModel `tstype:"-,extends"`
 
 	Title     string `json:"title"`
 	Remark    string `json:"remark"`
@@ -18,7 +18,7 @@ type RoleEntity struct {
 
 // RoleBrief 角色简要（绑定列表/profile 出口形态）。
 type RoleBrief struct {
-	httpmodel.ResponseModel
+	httpmodel.ResponseModel `tstype:"-,extends"`
 
 	Title string `json:"title"`
 	State int8   `json:"state"`
@@ -26,7 +26,7 @@ type RoleBrief struct {
 
 // PermBrief 权限点简要（角色权限列表/profile 出口形态）。
 type PermBrief struct {
-	httpmodel.ResponseModel
+	httpmodel.ResponseModel `tstype:"-,extends"`
 
 	Type   uint8  `json:"type"`
 	Title  string `json:"title"`

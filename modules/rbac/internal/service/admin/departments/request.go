@@ -24,7 +24,7 @@ func (in *CreateRequest) Validate() error {
 
 // ModifyRequest 修改部门。
 type ModifyRequest struct {
-	CreateRequest
+	CreateRequest `tstype:"-,extends"`
 }
 
 // ReplaceUserDepartmentsRequest 用户-部门绑定全量替换。
@@ -47,7 +47,7 @@ type RoleScopeRequest struct {
 
 // TreeRequest 树查询（保留分页参数形态一致性）。
 type TreeRequest struct {
-	httpmodel.SearchRequest
+	httpmodel.SearchRequest `tstype:"-,extends"`
 }
 
 // Validate 请求校验：主部门至多一条（零条放行，保持现状语义）。

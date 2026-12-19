@@ -20,7 +20,7 @@ type MenuNode struct {
 
 // MenuEntity 菜单平铺响应（CRUD 单资源）。
 type MenuEntity struct {
-	httpmodel.ResponseModel
+	httpmodel.ResponseModel `tstype:"-,extends"`
 
 	ParentID     uint   `json:"parentId"`
 	Title        string `json:"title"`

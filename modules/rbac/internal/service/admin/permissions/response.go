@@ -6,7 +6,7 @@ import (
 
 // PermissionEntity 权限点响应模型。
 type PermissionEntity struct {
-	httpmodel.ResponseModel
+	httpmodel.ResponseModel `tstype:"-,extends"`
 
 	Type   uint8  `json:"type"`
 	Title  string `json:"title"`

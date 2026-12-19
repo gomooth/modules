@@ -31,10 +31,10 @@ func (in *CreateRequest) Validate() error {
 
 // ModifyRequest 修改菜单（复用创建校验）。
 type ModifyRequest struct {
-	CreateRequest
+	CreateRequest `tstype:"-,extends"`
 }
 
 // TreeRequest 树查询参数（includeDisabled=含停用节点全树——不走缓存直查）。
 type TreeRequest struct {
-	IncludeDisabled bool `form:"includeDisabled"`
+	IncludeDisabled bool `form:"includeDisabled" json:"includeDisabled,omitempty"`
 }

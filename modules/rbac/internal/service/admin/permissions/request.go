@@ -14,12 +14,12 @@ const pageSizeLimit = 500
 
 // PaginateRequest 分页查询参数。
 type PaginateRequest struct {
-	httpmodel.SearchRequest
+	httpmodel.SearchRequest `tstype:"-,extends"`
 
-	FilterType     *uint8 `form:"type"`
-	FilterMethod   string `form:"method"`
-	FilterPathLike string `form:"pathLike"`
-	FilterState    *int8  `form:"state"`
+	FilterType     *uint8 `form:"type" json:"type,omitempty"`
+	FilterMethod   string `form:"method" json:"method,omitempty"`
+	FilterPathLike string `form:"pathLike" json:"pathLike,omitempty"`
+	FilterState    *int8  `form:"state" json:"state,omitempty"`
 }
 
 // Validate 请求校验：单页上限 500。
