@@ -71,8 +71,13 @@ func pgTestDB(t *testing.T) *gorm.DB {
 			break
 		}
 	}
+	// 测试配置无 PostgreSQL 连接时回退环境变量 PG_TEST_DSN（CI 与本地临时库
+	// 经它注入，不必为跑 PG 用例改配置文件）
 	if dsn == "" {
-		t.Skip("当前测试配置无 PostgreSQL 连接，跳过 PostgreSQL 用例")
+		dsn = strings.TrimSpace(os.Getenv("PG_TEST_DSN"))
+	}
+	if dsn == "" {
+		t.Skip("测试配置与环境变量 PG_TEST_DSN 均无 PostgreSQL 连接，跳过 PostgreSQL 用例")
 	}
 
 	connName := fmt.Sprintf("pg-migrate-test-%d-%d", os.Getpid(), time.Now().UnixNano())

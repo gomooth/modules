@@ -758,6 +758,88 @@ func TestSharedNoModuleImport(t *testing.T) {
 	}
 }
 
+// checkTesthelperNotImportedByProduction 实现 R11：testhelper 是测试基建
+// （setup/夹具/守护工具），只允许测试代码（_test.go）import——loadDeps 的
+// import 图不含测试文件的 import，图里出现该包（含其子包）即生产源码在
+// 消费测试基建。返回违规描述列表。
+func checkTesthelperNotImportedByProduction(deps map[string][]string) []string {
+	var violations []string
+	isTesthelper := func(p string) bool {
+		return p == "server-api/testhelper" || strings.HasPrefix(p, "server-api/testhelper/")
+	}
+	for pkg, ds := range deps {
+		for _, d := range ds {
+			if isTesthelper(d) {
+				violations = append(violations, fmt.Sprintf(
+					"生产包 %s import 了 testhelper（测试基建只限测试代码使用）", pkg))
+			}
+		}
+	}
+	return violations
+}
+
+// R11：testhelper 禁止被生产代码 import。
+func TestTesthelperNotImportedByProduction(t *testing.T) {
+	if vs := checkTesthelperNotImportedByProduction(loadDeps(t)); len(vs) > 0 {
+		for _, v := range vs {
+			t.Error(v)
+		}
+	}
+}
+
+// —— 合成图单测（R11）：钉死「非测试 import 即违规、含子包、无豁免」，防守护空转回退。——
+
+func TestCheckTesthelperNotImportedByProductionSynthetic(t *testing.T) {
+	cases := []struct {
+		name string
+		deps map[string][]string
+		want int
+	}{
+		{
+			name: "生产包 import testhelper 即违规（核心红线）",
+			deps: map[string][]string{
+				"server-api/internal/bootstrap": {"server-api/testhelper"},
+			},
+			want: 1,
+		},
+		{
+			name: "生产包 import testhelper 子包同样违规",
+			deps: map[string][]string{
+				"server-api/internal/bootstrap": {"server-api/testhelper/spawn"},
+			},
+			want: 1,
+		},
+		{
+			name: "路径仅前缀同串不违规（防误报）",
+			deps: map[string][]string{
+				"server-api/internal/bootstrap": {"server-api/testhelperx"},
+			},
+			want: 0,
+		},
+		{
+			name: "testhelper 自身依赖平台包合法（红线只管消费方向）",
+			deps: map[string][]string{
+				"server-api/testhelper": {"server-api/internal/global"},
+			},
+			want: 0,
+		},
+		{
+			name: "生产包依赖无关包不参与",
+			deps: map[string][]string{
+				"server-api/internal/bootstrap": {"server-api/internal/config"},
+			},
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if vs := checkTesthelperNotImportedByProduction(tc.deps); len(vs) != tc.want {
+				t.Fatalf("违规数 = %d, want = %d：%v", len(vs), tc.want, vs)
+			}
+		})
+	}
+}
+
 // —— 合成图单测（R10）：钉死「横切层全禁模块、无 facade 豁免」与参与边界，
 // 防守护空转回退或误把 R2 的 facade 豁免套到 shared。——
 

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/middleware"
@@ -268,9 +267,10 @@ func newHTTPCache(
 	if headerKey != "" {
 		opts = append(opts, middleware.WithHttpCacheGlobalHeaderKey(headerKey))
 	}
-	if cnf.DefaultTTL > 0 {
-		opts = append(opts, middleware.WithHttpCacheGlobalDuration(time.Duration(cnf.DefaultTTL)*time.Second))
-	}
+	// 段级缺省时长显式传入（未配置（0）取集中缺省 5 分钟）；规则级未写
+	// ttl 时回落到它
+	sectionDefault := cnf.DefaultTTLOrDefault()
+	opts = append(opts, middleware.WithHttpCacheGlobalDuration(sectionDefault))
 	if userIDFunc != nil {
 		opts = append(opts, middleware.WithHttpCacheUserIDFunc(userIDFunc))
 	}
@@ -278,7 +278,7 @@ func newHTTPCache(
 		opts = append(opts, middleware.WithHttpCacheRouteSkipFiledRule(
 			r.Path,
 			r.ByUserEnabled(),
-			time.Duration(r.TTL)*time.Second,
+			r.TTLOrDefault(sectionDefault),
 			r.SkipQuery...,
 		))
 	}

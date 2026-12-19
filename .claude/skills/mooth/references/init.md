@@ -23,7 +23,9 @@ mooth init server-api --source /path/to/template-clone   # 离线（本地模板
 
 克隆 → 剥离模板 `.git` 重立（分支 main）→ 写 `.mooth/origin` 装自基线 →
 剥离模板 `CHANGELOG.md`（模板的变更记录经 `mooth upgrade-template` 报告展示）→
-`cp storage/config/config.example.toml → config.toml`（本地配置，不入 git）→
+`cp storage/config/config.example.toml → config.toml`（本地配置，不入 git），同时
+生成同目录 `.env`（随机 `SECRET`、`ENCRYPTION_KEY`、`ADMIN_PASSWORD` 与
+`QST_APP_ENV=local`，权限 0600、不入 git；结束时提示管理员密码见 `.env`）→
 首次提交 → `go build ./...` 与 `go vet ./...` 编译自检 → 下一步指引。
 
 ## 要点

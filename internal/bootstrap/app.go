@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -26,38 +29,50 @@ import (
 	"server-api/shared/lang"
 )
 
-func initialize(cnf Param, localname string) error {
-	// 加载配置（localname 由调用方一次解析：远程 URL 已下载落盘、显式
+// initialize 启动期加载配置并初始化平台设施；除加载结果外一并返回本次的
+// 加载入参——热重载须用同一份 LoadOptions 重跑加载链（覆盖层档位、.env
+// 路径重载前后一致，否则重载会按不同档位叠层或回退默认 .env 路径）。
+func initialize(cnf Param, mainFiles []string) (*config.Loaded, config.LoadOptions, error) {
+	// 启动期环境标识三级解析（旗标 > <前缀>_APP_ENV 环境变量 > 配置文件）：
+	// 第三参传空串——配置文件里的 [app].env 由 Load 内部推导
+	startupEnv := config.ResolveStartupEnv(cnf.Env, os.Getenv(config.EnvKey(config.EnvSuffixAppEnv)), "")
+
+	opts := config.LoadOptions{
+		StartupEnv: startupEnv,
+		EnvFile:    cnf.EnvFile,
+	}
+
+	// 加载配置（mainFiles 由调用方一次解析：远程 URL 已下载落盘、显式
 	// 本地路径快速返回——此处不再二次解析）
-	warnings, err := global.ParseConfig(localname)
+	loaded, err := global.LoadConfig(mainFiles, opts)
 	if nil != err {
-		return fmt.Errorf("parser config file failed: %w", err)
+		return nil, opts, fmt.Errorf("parser config file failed: %w", err)
 	}
 
 	// 初始化日志
 	if err := global.InitLogger(cnf.LogCategory()); err != nil {
-		return fmt.Errorf("init logger failed: %w", err)
+		return nil, opts, fmt.Errorf("init logger failed: %w", err)
 	}
 
 	// 配置告警在日志器就位后输出——解析先于日志初始化，直接输出只到标准
 	// 错误流、进不了文件日志
-	config.LogWarnings(warnings)
+	config.LogWarnings(loaded.Warnings)
 
 	// 初始化 ID 生成器（配置越界启动即报；多实例部署须各配不同
 	// idgen_worker_id——见 docs/configuration.md）
 	if err := global.InitIDGen(global.Config().App.IDGenWorkerID); err != nil {
-		return fmt.Errorf("init idgen failed: %w", err)
+		return nil, opts, fmt.Errorf("init idgen failed: %w", err)
 	}
 
 	// 初始化凭证加密（[app].encryption_key；留空 = 不启用，非法密钥启动即报）
 	if err := secrets.Init(global.Config().App.EncryptionKey); err != nil {
-		return fmt.Errorf("init secrets failed: %w", err)
+		return nil, opts, fmt.Errorf("init secrets failed: %w", err)
 	}
 
 	// 初始化链路追踪（DB 之前：gorm/redis 的 span 插件需 provider 先就位；
 	// 配置未开时零副作用）
 	if err := telemetry.Init(); err != nil {
-		return fmt.Errorf("init trace failed: %w", err)
+		return nil, opts, fmt.Errorf("init trace failed: %w", err)
 	}
 
 	// Release 注册先于 InitDataBase（LIFO）：DB/Redis 先关，trace flush 收尾
@@ -65,29 +80,63 @@ func initialize(cnf Param, localname string) error {
 
 	// 初始化db
 	if err := global.InitDataBase(); err != nil {
-		return fmt.Errorf("init db connect failed: %w", err)
+		return nil, opts, fmt.Errorf("init db connect failed: %w", err)
 	}
 
-	return nil
+	return loaded, opts, nil
+}
+
+// resolveMainConfigFiles 一次性解析主文件清单的落盘路径（Boot 与 Command 共用
+// 入口）：远程 URL 仅此下载一次（条件拉取、验签、原子落盘），后续 initialize/
+// watcher/热重载统一走本地路径——重载读本地文件，不触发远程重下载（回调若用
+// 原始 URL 会形成「事件→重下载→rename→新事件」循环）。远程源选项（验签公钥、
+// http 放行）取装配层旗标原值。远程 URL 至多一个，多个解析报错。返回至多一个
+// 远程源实例供运行期拉取（nil = 全本地路径）。远程源告警（明文 http 放行、
+// 验签关闭）返回给调用方，延后到日志器就位再输出——解析先于日志初始化。
+func resolveMainConfigFiles(cnf Param) (localnames []string, remote *config.Remote, warnings []config.Warning, err error) {
+	// 远程选项取装配层旗标原值（公钥空 = 不验签、http 缺省不放行）；本地路径
+	// 不受这两项影响（公钥非零时仅出 ignored 告警）
+	opts := config.RemoteOptions{AllowHTTP: cnf.AllowHTTPConfig, PubKey: cnf.ConfigPubKey}
+	for _, name := range cnf.MainConfigFiles() {
+		localname, r, w, err := global.GetConfigFilename(name, opts)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("resolve config file failed: %w", err)
+		}
+		if r != nil {
+			if remote != nil {
+				r.Close()
+				remote.Close()
+				return nil, nil, nil, xerror.New("-conf 多值中至多一个远程 URL，多个解析报错")
+			}
+			remote = r
+		}
+		localnames = append(localnames, localname)
+		warnings = append(warnings, w...)
+	}
+	return localnames, remote, warnings, nil
 }
 
 func Boot(cnf Param) error {
-	// 一次性解析配置落盘路径：远程 URL 仅此下载一次，后续 initialize/
-	// watcher/热重载统一走本地路径（重载读本地文件，不触发远程重下载
-	// ——回调若用原始 URL 会形成「事件→重下载→rename→新事件」循环）
-	localname, err := global.GetConfigFilename(cnf.ConfigFilename)
+	localnames, remote, remoteWarnings, err := resolveMainConfigFiles(cnf)
 	if err != nil {
-		return fmt.Errorf("resolve config file failed: %w", err)
+		return err
+	}
+	// 远程源归 Boot 所有：首拉已建空闲连接，无论后面走到哪（启动失败早退、
+	// 轮询关闭、正常停机）返回前都释放。轮询器停机也会 Close，两者幂等共存
+	if remote != nil {
+		defer remote.Close()
 	}
 
-	if err := initialize(cnf, localname); nil != err {
+	loaded, opts, err := initialize(cnf, localnames)
+	if nil != err {
 		return fmt.Errorf("initialize failed: %w", err)
 	}
+	config.LogWarnings(remoteWarnings)
 
 	ctx := context.Background()
 
 	// 平台设施迁移注册（模块迁移已由清单 RegisterAll 登记；audit 表随启动态
-	// 配置门控——enabled=false（缺省）不登记不建表）
+	// 配置门控——登记恒发生，enabled=false（缺省）经跳过哨兵不建表）
 	registerPlatformMigrations()
 
 	// 初始化数据（迁移：分布式所有权，auto_migrate 门控）
@@ -118,15 +167,40 @@ func Boot(cnf Param) error {
 		app.WithLogger(global.Log),
 	)
 
-	// 注册 配置文件监听器（localname：Boot 头部已解析——watcher 监听本地
-	// 落盘文件，事件回调重读该文件；解析失败已在 Boot 头部 fail-loud）
+	// 远程源的运行期更新感知——轮询器：按 [app].config_poll_interval 周期拉取，
+	// 拉到新内容才重载（无变化不进重载链），拉取失败保留旧配置、连续失败升级
+	// error；停机时释放远程源空闲连接。间隔置 0 关闭轮询（只剩 SIGHUP 手动
+	// 触发）；本地路径无远程源，不登记
+	if remote != nil {
+		if interval := global.Config().ConfigPollIntervalOrDefault(); interval > 0 {
+			apps.Register(newRemotePoller(remote, localnames, opts, interval, nil))
+		} else {
+			slog.Info("remote config poll disabled", "url", remote.URL())
+		}
+	}
+
+	// SIGHUP 手动触发一次重载（无条件登记）：本地源直接重读文件；远程源先
+	// 拉取，Pull 成功即无条件重载（无变化由重载链静默吸收），拉取出错只记
+	// 日志。重载入参与启动共用同一份 opts
+	reload := func() error { return reloadConfig(localnames, opts) }
+	sighupReload, desc := reload, "local"
+	if remote != nil {
+		sighupReload, desc = newRemoteSIGHUPReload(remote, reload), "remote"
+	}
+	apps.Register(newSIGHUPApp(sighupReload, desc))
+
+	// 注册 配置文件监听器：监听加载链给出的监听集合（loaded.Watch——主文件、
+	// 实际加载的覆盖层与 .env，外加启动时缺席的 .env 与当前档位覆盖层：运行
+	// 期才创建的同样触发重载；绝对路径），集合内任一文件的变更都重跑整条
+	// 加载链（主文件清单 localnames 为链根，覆盖层与 .env 由加载链重新推导），
+	// 入参与启动共用同一份 opts
 	if global.Config().App.WatchConfigEnabled {
 		slog.Debug("watch config file charge enabled")
-		apps.Register(watcher.NewFileServer(ctx, localname, func(ev fsnotify.Event) error {
+		apps.Register(watcher.NewFileServer(ctx, loaded.Watch, func(ev fsnotify.Event) error {
 			// 配置文件被修改/替换，则更新全局配置。
 			// 原子保存表现为 Write 或 Create（rename 落位），两者都触发重载
 			if ev.Op.Has(fsnotify.Write) || ev.Op.Has(fsnotify.Create) {
-				return reloadConfig(localname)
+				return reloadConfig(localnames, opts)
 			}
 			return nil
 		}))
@@ -170,6 +244,21 @@ func Boot(cnf Param) error {
 	return runErr
 }
 
+// newRemoteSIGHUPReload 远程源的 SIGHUP 重载闭包：先拉取，Pull 成功即无条件
+// 重载、失败原样返回错误（信号处理方只记日志）。不看拉取的变更标志——手动
+// 触发是两条恢复通道的入口：watch 关闭时运维改完本地覆盖层/.env 的唯一生效
+// 通道；拉取落盘成功而重载失败后（磁盘=新、运行=旧）的免重启恢复通道。无
+// 变化由重载链的深度比较静默吸收（不 Swap、不输出完成日志，告警仍输出）。
+func newRemoteSIGHUPReload(remote *config.Remote, reload func() error) func() error {
+	return func() error {
+		// 手动触发无请求链路 ctx：拉取仅受 HTTP 客户端自身的超时约束
+		if _, err := remote.Pull(context.Background()); err != nil {
+			return err
+		}
+		return reload()
+	}
+}
+
 // releasePlatform 平台停机收尾：先关闭消息生产者，再释放基础设施资源（LIFO 顺序）。
 // 两段各自独立 15 秒超时，生产者关闭卡死不得挤占设施释放预算。
 func releasePlatform() {
@@ -200,20 +289,42 @@ func failRelease(err error) error {
 	return err
 }
 
-// reloadConfig 重解析并 Swap：不可热重载段（构造期定型——端口监听/
+// reloadMu 串行化重载链：watcher（fsnotify goroutine）、远程轮询器与 SIGHUP
+// 处理器三个入口可能同时进入——Swap 本身原子，不串行化时状态仍正确，但两个
+// 入口同时看到「候选 ≠ 当前」会各自 Swap 一次、「config reloaded」与告警双发。
+// 串行后后到者重新读当前生效配置，看到候选与当前一致，走无变化静默路径。
+var reloadMu sync.Mutex
+
+// reloadConfig 热重载：以启动时的同一份入参重跑整条加载链（主文件叠加
+// 覆盖层、变量引用展开、校验），候选配置整体替换生效配置。候选与当前生效
+// 配置深度相等（无变化）时静默返回：不 Swap、不输出重载完成日志（告警仍
+// 照常输出——只产生告警的落盘变化不得无人看见），轮询器与 watcher 双触发
+// 同一份内容时只出一条重载日志。不可热重载段（构造期定型——端口监听/
 // isolation 前缀/会话键空间/链路装配/基础设施连接，清单见
-// config.DiffUnhotReloadable）变更时告警「需重启」——半新半旧形态无
-// 告警是最险的：看似生效实则旧值仍在跑（app.env 翻转实时改变
-// Env().IsProd() 判定而 gin mode 已定型）。
-func reloadConfig(filename string) error {
+// config.DiffUnhotReloadable）发生变更时拒绝本次重载且不 Swap——半新半旧
+// 形态无告警是最险的：看似生效实则旧值仍在跑（app.env 翻转实时改变
+// Env().IsProd() 判定而 gin mode 已定型）；拒绝按当前生效配置逐次重新判定，
+// 不残留上次的拒绝状态。解析失败原样返回错误，同样不换配置。
+func reloadConfig(mainFiles []string, opts config.LoadOptions) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+
 	old := config.Current()
-	warnings, err := global.ParseConfig(filename)
+	loaded, err := config.Load(mainFiles, opts)
 	if err != nil {
 		return err
 	}
-	config.LogWarnings(warnings)
-	if changed := config.DiffUnhotReloadable(old, config.Current()); len(changed) > 0 {
-		slog.Warn("config reloaded with fields requiring restart", "fields", strings.Join(changed, ", "))
+	if reflect.DeepEqual(old, loaded.Config) {
+		// 无变化静默只免 Swap 与完成日志，告警照常输出
+		config.LogWarnings(loaded.Warnings)
+		return nil
 	}
+	if changed := config.DiffUnhotReloadable(old, loaded.Config); len(changed) > 0 {
+		slog.Error("config reload rejected: changed fields require restart", "fields", strings.Join(changed, ", "))
+		return nil
+	}
+	config.Swap(loaded.Config)
+	config.LogWarnings(loaded.Warnings)
+	slog.Info("config reloaded")
 	return nil
 }

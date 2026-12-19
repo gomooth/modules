@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	fwmod "github.com/gomooth/framework/module"
@@ -99,7 +98,8 @@ func adminPublicCacheMiddleware() []gin.HandlerFunc {
 // 门控）。机制件来自 pkg（判重/回放/指纹冲突），渲染经模块 helper（词条翻译——
 // 平台端口不得 import shared/lang，故带依赖件走 registry 注册通道）。
 // Redis 未启用 → nil 不挂载（组件降级先例 userPublicCacheMiddleware）；
-// enabled 每请求读（热更关停即直通）；window 挂载期定值（<=0 取 24h）。
+// enabled 每请求读（热更关停即直通）；window 挂载期定值（未配置（0）取
+// 集中缺省 24h，经 IdempotencyWindowOrDefault）。
 func openapiFaceMiddleware() []gin.HandlerFunc {
 	client, err := global.RedisClient()
 	if err != nil {
@@ -107,11 +107,7 @@ func openapiFaceMiddleware() []gin.HandlerFunc {
 		return nil
 	}
 
-	cnf := config.Current().Server.OpenAPI.Idempotency
-	window := time.Duration(cnf.WindowSeconds) * time.Second
-	if window <= 0 {
-		window = 24 * time.Hour
-	}
+	window := config.Current().IdempotencyWindowOrDefault()
 
 	idem := pkgmw.Idempotency(client,
 		pkgmw.WithIdempotencyWindow(window),

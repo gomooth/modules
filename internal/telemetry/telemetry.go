@@ -148,8 +148,9 @@ func Init() error {
 // buildTracerProvider 构建 trace 侧 sdk TracerProvider。
 func buildTracerProvider(cnf config.Trace) (*sdktrace.TracerProvider, error) {
 	opts := []sdktrace.TracerProviderOption{
-		// 采样决策独立于 processor：endpoint 空时 span 仍按此 recording，仅不上报
-		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(clampRatio(cnf.SampleRatio)))),
+		// 采样决策独立于 processor：endpoint 空时 span 仍按此 recording，仅不上报；
+		// 采样率原值直用——越界已在配置解析期拦截（合法：0-1）
+		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cnf.SampleRatio))),
 	}
 
 	// endpoint 非空才注册导出（前缀语义见 normalizeOtlpEndpoint）
@@ -247,16 +248,4 @@ func Reset() {
 	current = nil
 	promHandler = nil
 	pkgtelemetry.SetProvider(nil)
-}
-
-// clampRatio 采样率越界收敛：<0 视 0、>1 视 1。
-func clampRatio(ratio float64) float64 {
-	switch {
-	case ratio < 0:
-		return 0
-	case ratio > 1:
-		return 1
-	default:
-		return ratio
-	}
 }

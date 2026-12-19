@@ -103,9 +103,12 @@ type ProjectConfig struct {
 		ID                 string `toml:"id"`
 		Name               string `toml:"name"`
 		Env                string `toml:"env"`                  // 环境标识（大小写不敏感）：prod/production=生产，local/localhost=本地，test/qa=测试；其余取值与未配置按生产形态处理（合法取值表见 env.go）
-		ClearExampleFile   bool   `toml:"clear_example_file"`   // 是否自动删除样例文件
-		ClearConfigFile    bool   `toml:"clear_config_file"`    // 启动后是否自动删除配置文件
 		WatchConfigEnabled bool   `toml:"watch_config_enabled"` // 监听配置文件变更，自动更新配置
+
+		// ConfigPollInterval 远程配置轮询间隔（整数秒；仅 -conf 为远程 URL 时
+		// 生效）：*int 指针区分未配置（nil，取缺省 DefaultConfigPollIntervalSeconds）
+		// 与显式 0（关闭轮询）；改后需重启（不参与热重载）
+		ConfigPollInterval *int `toml:"config_poll_interval"`
 
 		// 会话形态（改后需重启）：stateless=无状态 access+refresh token 双轨
 		// （access 短寿命，过期后凭 refresh token 调刷新端点换新，默认）；
@@ -152,7 +155,7 @@ type ProjectConfig struct {
 type Trace struct {
 	Enabled      bool    `toml:"enabled"`       // 是否启用链路追踪（关闭 = 全局 noop，零开销）
 	OtlpEndpoint string  `toml:"otlp_endpoint"` // OTLP collector 地址（host:port，http:// 前缀自动剥离；空 = 不上报）
-	SampleRatio  float64 `toml:"sample_ratio"`  // 采样率（0-1，越界收敛；0 = 全丢弃、1 = 全采样）
+	SampleRatio  float64 `toml:"sample_ratio"`  // 采样率（0-1，越界解析期报错；0 = 全丢弃、1 = 全采样）
 	DbSpan       bool    `toml:"db_span"`       // 是否生成数据库 span（GORM 插件）
 	RedisSpan    bool    `toml:"redis_span"`    // 是否生成 Redis span（go-redis hook）
 }
@@ -164,10 +167,6 @@ type Metrics struct {
 	OtlpEndpoint string `toml:"otlp_endpoint"` // OTLP collector 地址（空 = 不上报；http:// 前缀自动剥离，语义同 trace）
 	PromAddr     string `toml:"prom_addr"`     // Prometheus 出口地址（enabled 且非空才监听；默认 127.0.0.1:6061 仅本机）
 }
-
-// DefaultShutdownTimeoutSeconds 端口优雅关停超时缺省值：[server].shutdown_timeout
-// 未配置或 <=0 时生效。
-const DefaultShutdownTimeoutSeconds = 10
 
 // ShutdownTimeout 端口优雅关停超时（[server].shutdown_timeout，整数秒），
 // 供三端口运行器构造时读取——挂载期定值，不参与热重载。
@@ -281,12 +280,12 @@ type corsConfig struct {
 
 // ModuleConfig 模块私有配置。
 type ModuleConfig struct {
-	DBConnect string `toml:"db_connect"` // 数据库连接名（默认 platform）
-	// Extras 段内未被显式字段消费的键——经 parser.go 的 collectModuleExtras
-	// 收集（BurntSushi 裸 map 字段不吸收未匹配键——实测证伪，故走
-	// MetaData.Undecoded+原始树二次解析；键加显式字段转正后自动退出
-	// Extras）。市场模块私有配置的通用通道：模块侧自行类型断言解析
-	//（如 Extras["strict"].(bool)），平台不感知键集。不配置私有键时为 nil。
+	DBConnect string `toml:"db_connect"` // 数据库连接名（默认 platform；平台级键，模块结构体不得声明）
+	// Config 模块声明了配置结构体（RegisterModuleConfig）时，段内键解码后的
+	// 结构体值；未声明结构体的模块为 nil，段内键走 Extras。
+	Config any `toml:"-"`
+	// Extras 未声明结构体的模块：段内未被显式字段消费的键（经 collectModuleExtras
+	// 收集）；声明了结构体的模块不再收进 Extras——键要么进结构体、要么告警。
 	Extras map[string]interface{}
 }
 
@@ -392,9 +391,6 @@ type producerConfig struct {
 		Exchange string `toml:"exchange"`
 	} `toml:"rabbitmq"`
 }
-
-// DefaultJobTimeout 定时任务单轮执行默认超时（未配置 [job].timeout 时生效）。
-const DefaultJobTimeout = 3600 * time.Second
 
 // jobConfig 定时任务配置（[job]）。Timeout 为 *int64：指针区分未配置（nil，取缺省
 // DefaultJobTimeout）与显式 0（关闭）；启动期读入任务包装链，改动需重启。

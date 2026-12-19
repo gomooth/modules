@@ -64,20 +64,14 @@ func (s server) Start(_ context.Context) error {
 	return nil
 }
 
-// jobTimeoutOf 解析单轮任务超时：任务级 > 配置 [job].timeout > 缺省 DefaultJobTimeout；
+// jobTimeoutOf 解析单轮任务超时：任务级 > 配置 [job].timeout（经
+// TimeoutOrDefault——未配置取缺省 1 小时，显式 0 = 关闭超时原样返回）；
 // 返回 0 表示关闭超时。
 func jobTimeoutOf(j registry.Job) time.Duration {
 	if j.Timeout > 0 {
 		return j.Timeout
 	}
-	cfg := config.Current().Job.Timeout
-	if cfg == nil {
-		return config.DefaultJobTimeout
-	}
-	if *cfg <= 0 {
-		return 0
-	}
-	return time.Duration(*cfg) * time.Second
+	return config.Current().Job.TimeoutOrDefault()
 }
 
 // wrap 组装 pkg 任务包装链并适配任务体（name 传任务真名；超时为 0 时包装选项忽略）。

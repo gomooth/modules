@@ -95,14 +95,18 @@ The package uses a smart, multi-strategy approach to find configuration files:
 ## Environment Variables
 
 - `TEST_CONFIG_PATH`: Override configuration file path
+- `TEST_REDIS_ADDR`: Redis address override——testhelper 去首尾空白后写五处 redis 段地址（`[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`）
+- `PG_TEST_DSN`: testhelper 把名为 `platform` 的持久化连接切到 PostgreSQL（驱动置 `postgres`、DSN 换为该值）；配置须含 platform 连接，否则 setup 报错
 - `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`: Detect CI environment
+
+两个基础设施变量在配置加载之后、数据库初始化之前消费（`-short` 单测档不触发）；redis/cache/locker 三档启用位随 `SetupOptions` 程序化写入，凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时注入固定测试值、非空保持原值。
 
 ## Best Practices
 
 1. **Use `TestMain` for package-level setup** - Avoid duplicate `init()` functions
 2. **Separate unit and integration tests** - Use `SetupTest()` for unit tests, `SetupTestWithDB()` for integration tests
 3. **Skip resource-intensive tests in CI** - Use `SkipIfCI(t)` for tests that need local resources
-4. **Set `TEST_CONFIG_PATH` in CI** - Ensure consistent config location
+4. **CI 不需要配置文件** - 用 `TEST_REDIS_ADDR`/`PG_TEST_DSN` 传基础设施差异
 
 ## Migration from Old Pattern
 

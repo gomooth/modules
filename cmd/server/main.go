@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"sync"
 
 	"server-api/internal/bootstrap"
 	"server-api/internal/config"
@@ -28,21 +29,46 @@ var (
 
 	flagConf, flagMode string
 
+	flagConfPubKey    string
+	flagConfAllowHTTP bool
+
+	flagEnv, flagEnvFile string
+
 	flagCMDName    string
 	flagCMDTimeout int
 	flagCMDArgs    bootstrap.FlagSlice
 )
 
+// flagsOnce 旗标登记幂等兜底：守护测试直接登记时重复注册会 panic（flag
+// redefined），同进程复跑同样触发——登记只做一次。
+var flagsOnce sync.Once
+
+// registerFlags 登记全部命令旗标（-h 帮助文案的单一来源）：与解析分离，
+// 供守护测试直接登记后对拍文案与默认值。
+func registerFlags() {
+	flagsOnce.Do(func() {
+		flag.BoolVar(&flagVersion, "version", false, "show version")
+
+		flag.StringVar(&flagConf, "conf", "", "config path(s), comma-separated; support remote url; empty = storage/config/config.toml")
+		flag.StringVar(&flagConfPubKey, "conf-pubkey", "", "ed25519 public key file for remote config signature verification (PEM or base64)")
+		flag.BoolVar(&flagConfAllowHTTP, "conf-allow-http", false, "allow http:// remote config (insecure, warns)")
+		flag.StringVar(&flagMode, "mode", registry.ModeAll, "server mode: all, user, admin, openapi, cronjob/cron/job, consumer, worker, cmd/command")
+		flag.StringVar(&flagEnv, "env", "", envFlagUsage)
+		flag.StringVar(&flagEnvFile, "env-file", "", "dotenv file for variable references (default: .env next to the first config file)")
+
+		// cmd 参数解析
+		flag.StringVar(&flagCMDName, "cmd.name", "", "command task name, only support `cmd` mode")
+		flag.IntVar(&flagCMDTimeout, "cmd.timeout", 0, "command task run timeout, second")
+		flag.Var(&flagCMDArgs, "cmd.args", "command task run args. default use `:` split key and value, e.g., `-cmd.args=ver:v1.1028` is key=`ver`, value=`v1.1028`")
+	})
+}
+
+// envFlagUsage `-env` 旗标帮助文案：合法取值手抄为分组形态，须与
+// config.KnownEnvValues 对拍（守护测试 TestEnvFlagHelpListsKnownEnvs）。
+const envFlagUsage = "startup environment id, overrides [app].env (legal: prod/production, local/localhost, test/qa)"
+
 func step() {
-	flag.BoolVar(&flagVersion, "version", false, "show version")
-
-	flag.StringVar(&flagConf, "conf", "", "config path, support remote url; empty = default storage/config/config.toml, auto-copy from example when missing")
-	flag.StringVar(&flagMode, "mode", registry.ModeAll, "server mode: all, user, admin, openapi, cronjob/cron/job, consumer, worker, cmd/command")
-
-	// cmd 参数解析
-	flag.StringVar(&flagCMDName, "cmd.name", "", "command task name, only support `cmd` mode")
-	flag.IntVar(&flagCMDTimeout, "cmd.timeout", 0, "command task run timeout, second")
-	flag.Var(&flagCMDArgs, "cmd.args", "command task run args. default use `:` split key and value, e.g., `-cmd.args=ver:v1.1028` is key=`ver`, value=`v1.1028`")
+	registerFlags()
 
 	flag.Usage = func() {
 		_, _ = fmt.Fprintf(os.Stderr, "Usage: %s [OPTIONS]\n", os.Args[0])
@@ -89,6 +115,10 @@ func main() {
 
 	cnf := bootstrap.Param{
 		ConfigFilename:  flagConf,
+		ConfigPubKey:    flagConfPubKey,
+		AllowHTTPConfig: flagConfAllowHTTP,
+		Env:             flagEnv,
+		EnvFile:         flagEnvFile,
 		Mode:            flagMode,
 		RegisterServers: make([]bootstrap.ServerType, 0, 4),
 	}

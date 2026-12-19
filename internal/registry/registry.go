@@ -5,6 +5,8 @@ package registry
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/mq"
+	"gorm.io/gorm"
 )
 
 // Port 端口名：一张受众面一个端口，各端口鉴权独立。
@@ -52,15 +55,16 @@ const (
 )
 
 var (
-	mu                sync.Mutex
-	routeSet          = make(map[Port][]func(*gin.Engine))
-	portMiddlewareSet = make(map[Port][]portMiddlewareEntry)
-	jobList           []Job
-	commands          = make(map[string]Command)
-	mqList            []Consumer
-	bootHooks         []func(ctx context.Context) error
-	scopedBootHooks   []scopedBootHookEntry
-	migrations        []func(ctx context.Context) error
+	mu                  sync.Mutex
+	routeSet            = make(map[Port][]func(*gin.Engine))
+	portMiddlewareSet   = make(map[Port][]portMiddlewareEntry)
+	jobList             []Job
+	commands            = make(map[string]Command)
+	mqList              []Consumer
+	bootHooks           []func(ctx context.Context) error
+	scopedBootHooks     []scopedBootHookEntry
+	migrations          []func(ctx context.Context) error
+	migrationsVersioned []Migration
 
 	// adminRoleCheckFactories 管理端守卫角色段注入位（追加；未登记=出厂默认）。
 	adminRoleCheckFactories []func() gin.HandlerFunc
@@ -86,6 +90,7 @@ func ResetForTest() {
 	bootHooks = nil
 	scopedBootHooks = nil
 	migrations = nil
+	migrationsVersioned = nil
 	adminRoleCheckFactories = nil
 	adminLoginGates = nil
 	adminRoleHook = nil
@@ -294,7 +299,63 @@ func RegisterMigration(fn func(ctx context.Context) error) {
 func Migrations() []func(ctx context.Context) error {
 	mu.Lock()
 	defer mu.Unlock()
-	return migrations
+	out := make([]func(ctx context.Context) error, len(migrations))
+	copy(out, migrations)
+	return out
+}
+
+// Migration 具名版本化迁移登记项：Name 全局唯一（惯例「序号_所有者_说明」，
+// 如 0001_account_baseline），Up 由迁移执行器在该迁移的目标连接上调用：
+// 目标连接与应用记录表同库且方言 DDL 事务化（postgres/sqlite）时二者同事务
+// 成败；跨库或 MySQL（DDL 隐式提交）时不能同事务（见 Migrator.Run）。
+type Migration struct {
+	Name string
+	Up   func(ctx context.Context, db *gorm.DB) error
+	// DBConnect 返回迁移执行所在的连接名（[data.persistent.connects] 的
+	// name）；nil = platform。迁移登记先于配置解析——装配期只登记函数、
+	// 不在登记期求值（此时求值恒得 platform），由 MigrateData 在执行期调用，
+	// 返回值原样作连接名（空串不折算为 platform，取不到连接即报错）。
+	// 应用记录表 schema_migrations 恒在 platform 上，不受此影响。
+	DBConnect func() string
+	// Checksum 可选；约定填引入它的模板版本号；内容变必须改——账本已记录
+	// 非空 checksum 且与代码不等时执行器报 `ErrMigrationChecksumMismatch`。
+	Checksum string
+}
+
+// ErrDuplicateMigration 具名迁移重名登记——哨兵供 errors.Is 精确判定。
+var ErrDuplicateMigration = errors.New("versioned migration duplicate registration")
+
+// RegisterMigrationVersioned 登记具名版本化迁移：forward-only，仅在
+// schema_migrations 无该名记录时执行一次（产品化升级的基座）。迁移名是
+// 应用记录的主键——重名即两个所有者抢同一条记录，与空名、缺 Up 一并
+// 返回错误且不登记。与 RegisterMigration（每次启动都跑的幂等基线闭包）
+// 并列共存，互不影响。
+func RegisterMigrationVersioned(m Migration) error {
+	if m.Name == "" {
+		return errors.New("versioned migration name is empty")
+	}
+	if m.Up == nil {
+		return fmt.Errorf("versioned migration %q up is nil", m.Name)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, registered := range migrationsVersioned {
+		if registered.Name == m.Name {
+			return fmt.Errorf("%s: %w", m.Name, ErrDuplicateMigration)
+		}
+	}
+	migrationsVersioned = append(migrationsVersioned, m)
+	return nil
+}
+
+// MigrationsVersioned 取全部具名版本化迁移（登记顺序即执行顺序；返回
+// 副本，改动不回写注册表）。
+func MigrationsVersioned() []Migration {
+	mu.Lock()
+	defer mu.Unlock()
+	out := make([]Migration, len(migrationsVersioned))
+	copy(out, migrationsVersioned)
+	return out
 }
 
 // RegisterRoutes 登记某端口的一组路由挂载函数（可多模块追加，按注册顺序挂载）。

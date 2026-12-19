@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -308,8 +309,9 @@ func TestValidate_DefaultSecretCaseInsensitiveProd(t *testing.T) {
 
 // TestParseConfigWarnsUnknownKeys 未识别键告警：结构体没有对应字段的键
 // （拼错、已退役）解析时点名告警，不再静默忽略；模块私有段（modules.*）
-// 走 Extras 通用通道，属合法未消费键，不告警；经隐式中间表写下的嵌套键
-// 不进 Extras、无人消费，同样点名告警。
+// 走 Extras 通用通道，属合法未消费键，不告警。解析管线在变量展开后编码回
+// 文本再解码：隐式中间表（写 [modules.rbac.a.b] 而不写 [modules.rbac.a]
+// 表头）下的嵌套子树物化为表值、整棵随 Extras 可达，同样不告警。
 func TestParseConfigWarnsUnknownKeys(t *testing.T) {
 	raw := `[app]
 id = "x"
@@ -326,16 +328,24 @@ admin = true
 [modules.rbac.a.b]
 x = 1
 `
-	_, warnings, err := ParseConfig([]byte(raw))
+	cfg, warnings, err := ParseConfig([]byte(raw))
 	require.NoError(t, err)
 	w, ok := findWarning(warnings, "config contains unrecognized keys (ignored)")
 	require.True(t, ok, "未识别键应产生告警, got: %+v", warnings)
 	assert.Contains(t, w.Keys, "server.admin.rate_limt.ip_per_minute")
-	assert.Contains(t, w.Keys, "modules.rbac.a.b.x", "经隐式中间表写下的嵌套键无人消费，须告警")
 	assert.NotContains(t, w.Keys, "modules.rbac.perm", "段内直接写下的嵌套表随 Extras 表值可达，不告警")
+	assert.NotContains(t, w.Keys, "modules.rbac.a.b.x", "隐式中间表下的嵌套子树整棵进 Extras，不告警")
 	for _, key := range w.Keys {
 		assert.NotContains(t, key, "audit", "模块私有键走既有通道，不告警")
 	}
+
+	// 隐式中间表下的子树经 Extras 通道对模块可达：rbac.Extras["a"] 为表值，
+	// 其下 b.x 取得原值
+	a, ok := cfg.Modules["rbac"].Extras["a"].(map[string]interface{})
+	require.True(t, ok, `rbac.Extras["a"] 应为表值, got: %#v`, cfg.Modules["rbac"].Extras["a"])
+	b, ok := a["b"].(map[string]interface{})
+	require.True(t, ok, `Extras["a"]["b"] 应为表值, got: %#v`, a["b"])
+	assert.Equal(t, int64(1), b["x"], "整棵子树应经 Extras 可达")
 }
 
 // TestParseConfigWarnsUnknownModuleSections 模块私有段段名无对应模块（拼错
@@ -458,11 +468,217 @@ func TestJobTimeoutParse(t *testing.T) {
 	assert.Equal(t, int64(90), *cnf.Job.Timeout)
 }
 
-// TestValidateRejectsNegativeJobTimeout 负数 [job].timeout 启动报错。
-func TestValidateRejectsNegativeJobTimeout(t *testing.T) {
+// TestValidateJobTimeoutMovedIntoNumeric [job].timeout 校验并入数值口径段后
+// 文案不变：负数解析期报错，点名键、合法范围、0 的语义与缺省值。
+func TestValidateJobTimeoutMovedIntoNumeric(t *testing.T) {
 	_, _, err := ParseConfig([]byte("[job]\ntimeout = -1\n"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "[job].timeout")
+	assert.EqualError(t, err, fmt.Sprintf("[job].timeout 非法取值 -1（合法：>=0 的整数秒，0 = 关闭；缺省 %d）", int64(DefaultJobTimeout/time.Second)))
+}
+
+// TestValidateNumericRanges 数值口径校验：负数与越界取值解析期报错，文案点名
+// 键、实际取值、合法范围与 0 的语义（此前除 [job].timeout 外一律静默放行，
+// 靠消费点收敛或启动期才报）；0 一律放行——缺省型取缺省、合法零型取自身
+// 语义。用例不带 [data.persistent].enabled：钉死数值校验落位在「持久化未
+// 启用提前返回」守卫之前（校验落位陷阱，同 TestValidate_IsolationIllegalValue）；
+// 连接数组的池参数是唯一例外，只在启用时校验（与连接名校验同门控）。
+func TestValidateNumericRanges(t *testing.T) {
+	// 用例统一带 [app].env = "local"，免出厂密钥拦截路径干扰
+	const localApp = "[app]\nenv = \"local\"\n"
+	parse := func(toml string) error {
+		_, _, err := ParseConfig([]byte(toml))
+		return err
+	}
+
+	type numericCase struct{ name, toml, want string }
+
+	// 负数与越界用例：此前解析期不报错或静默收敛的键逐一钉死文案全文（含越界
+	// 两端：机器 ID 上界加一、采样率负数）；[job].timeout 既有校验并入后文案不变
+	negative := []numericCase{
+		{"server.max_body_bytes", "[server]\nmax_body_bytes = -1\n",
+			fmt.Sprintf("[server].max_body_bytes 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultMaxBodyBytes)},
+		{"server.shutdown_timeout", "[server]\nshutdown_timeout = -1\n",
+			fmt.Sprintf("[server].shutdown_timeout 非法取值 -1（合法：>=0 的整数秒；0 = 取缺省 %d）", DefaultShutdownTimeoutSeconds)},
+		{"app.access_token_ttl", "access_token_ttl = -1\n",
+			fmt.Sprintf("[app].access_token_ttl 非法取值 -1（合法：>=0 的整数秒；0 = 取缺省 %d）", DefaultAccessTokenTTLSeconds)},
+		{"server.user.session.db", "[server.user.session]\ndb = -1\n",
+			fmt.Sprintf("[server.user.session].db 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultUserSessionRedisDB)},
+		{"server.user.cache.default_ttl", "[server.user.cache]\ndefault_ttl = -1\n",
+			fmt.Sprintf("[server.user.cache].default_ttl 非法取值 -1（合法：>=0 的整数秒；0 = 取缺省 %d）", DefaultHTTPCacheTTLSeconds)},
+		{"server.user.cache.db", "[server.user.cache]\ndb = -1\n",
+			"[server.user.cache].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"server.openapi.idempotency.window_seconds", "[server.openapi.idempotency]\nwindow_seconds = -1\n",
+			fmt.Sprintf("[server.openapi.idempotency].window_seconds 非法取值 -1（合法：>=0 的整数秒；0 = 取缺省 %d）", DefaultIdempotencyWindowSeconds)},
+		{"server.user.rate_limit.ip_per_minute", "[server.user.rate_limit]\nip_per_minute = -1\n",
+			fmt.Sprintf("[server.user.rate_limit].ip_per_minute 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultLoginRateIPPerMinute)},
+		{"data.cache.redis.db", "[data.cache.redis]\ndb = -1\n",
+			"[data.cache.redis].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"app.idgen_worker_id 负数", "idgen_worker_id = -1\n",
+			fmt.Sprintf("[app].idgen_worker_id 非法取值 -1（合法：0-%d 的整数；0 = 单进程形态）", MaxIDGenWorkerID)},
+		{"app.idgen_worker_id 越界", "idgen_worker_id = 2000\n",
+			fmt.Sprintf("[app].idgen_worker_id 非法取值 2000（合法：0-%d 的整数；0 = 单进程形态）", MaxIDGenWorkerID)},
+		{"app.idgen_worker_id 上界加一", "idgen_worker_id = 1024\n",
+			fmt.Sprintf("[app].idgen_worker_id 非法取值 1024（合法：0-%d 的整数；0 = 单进程形态）", MaxIDGenWorkerID)},
+		{"app.trace.sample_ratio 越界", "[app.trace]\nsample_ratio = 1.5\n",
+			"[app.trace].sample_ratio 非法取值 1.5（合法：0-1；0 = 全丢弃）"},
+		{"app.trace.sample_ratio 负数", "[app.trace]\nsample_ratio = -0.1\n",
+			"[app.trace].sample_ratio 非法取值 -0.1（合法：0-1；0 = 全丢弃）"},
+		{"app.trace.sample_ratio nan", "[app.trace]\nsample_ratio = nan\n",
+			"[app.trace].sample_ratio 非法取值 NaN（合法：0-1；0 = 全丢弃）"},
+		{"job.timeout", "[job]\ntimeout = -1\n",
+			fmt.Sprintf("[job].timeout 非法取值 -1（合法：>=0 的整数秒，0 = 关闭；缺省 %d）", int64(DefaultJobTimeout/time.Second))},
+		{"app.config_poll_interval", "config_poll_interval = -1\n",
+			fmt.Sprintf("[app].config_poll_interval 非法取值 -1（合法：>=0 的整数秒；0 = 关闭；缺省 %d）", DefaultConfigPollIntervalSeconds)},
+
+		// 同构段逐端口、同构键逐实例的其余清单键
+		{"server.admin.rate_limit.ip_per_minute", "[server.admin.rate_limit]\nip_per_minute = -1\n",
+			fmt.Sprintf("[server.admin.rate_limit].ip_per_minute 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultLoginRateIPPerMinute)},
+		{"server.user.rate_limit.account_per_minute", "[server.user.rate_limit]\naccount_per_minute = -1\n",
+			fmt.Sprintf("[server.user.rate_limit].account_per_minute 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultLoginRateAccountPerMinute)},
+		{"server.admin.rate_limit.account_per_minute", "[server.admin.rate_limit]\naccount_per_minute = -1\n",
+			fmt.Sprintf("[server.admin.rate_limit].account_per_minute 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultLoginRateAccountPerMinute)},
+		{"server.admin.session.db", "[server.admin.session]\ndb = -1\n",
+			fmt.Sprintf("[server.admin.session].db 非法取值 -1（合法：>=0 的整数；0 = 取缺省 %d）", DefaultAdminSessionRedisDB)},
+		{"server.admin.cache.default_ttl", "[server.admin.cache]\ndefault_ttl = -1\n",
+			fmt.Sprintf("[server.admin.cache].default_ttl 非法取值 -1（合法：>=0 的整数秒；0 = 取缺省 %d）", DefaultHTTPCacheTTLSeconds)},
+		{"server.openapi.cache.default_ttl", "[server.openapi.cache]\ndefault_ttl = -1\n",
+			fmt.Sprintf("[server.openapi.cache].default_ttl 非法取值 -1（合法：>=0 的整数秒；0 = 取缺省 %d）", DefaultHTTPCacheTTLSeconds)},
+		{"server.admin.cache.db", "[server.admin.cache]\ndb = -1\n",
+			"[server.admin.cache].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"server.openapi.cache.db", "[server.openapi.cache]\ndb = -1\n",
+			"[server.openapi.cache].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"data.redis.db", "[data.redis]\ndb = -1\n",
+			"[data.redis].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"data.locker.redis.db", "[data.locker.redis]\ndb = -1\n",
+			"[data.locker.redis].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"consumer.redis.db", "[consumer.redis]\ndb = -1\n",
+			"[consumer.redis].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+		{"producer.redis.db", "[producer.redis]\ndb = -1\n",
+			"[producer.redis].db 非法取值 -1（合法：>=0 的整数；0 = Redis 缺省库）"},
+	}
+	for _, c := range negative {
+		t.Run(c.name, func(t *testing.T) {
+			err := parse(localApp + "\n" + c.toml)
+			require.Error(t, err, "负数/越界取值应解析期报错")
+			assert.EqualError(t, err, c.want)
+		})
+	}
+
+	// 缓存规则级 ttl：文案按下标定位并带规则 path（三端口同款）
+	for _, port := range []string{"user", "admin", "openapi"} {
+		t.Run("server."+port+".cache.rules[0].ttl", func(t *testing.T) {
+			err := parse(fmt.Sprintf("%s\n[[server.%s.cache.rules]]\npath = \"/user/account/users/:id\"\nttl = -1\n", localApp, port))
+			require.Error(t, err, "规则 ttl 负数应解析期报错")
+			assert.EqualError(t, err, fmt.Sprintf("[server.%s.cache.rules[0]].ttl 非法取值 -1（合法：>=0 的整数秒；0 = 取段级 default_ttl（缺省 %d））——规则 path \"/user/account/users/:id\"", port, DefaultHTTPCacheTTLSeconds))
+		})
+	}
+
+	// 连接池三键：文案按连接名定位（数组元素没有稳定的配置键）；持久存储
+	// 启用才校验——下一用例钉住门控
+	connect := func(pool string) string {
+		return localApp + "\n[data.persistent]\nenabled = true\n\n[[data.persistent.connects]]\nname = \"platform\"\ntype = \"sqlite\"\ndsn = \"platform.db\"\n" + pool
+	}
+	for _, c := range []numericCase{
+		{"max_idle", "max_idle = -1\n", "[data.persistent.connects.platform].max_idle 非法取值 -1（合法：>=0 的整数；0 = 驱动缺省）"},
+		{"max_open", "max_open = -1\n", "[data.persistent.connects.platform].max_open 非法取值 -1（合法：>=0 的整数；0 = 驱动缺省）"},
+		{"max_life_time", "max_life_time = -1\n", "[data.persistent.connects.platform].max_life_time 非法取值 -1（合法：>=0 的整数秒；0 = 驱动缺省）"},
+	} {
+		t.Run("data.persistent.connects."+c.name, func(t *testing.T) {
+			err := parse(connect(c.toml))
+			require.Error(t, err)
+			assert.EqualError(t, err, c.want)
+		})
+	}
+
+	// 持久存储未启用：连接数组不校验（与连接名重复/为空同一门控）
+	assert.NoError(t, parse(localApp+"\n[[data.persistent.connects]]\nname = \"platform\"\nmax_open = -1\n"),
+		"持久存储未启用时连接数组校验跳过")
+
+	// 放行：清单内全部键取 0、采样率上界 1.0、机器 ID 上界、定时任务超时 0（关闭）
+	assert.NoError(t, parse(localApp+`
+access_token_ttl = 0
+idgen_worker_id = 0
+
+[app.trace]
+sample_ratio = 0.0
+
+[server]
+max_body_bytes = 0
+shutdown_timeout = 0
+
+[server.user.rate_limit]
+ip_per_minute = 0
+account_per_minute = 0
+
+[server.admin.rate_limit]
+ip_per_minute = 0
+account_per_minute = 0
+
+[server.user.session]
+db = 0
+
+[server.admin.session]
+db = 0
+
+[server.openapi.idempotency]
+window_seconds = 0
+
+[server.user.cache]
+db = 0
+default_ttl = 0
+[[server.user.cache.rules]]
+path = "/zero"
+ttl = 0
+
+[server.admin.cache]
+db = 0
+default_ttl = 0
+
+[server.openapi.cache]
+db = 0
+default_ttl = 0
+
+[data.persistent]
+enabled = true
+[[data.persistent.connects]]
+name = "platform"
+type = "sqlite"
+dsn = "platform.db"
+max_idle = 0
+max_open = 0
+max_life_time = 0
+
+[data.redis]
+db = 0
+
+[data.cache.redis]
+db = 0
+
+[data.locker.redis]
+db = 0
+
+[consumer.redis]
+db = 0
+
+[producer.redis]
+db = 0
+
+[job]
+timeout = 0
+`), "清单内全部键取 0 应放行")
+
+	assert.NoError(t, parse(localApp+"\n[app.trace]\nsample_ratio = 1.0\n"), "采样率上界 1.0 应放行")
+	assert.NoError(t, parse(localApp+"idgen_worker_id = 1023\n"), "机器 ID 上界 1023 应放行")
+	assert.NoError(t, parse(localApp+"\n[job]\ntimeout = 0\n"), "定时任务超时 0（关闭）应放行")
+	assert.NoError(t, parse(localApp+"config_poll_interval = 0\n"), "轮询间隔 0（关闭）应放行")
+
+	// 会话 DB 不设上界：库号上界随服务端 databases 配置，钉死会拦自定义部署
+	for _, port := range []string{"user", "admin"} {
+		for _, db := range []string{"15", "64"} {
+			assert.NoError(t, parse(fmt.Sprintf("%s\n[server.%s.session]\ndb = %s\n", localApp, port, db)),
+				"server.%s.session.db = %s 应放行（不设上界）", port, db)
+		}
+	}
 }
 
 func TestValidateHTTPCacheRules(t *testing.T) {

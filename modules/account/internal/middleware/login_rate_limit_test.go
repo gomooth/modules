@@ -183,13 +183,14 @@ func TestLoginRateLimitFallbackToIP(t *testing.T) {
 		"第 3 次无 account 请求应触发限流（回退纯 IP 键后同 IP 共享计数，不构成旁路）")
 }
 
-// TestLoginRateLimitDefaultLimits 限额 <=0 取默认（IP 10/min、账号 5/min）——
+// TestLoginRateLimitDefaultLimits 限额未配置（0）取集中缺省（IP 10/min、账号
+// 5/min；取值方法层 <=0 回落缺省，负数由配置解析期校验拦截）——
 // 配置三态语义补全（nil=开、false=关分别由 Boundary/Disabled 覆盖）：
 // 10 个不同账号连发全放行、第 11 次 IP 维度默认 10 触顶；新实例同账号
 // 连发 5 次放行、第 6 次账号维度默认 5 触顶。
 func TestLoginRateLimitDefaultLimits(t *testing.T) {
 	avoidMinuteBoundary(t)                // 双实例两段连续请求，两段各开头一次（第二段见 srv2 前）
-	setLoginRateLimitConfig(t, nil, 0, 0) // 限额 0/0（<=0）→ 默认
+	setLoginRateLimitConfig(t, nil, 0, 0) // 限额 0/0（未配置）→ 集中缺省
 
 	srv := newLoginRateTestServer(LoginRateLimit("user"))
 	t.Cleanup(srv.Close)

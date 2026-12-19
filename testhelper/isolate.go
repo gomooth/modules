@@ -36,10 +36,10 @@ const (
 )
 
 var (
-	isolatedMySQLDB     string   // 派生 MySQL 库名（Cleanup 收尾 DROP）
-	isolatedSQLiteDSN   string   // 派生 sqlite 文件 DSN（Cleanup 收尾删除）
-	isolatedPGAdminDSNs []string // 各 postgres 连接的原始连接串（Cleanup 收尾逐个 DROP schema）
-	isolatedPGSchema    string   // 派生 PostgreSQL schema 名（test_t<进程号>）
+	isolatedMySQLDB     string              // 派生 MySQL 库名（Cleanup 收尾 DROP）
+	isolatedSQLiteDSNs  map[string]struct{} // 派生 sqlite 文件 DSN 集合（本进程首次派生即入集合；Cleanup 收尾逐个删除）
+	isolatedPGAdminDSNs []string            // 各 postgres 连接的原始连接串（Cleanup 收尾逐个 DROP schema）
+	isolatedPGSchema    string              // 派生 PostgreSQL schema 名（test_t<进程号>）
 )
 
 // derivedDSN MySQL 派生结果：dsn 为改写后连接串、db 为派生库名、
@@ -83,6 +83,27 @@ func deriveSQLiteDSN(dsn string, pid int) string {
 		return dsn
 	}
 	return stem + suffix + ext
+}
+
+// isolateSQLiteDSN 派生并登记 sqlite 文件 DSN：本进程首次派生该名时清理
+// 上轮异常残留，重入（同进程每轮 setup 重解析配置回到原始 DSN）不删在用
+// 文件——否则已打开的库句柄在删除后落为 SQLITE_READONLY。内存库不入集合、
+// 不触文件系统。
+func isolateSQLiteDSN(dsn string, pid int) string {
+	derived := deriveSQLiteDSN(dsn, pid)
+	if strings.Contains(derived, "memory:") {
+		return derived
+	}
+	if _, ok := isolatedSQLiteDSNs[derived]; !ok {
+		if base := strings.TrimSuffix(derived, ".db"); base != derived {
+			_ = os.Remove(derived) // 本进程首次派生该名：清理上轮异常残留
+		}
+		if isolatedSQLiteDSNs == nil {
+			isolatedSQLiteDSNs = make(map[string]struct{})
+		}
+		isolatedSQLiteDSNs[derived] = struct{}{}
+	}
+	return derived
 }
 
 // derivePostgreSQLDSN 派生本进程独占 schema 的 PostgreSQL DSN（幂等：已含
@@ -156,14 +177,7 @@ func isolateTestProcess() error {
 			isolatedMySQLDB = d.db
 			isolatedAdminDSN = d.admin
 		case "sqlite":
-			dsn := deriveSQLiteDSN(conn.Dsn, pid)
-			if dsn != conn.Dsn {
-				if base := strings.TrimSuffix(dsn, ".db"); base != dsn {
-					_ = os.Remove(dsn) // 上轮异常残留同名清理（CreateDatabase 语义）
-				}
-			}
-			conn.Dsn = dsn
-			isolatedSQLiteDSN = dsn
+			conn.Dsn = isolateSQLiteDSN(conn.Dsn, pid)
 		case "postgres":
 			schema, derived := derivePostgreSQLDSN(conn.Dsn, pid)
 			if err := ensurePostgreSQLSchema(conn.Dsn, schema); err != nil {
@@ -290,7 +304,8 @@ func redisTestSlot(c *config.ProjectConfig) (int64, error) {
 func cleanupIsolation() {
 	dropMySQLDatabase()
 	dropPostgreSQLSchemas()
-	if isolatedSQLiteDSN != "" {
-		_ = os.Remove(isolatedSQLiteDSN)
+	for dsn := range isolatedSQLiteDSNs {
+		_ = os.Remove(dsn)
 	}
+	isolatedSQLiteDSNs = nil
 }

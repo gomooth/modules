@@ -22,7 +22,7 @@ func runReplaceThenWrite(t *testing.T, replace func(filename string)) {
 	require.NoError(t, os.WriteFile(filename, []byte("v=1"), 0o644))
 
 	fired := make(chan struct{}, 16)
-	svr := NewFileServer(context.Background(), filename, func(ev fsnotify.Event) error {
+	svr := NewFileServer(context.Background(), []string{filename}, func(ev fsnotify.Event) error {
 		fired <- struct{}{}
 		return nil
 	})
@@ -68,4 +68,40 @@ func TestFileServerWatchAfterRemoveRecreate(t *testing.T) {
 		require.NoError(t, os.Remove(filename))
 		require.NoError(t, os.WriteFile(filename, []byte("v=2"), 0o644))
 	})
+}
+
+// TestFileServerWatchIgnoresFilesOutsideSet 监听集合外的文件不触发回调：
+// 同目录其他文件（编辑器临时文件、无关落盘）的变更不得误触发重载；集合
+// 内文件写入仍触发。
+func TestFileServerWatchIgnoresFilesOutsideSet(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "a.toml")
+	require.NoError(t, os.WriteFile(main, []byte("v=1"), 0o644))
+	other := filepath.Join(dir, "other.toml")
+	require.NoError(t, os.WriteFile(other, []byte("v=1"), 0o644))
+
+	fired := make(chan struct{}, 16)
+	svr := NewFileServer(context.Background(), []string{main}, func(ev fsnotify.Event) error {
+		fired <- struct{}{}
+		return nil
+	})
+	require.NoError(t, svr.Start(context.Background()))
+	t.Cleanup(func() { _ = svr.Shutdown(context.Background()) })
+
+	// 集合外文件写入：回调不得触发（留出事件送达窗口再查）
+	require.NoError(t, os.WriteFile(other, []byte("v=2"), 0o644))
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case <-fired:
+		t.Fatal("集合外文件的变更触发了回调：文件名集合过滤未生效")
+	default:
+	}
+
+	// 集合内文件写入：触发
+	require.NoError(t, os.WriteFile(main, []byte("v=2"), 0o644))
+	select {
+	case <-fired:
+	case <-time.After(3 * time.Second):
+		t.Fatal("集合内文件的变更未触发回调")
+	}
 }

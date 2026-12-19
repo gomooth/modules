@@ -1,0 +1,51 @@
+# tygo：把后端对外契约结构体（request/response）生成为 TypeScript 类型。
+# 产物目录 storage/.gen/ 不入 git；需要新包的契约类型时，按包在下面 packages
+# 追加条目（path + output_path，必要时加包级 type_mappings 与 frontmatter）。
+type_mappings:
+  time.Time: "string /* RFC3339 */"
+  uint: number
+  uint8: number
+  uint16: number
+  uint32: number
+  uint64: number
+  int: number
+  int8: number
+  int16: number
+  int32: number
+  int64: number
+  # 原始 JSON 字段在请求与响应里都是内嵌的 JSON 对象，按对象类型生成
+  json.RawMessage: "Record<string, unknown> /* JSON */"
+  # 分页请求嵌入的通用搜索参数（GET 查询参数 start / limit / sort）：分页请求的嵌入字段带
+  # tstype:"-,extends" 标签，tygo 生成为 extends。extends 后面只能是类型名，所以这里映射成命名接口
+  # SearchRequest；它的声明写在用到它的各包的 frontmatter 里，形态同查询参数
+  httpmodel.SearchRequest: SearchRequest
+  # 响应实体嵌入的通用字段（id / createdTime / updatedTime）：与 SearchRequest 同一处理——
+  # 嵌入字段带 tstype:"-,extends" 标签生成为 extends，这里映射成命名接口 ResponseModel，
+  # 声明写在用到它的各包的 frontmatter 里（JSON 里嵌入字段平铺，extends 即同形）
+  httpmodel.ResponseModel: ResponseModel
+packages:
+  # 登录会话域契约（登录/改密/刷新凭证的入参与 Token 出参）
+  - path: server-api/modules/account/internal/service/auth
+    output_path: storage/.gen/api-types/account-auth.ts
+  # 用户管理域契约（用户实体/请求；本包的嵌入导入别名是 httmodel——顶部全局映射按
+  # 默认包名 httpmodel 匹配不上，包级按源文件别名再映射 SearchRequest / ResponseModel 各一份）
+  - path: server-api/modules/account/internal/service/admin/user
+    output_path: storage/.gen/api-types/account-users.ts
+    type_mappings:
+      httmodel.SearchRequest: SearchRequest
+      httmodel.ResponseModel: ResponseModel
+    frontmatter: |
+      interface SearchRequest {
+        start?: number;
+        limit?: number;
+        sort?: string;
+      }
+
+      interface ResponseModel {
+        id: number;
+        createdTime: string;
+        updatedTime: string;
+      }
+  # 审计查询域契约（审计日志查询入参、列表响应行；无嵌入，素形态）
+  - path: server-api/modules/audit/internal/service/admin/audit
+    output_path: storage/.gen/api-types/audit-audits.ts

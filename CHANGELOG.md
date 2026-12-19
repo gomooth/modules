@@ -2,6 +2,70 @@
 
 本文件记录模板仓对外可见的变更，发版（tag）必附条目，破坏性变更显式标注。本文件不随 `mooth init` 进入你的项目；`mooth upgrade-template` 在升级报告里展示两版之间的增量，破坏性变更单列。
 
+## v0.5.7（2026-12-19）
+
+脚手架配套与环境下限版：mooth 新增第五个模块内追加命令 `add-migration`（给自有模块追加具名版本化迁移，生成物与 audit 范本同形），模板侧技能、规则与平台命令清单同步；数据库支持下限 PostgreSQL 14+ → 18+，CI 方言矩阵镜像同步。无代码变更。
+
+### 新增
+
+- **`mooth add-migration`**（需 mooth v0.12.3+）：第五个模块内追加命令——给自有模块追加具名版本化迁移，序号按模块自动续、同说明重跑拒绝、模板自带模块与市场模块缺省拒绝（维护模板自身用 `--allow-template-module`，纯具名形态如 audit 同样支持）；生成物与 audit 范本同形，缺省骨架返回跳过哨兵（补齐业务前不记账）；`--model <Struct>` 直接生成 AutoMigrate 体。技能、reference 与规则「所有权」段同步；规则补 `Checksum` 项目模块口径（填引入日期）；「版本化迁移」一节注明机制无额外 PostgreSQL 版本要求
+
+### 变更
+
+- **PostgreSQL 环境下限 14+ → 18+**：`docs/deployment.md`、`docs/configuration.md`、README 的环境要求同步；CI `test:postgres` 服务镜像改 `postgres:18.7-alpine`。机制所用特性（两键咨询锁、`ON CONFLICT DO NOTHING`）不依赖 18 独有能力；14–17 不再列入支持与实测矩阵
+
+## v0.5.6（2026-12-18）
+
+配置分层与密钥外置版：配置按启动期环境叠加覆盖层，密钥等敏感值经变量引用从环境注入、明文不入配置文件；缺配置文件启动报错、不再自动复制样例，环境变量整体覆盖配置键的旧通道退役。同版附具名版本化迁移（可选能力，audit 模块为范本）、TS 契约类型生成 `make gen:types`（可选）与 testhelper 派生 sqlite 库重入误删修复。
+
+### 破坏性变更
+
+- **环境变量整体覆盖配置键退役，统一改走配置值级变量引用**：`QST_SECRET`、`QST_ADMIN_ACCOUNT`、`QST_ADMIN_PASSWORD`、`QST_IDGEN_WORKER_ID`、`QST_ENCRYPTION_KEY`、`QST_DB_DRIVER`、`QST_DB_DSN`、`QST_REDIS_ADDR`、`QST_REDIS_PASSWORD`、`QST_REDIS_DB` 十个环境变量不再被读取（此前按「环境变量 > 配置文件 > 内置默认」直接覆盖对应配置键）。存量项目升级后须在配置文件对应键改写变量引用（如 `secret = "${SECRET}"`），变量值放进程环境、`.env` 文件或平台 secret 注入（机制见「新增」）——引用按字面变量名展开、不再施加 `QST_ENV_PREFIX` 前缀，存量带前缀的变量名在引用里原样写出即可（如 `${QST_SECRET}`）。不改写的部署按配置文件原值运行：生产形态下出厂默认 `[app].secret` 会被启动拦截，其余键可能静默回落配置文件明文值。`<前缀>_APP_ENV` 保留，语义收敛为启动期环境标识输入（见「新增」）：决定叠加的覆盖层档位并写入最终配置的 `[app].env`，不再有「环境变量 > 配置文件」的整体覆盖通道。旧变量到配置键的对应（示例以无前缀写法给出）：
+
+  | 旧环境变量 | 配置键 | 改写示例 |
+  |---|---|---|
+  | `<前缀>_SECRET` | `[app].secret` | `secret = "${SECRET}"` |
+  | `<前缀>_ENCRYPTION_KEY` | `[app].encryption_key` | `encryption_key = "${ENCRYPTION_KEY:-}"` |
+  | `<前缀>_ADMIN_ACCOUNT` / `<前缀>_ADMIN_PASSWORD` | `[app.admin].account` / `[app.admin].password` | `account = "${ADMIN_ACCOUNT:-admin}"`、`password = "${ADMIN_PASSWORD:-}"` |
+  | `<前缀>_DB_DRIVER` / `<前缀>_DB_DSN` | `[[data.persistent.connects]]` 中 `platform` 连接的 `type` / `dsn` | `type = "mysql"`（枚举值直接写）、`dsn = "${DB_DSN}"` |
+  | `<前缀>_REDIS_ADDR` / `<前缀>_REDIS_PASSWORD` | `[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]` 五处的 `addr` / `auth` | `addr = "${REDIS_ADDR:-127.0.0.1:6379}"`、`auth = "${REDIS_AUTH:-}"` |
+
+  **`<前缀>_IDGEN_WORKER_ID` 与 `<前缀>_REDIS_DB` 是数值键，不能走 `${VAR}`**（变量引用只替换字符串值）——须直接写进配置文件或覆盖层（`config.<档位>.toml`）；多实例部署的机器 ID 尤其注意，不写则静默回落 `0`
+- **缺配置文件启动报错，不再自动复制 example**：`config.toml` 不存在（含 `-conf` 显式指向不存在的文件）时启动报错并指明起步操作。本地起步两条路径：`mooth init` 初始化项目（自动生成 `config.toml` 与 `.env`）；或在既有项目手工复制 example 后，按其文件头注释在同目录创建 `.env`（至少 `SECRET` 与 `QST_APP_ENV=local`）并以 `./main -env=local` 启动（`.env` 已给档位可省旗标）
+- **`app.clear_config_file` / `app.clear_example_file` 退役**：两个开发期清理开关连同 example 中的键一并删除。存量配置带这两个键时启动与热重载按未识别键告警（不影响运行），从配置文件删除即可
+- **数值取值校验收口**：数值键负数与越界取值从「静默取缺省 / 消费点收敛 / 启动期报」改为**解析期报错**（存量配置带负值升级后启动失败，报错点名键、实际取值与合法范围；启动与热重载同口径——重载候选校验不过即拒绝整次重载）；`app.trace.sample_ratio` 不再在消费点收敛到 0-1（合法 0.0-1.0，0 = 全丢弃）、`app.idgen_worker_id` 范围检查提前到解析期（合法 0-1023，0 = 单进程形态）。存量配置迁移：按报错文案改为合法值，或删键取缺省（0 = 取缺省的键语义不变）
+- **远程配置仅 https**：`-conf` 为 `http://` 远程地址缺省启动报错（文案点名 `-conf-allow-http`），加该旗标显式放行才能启动，放行后解析仍告警——明文链路上配置与签名可被整体替换（攻击者连 `.sig` 一起换，验签防不住）。存量以 `http://` 远程配置启动的部署二选一迁移：配置中心改用 https，或启动命令显式加 `-conf-allow-http`
+
+### 新增
+
+- **配置分层覆盖**：启动期环境标识选定档位（`prod`/`local`/`test`）后叠加主配置同目录的覆盖层 `<主文件去扩展名>.<档位>.toml`（如 `config.toml` 的 local 档即 `config.local.toml`）；合并规则为表深合并、标量覆盖、`[[x]]` 表数组追加、`x = [...]` 静态数组整体替换。覆盖层缺失不算错误；引入基线没有的顶层段告警一次（段照常并入）
+- **配置值级变量引用**：任意字符串值可写 `${VAR}`（未设置展开为空串）、`${VAR:-缺省}`（未设置或为空取缺省值）、`${VAR:?消息}`（未设置或为空启动报错，文案含配置键路径与变量名）；`$${` 转义为字面 `${`。只替换字符串值，一轮替换不递归；变量值只落到被引用的键上、不参与结构解析（值里的引号、换行与段头不构成注入面）。变量值为 `file:<路径>` 时读文件内容作为取值（Docker secrets 约定），文件缺失或为空启动报错
+- **`.env` 文件**：位于首个主配置同目录（`-env-file=<路径>` 另指定），格式与 docker compose 的 `.env` 兼容（首行 UTF-8 BOM 剥离，解析失败报错带文件路径）；作变量引用的回退变量源，取值优先级为进程环境 > `.env`，文件不存在按未提供处理；参与热重载
+- **`-conf` 多主文件**：多个路径逗号分隔、依序合并（后者表深合并覆盖前者），远程 URL 用法不变（多值中至多一个远程 URL——都落同一个本地文件，多个解析报错）
+- **`-env` / `-env-file` 旗标与环境标识四级优先级**：环境标识按 `-env=<档位>` 旗标 > 环境变量 `<前缀>_APP_ENV` > `.env` 文件的 `<前缀>_APP_ENV` > 配置 `[app].env` 取值，命中值决定叠加的覆盖层并写入最终配置（出厂密钥拦截、CORS 白名单等按最终环境判定）；未识别取值按生产形态处理并告警，且不参与选层（不叠加覆盖层）。`[app].env` 写成变量引用不参与选层（档位推导在变量展开之前）——环境标识经旗标或 `<前缀>_APP_ENV` 给出
+- **热重载监听文件集合**：watcher 监听加载链给出的监听集合——启动实际读取的文件（主配置文件含多主文件、叠加的覆盖层与 `.env`）外加启动时缺席的 `.env` 与当前档位的覆盖层（运行期才创建的同样触发重载），任一变更即以启动时的同一份入参重跑加载链；重载触及不可热段时整次拒绝（候选配置不生效、当前配置保留旧值，同次落盘的可热段变更也不单独生效，error 日志列出需重启的变更字段），拒绝无粘性
+- **模块声明式配置结构体**：`config.RegisterModuleConfig[Config]("<名>")` 登记、`config.Module[Config]("<名>")` 读取；段内未声明的键与平台段同口径告警、类型写错启动报错；登记名不在装配清单告警
+- **远程配置签名校验与更新感知**：`-conf` 为远程 URL 时可经 `-conf-pubkey=<公钥文件>` 开启 ed25519 验签（PEM 或 base64 裸 32 字节公钥）——远程须在同一 URL 路径后加 `.sig` 发布签名文件（base64 编码的 64 字节签名，单行或折行均可；验签对象是配置原始字节，发布链路改写内容即验签失败）；启动期验签失败拒绝启动，运行期验签失败告警并保留旧配置；不给公钥启动 WARN（配置中心到进程的链路无完整性校验，生产建议开启）；`-conf` 为本地路径（显式或缺省路径）时公钥不生效、启动告警忽略。**轮询**：`[app].config_poll_interval`（整数秒，未配置取 60 秒、显式 0 关闭、负数解析期报错；轮询器启动期读入，改后需重启）——条件请求（ETag/Last-Modified）无变化不下载，服务端不支持条件请求则回退比对内容，无变化不触发重载；拉取失败告警并保留旧配置，连续失败 3 次起升级 error，成功一次归零。**SIGHUP 手动触发**（`kill -HUP <pid>`）：远程模式重拉一次、拉取成功即无条件重载（无变化静默——watch 关闭时它是本地覆盖层与 `.env` 改动的生效通道），本地模式直接重读文件；轮询、SIGHUP 与 watcher 三个入口经同一重载链互斥串行。传输防护：单次拉取总超时 10 秒、重定向至多 10 跳且拒绝 https→http 降级，响应体上限 10 MiB、签名文件 4 KiB（超限报错不落盘）；日志与错误文案点名的远程地址为脱敏形态（`scheme://host/path`，查询串令牌不进日志）；`-conf` 多主文件中远程 URL 至多一个，多个解析报错
+- **具名版本化迁移（可选能力）**：`registry.RegisterMigrationVersioned` 登记 forward-only 迁移，账本 `schema_migrations`；PostgreSQL 会话咨询锁按 schema 派生两键、有界等待；先记后跑认领；`ErrMigrationSkipped` 支持门控建表；`Checksum` 字段 fail-loud（账本与代码不等启动报错）；连接池 `max_open = 1` 退化为无锁/先跑后记并告警。audit 模块改走具名（三条迁移名固定），平台 store 与 account 保留基线闭包；基线闭包在 PostgreSQL 上于迁移锁下串行执行。规则见 `.claude/rules/versioned-migrations.md`
+- **TS 契约类型生成（可选）**：`make gen:types`（tygo）按 `tygo.yaml` 从契约结构体生成 TypeScript 类型到 `storage/.gen/`；标签约定见 `.claude/rules/tygo.md`
+
+### 变更
+
+- **example 密钥类键改为变量引用形态**：`app.secret`、`app.encryption_key`、管理员账号密码、各 Redis auth、数据库 DSN 均写作 `${VAR}` 形态（或带缺省值），明文不入仓；`[app].env` 与上述两个清理键从 example 删除，环境标识经 `-env` 旗标或 `.env` / 环境变量的 `<前缀>_APP_ENV` 给出
+- **Dockerfile 缺省按生产形态起**：镜像 `ENV ENV="prod"` 并经 `CMD` 传 `-env=${ENV}`——本地调试 `-e ENV=local` 覆盖
+- **模块私有配置段嵌套表整棵进 `Extras`**：`[modules.<name>]` 段内嵌套表不以表头声明亦可（隐式中间表形态 `[modules.<name>.a.b]`），整棵子树随表值可达、不再按未识别键告警
+- **CI 测试流水线零配置**：`config.ci.toml` 退役（升级时随模板删除传播——只对本地未改动的文件成立：本地改过的会被保留并在升级报告里列出，文件留在仓库则「只跟踪 example」守护转红，须手工 `git rm`），`.gitlab-ci.yml` 的测试作业不再复制或改写任何配置文件——测试进程的 redis/cache/locker 开关由 testhelper 程序化置位，Redis 地址经 `TEST_REDIS_ADDR` 变量传入（CI 作业经 `variables` 传 `redis:6379`），PostgreSQL 档经 `PG_TEST_DSN` 把 `platform` 连接切换为 PostgreSQL（配置无该连接名则报错，且是硬失败——把 `platform` 连接改过名的项目在该档会跑不起来，须把连接名改回 `platform`，或在 `test:postgres` 作业里改用别的连接名方案）；凭证加密密钥与 JWT 签发密钥在配置留空时注入固定测试值（登录签发链在 CI 开箱可用）。仓库只跟踪 example 配置（`storage/.gitignore` 白名单只放行 example，守护测试 `TestOnlyExampleConfigTracked` 把关）；本地 `make test` 仍读开发者自己的 `config.toml`，无配置文件时（如 CI）锚定 example。存量项目的 CI 若自定义过 `.gitlab-ci.yml`：删除其中复制/改写配置文件的行（cp/sed），改为在作业 `variables` 传 `TEST_REDIS_ADDR`；本地跑全量测试需要 Redis，没有则起一个（仓库自带 compose 栈即可）。另需知道 Redis 不可达时的失败形态：重档包整包跳过且退出码 0、流水线仍绿——流水线变量写错不会以红灯暴露
+- **模块私有配置段纳入不可热重载边界**：`[modules.*]` 变更需重启（此前模块私有键热改即时生效）；`Extras` 保留为未声明结构体模块的回退，退役随 rbac 迁移
+- **数值缺省集中到 `internal/config/defaults.go`（单点）**：各数值键挂取值方法、消费点改调方法补齐缺省（缺省值单一来源）；`httpserver.DefaultShutdownTimeout`、account 模块内 `DefaultAccessTokenTTLSeconds` 与登录限流缺省常量删除，引用方改用 config 包；`[server.<port>.cache].default_ttl` 缺省 300 秒显式传依赖包（不再依赖包内建缺省）；example 与文档写着的缺省数字由守护测试与常量对拍（`TestExampleDefaultNumbersMatchConstants`、`TestDocsDefaultNumbersMatchConstants`），任一侧漂移即测试失败
+- **CI `test:postgres` 默认分支自动触发（定时流水线除外，仍可手动）、其余手动**；`internal/database` 的 PostgreSQL 用例改为按 `PG_TEST_DSN` 门控（此前在 CI 该作业里被静默跳过）；audit 关闭态迁移由「不执行」改为「返回跳过哨兵、不记账」（表与账本结果等价；目标连接名取不到改为启动报错）
+- **迁移解锁语句加 5 秒超时上限**：解锁不随调用方 ctx 取消（锁必须释放），网络黑洞上无上限的解锁会挂死启动/关闭流程——超时（或失败）同样丢弃连接（会话级锁随连接关闭消亡）
+- **`registry.Migrations()` 改返回副本**（与 `MigrationsVersioned()` 同口径），外部改动不再波及登记表
+- **tygo 请求字段 `[]uint8` 显式 `tstype:"number[]"`**：tygo 把 `[]uint8` 特判为字节串生成 string，与实体的数值切片（`[]int8` → `number[]`）分裂两形态；覆写后请求与实体同字段同型（`make gen:types` 产物同步）
+
+### 修复
+
+- **testhelper 派生 sqlite 库重入误删**：每轮 setup 重解析配置的项目第二轮起派生文件被删、连接转只读（`SQLITE_READONLY`）；改为按本进程派生名集合判定首次清理
+
 ## v0.5.5（2026-12-17）
 
 守护与文档小修版：测试钩子红线守护放宽、两处 ecode 文件头残缺修复、`add-module --dry-run` 用法文档。

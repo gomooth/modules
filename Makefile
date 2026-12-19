@@ -53,6 +53,10 @@ build\:linux:
 docker:
 	docker build . -t server-api:0.0.1
 
+# 生成前端 TS 类型（tygo；产物在 storage/.gen/，不入 git）
+gen\:types:
+	go run github.com/gzuidhof/tygo@v0.2.21 generate
+
 # 清理构建产物
 clean:
 	rm -rf .dist .dist.qa $(BINARY_NAME) $(BINARY_NAME).exe

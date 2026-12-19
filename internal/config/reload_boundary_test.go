@@ -63,6 +63,27 @@ func TestConfigReloadHotFieldsNoWarn(t *testing.T) {
 // nilPtrBool 造 *bool（零值 false 的指针形态）。
 func nilPtrBool(v bool) *bool { return &v }
 
+// TestConfigReloadModuleSectionChangeRejected 模块私有配置段整段不可热：
+// Extras 变更与声明结构体值变更（模块按构造期快照消费，重载无人重建）
+// 都须可检出；两份配置 Modules 均为 nil 时不应误报。
+func TestConfigReloadModuleSectionChangeRejected(t *testing.T) {
+	old := &ProjectConfig{}
+
+	cur := &ProjectConfig{}
+	cur.Modules = map[string]ModuleConfig{"fake": {Extras: map[string]interface{}{"strict": true}}}
+	assert.Contains(t, DiffUnhotReloadable(old, cur), "modules",
+		"模块段 Extras 变更须可检出（需重启）")
+
+	cur = &ProjectConfig{}
+	cur.Modules = map[string]ModuleConfig{"fake": {Config: fakeModuleConfig{Name: "x"}}}
+	assert.Contains(t, DiffUnhotReloadable(old, cur), "modules",
+		"模块声明结构体值变更须可检出（需重启）")
+
+	cur = &ProjectConfig{}
+	assert.NotContains(t, DiffUnhotReloadable(old, cur), "modules",
+		"Modules 均为 nil 不应误报")
+}
+
 // TestHotReloadBoundaryCoversAllSections 结构对拍（Review Focus #3 的
 // 承诺落地）：ProjectConfig 展开到段级（app.log、server.user.cache、…），
 // 每段必须出现在不可热清单或可热清单——新配置段漏登记即红（曾经只靠
@@ -98,6 +119,11 @@ func TestHotReloadBoundaryCoversAllSections(t *testing.T) {
 		top := ct.Field(i)
 		sub := top.Type
 		if sub.Kind() != reflect.Struct {
+			// 非 struct 顶层字段（如 Modules map）无二级段可展开，整段
+			// 按段名直接对拍两表
+			if path := tomlName(top); !coveredBy(path) {
+				missing = append(missing, path)
+			}
 			continue
 		}
 		for j := 0; j < sub.NumField(); j++ {
@@ -146,4 +172,38 @@ func TestDiffUnhotReloadableDetectsEncryptionKey(t *testing.T) {
 	changed := DiffUnhotReloadable(old, cur)
 
 	assert.Contains(t, changed, "app.encryption_key")
+}
+
+// TestConfigReloadPollIntervalChangeRejected 远程配置轮询间隔改后需重启（轮询器
+// 启动期读）：nil → 显式 0（关闭）、显式值 30 → 60 均须可检出；指针不同但指向
+// 值相同（两次 Load 的常态）不误报——比较的是指向值而非指针身份。
+func TestConfigReloadPollIntervalChangeRejected(t *testing.T) {
+	old := &ProjectConfig{}
+
+	zero := 0
+	cur := &ProjectConfig{}
+	cur.App.ConfigPollInterval = &zero
+	assert.Contains(t, DiffUnhotReloadable(old, cur), "app.config_poll_interval",
+		"nil → 显式 0（关闭）须可检出（需重启）")
+
+	thirty := 30
+	cur = &ProjectConfig{}
+	cur.App.ConfigPollInterval = &thirty
+	assert.Contains(t, DiffUnhotReloadable(old, cur), "app.config_poll_interval")
+
+	sixty := 60
+	prev := &ProjectConfig{}
+	prev.App.ConfigPollInterval = &thirty
+	cur = &ProjectConfig{}
+	cur.App.ConfigPollInterval = &sixty
+	assert.Contains(t, DiffUnhotReloadable(prev, cur), "app.config_poll_interval",
+		"显式值 30 → 60 须可检出（需重启）")
+
+	// 同值不同指针不误报：两份配置各自造 *int——共享同一指针会让「实现
+	// 改坏成指针身份比较」的缺陷也全绿（假钉），独立变量才钉得住指向值比较
+	sameVal := 60
+	same := &ProjectConfig{}
+	same.App.ConfigPollInterval = &sameVal
+	assert.NotContains(t, DiffUnhotReloadable(cur, same), "app.config_poll_interval",
+		"指向值相同（指针必不同）不应误报需重启")
 }

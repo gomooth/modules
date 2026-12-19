@@ -1,6 +1,6 @@
 // Package secrets 平台级凭证加密（AES-256-GCM）：加密落库的敏感凭证（外部系统
-// 令牌、连接凭据等）。密钥取配置 [app].encryption_key（可经环境变量覆盖，见
-// 配置文档「环境变量覆盖」节），启动期由 bootstrap 经 Init 注入。
+// 令牌、连接凭据等）。密钥取配置 [app].encryption_key（值经变量引用 `${ENCRYPTION_KEY}` 从进程环境或
+// `.env` 注入，见配置文档「变量引用」节），启动期由 bootstrap 经 Init 注入。
 //
 // 未配置密钥时 Encrypt / Decrypt 返回 ErrNotConfigured——凭证功能整体不可用，
 // 绝不静默退化为明文落库。

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"server-api/internal/config"
 	"server-api/internal/registry"
 )
 
@@ -25,20 +26,18 @@ type Runner struct {
 	setup  func(*gin.Engine)
 	server *http.Server
 
-	// shutdownTimeout 优雅关停预算：构造期定值（不参与热重载），<=0 取缺省 10 秒。
+	// shutdownTimeout 优雅关停预算：构造期定值（不参与热重载），<=0 取缺省
+	// （config.DefaultShutdownTimeoutSeconds，10 秒）。
 	// 需小于全局关停预算（framework manager 缺省 30 秒）——端口预算吃满时全局已先过期；
 	// 高负载部署下预算过小会把优雅关停砍断成错误、进程以失败退出
 	shutdownTimeout time.Duration
 }
 
-// DefaultShutdownTimeout 端口优雅关停超时缺省值。
-const DefaultShutdownTimeout = 10 * time.Second
-
 // NewRunner 构造端口运行器（配置此刻已加载：bootstrap 在 initialize 之后注册 apps）。
-// shutdownTimeout 传 0 取缺省（见 DefaultShutdownTimeout）。
+// shutdownTimeout 传 0 取缺省（[server].shutdown_timeout 未配置时的集中缺省值）。
 func NewRunner(name string, port registry.Port, addr string, setup func(*gin.Engine), shutdownTimeout time.Duration) *Runner {
 	if shutdownTimeout <= 0 {
-		shutdownTimeout = DefaultShutdownTimeout
+		shutdownTimeout = time.Duration(config.DefaultShutdownTimeoutSeconds) * time.Second
 	}
 	return &Runner{
 		name:            name,

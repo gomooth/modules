@@ -14,21 +14,23 @@ import (
 	"server-api/testhelper"
 )
 
-// TestExampleSecretAnchorsDefault example 出厂 secret 与
-// DefaultExampleSecret 常量同源锚：example 更新默认值而常量未跟时，prod
-// 弱凭据闸对新默认静默失效（fail-secure 防呆哑火于最需要时）——钉子
-// 先于发版红。
-func TestExampleSecretAnchorsDefault(t *testing.T) {
+// TestExampleSecretUsesVariableNotLiteral example 的 secret 必须是变量形态：
+// 原文写作 `secret = "${SECRET}"`、解析后 App.Secret 为空——example 不得携带
+// 字面密钥（明文随模板公开，等于密钥失效）；`DefaultExampleSecret` 常量与
+// `validate` 的弱凭据闸保持不动，拦的是存量配置里的出厂字面值。
+func TestExampleSecretUsesVariableNotLiteral(t *testing.T) {
 	root, err := testhelper.FindProjectRoot()
 	require.NoError(t, err)
 
 	raw, err := os.ReadFile(filepath.Join(root, "storage", "config", "config.example.toml"))
 	require.NoError(t, err)
 
+	assert.Contains(t, string(raw), `secret = "${SECRET}"`,
+		"example 的 secret 应写作变量引用，不得携带字面密钥")
+	t.Setenv("SECRET", "")
 	cnf, _, err := config.ParseConfig(raw)
 	require.NoError(t, err)
-	assert.Equal(t, config.DefaultExampleSecret, cnf.App.Secret,
-		"example 出厂 secret 与 DefaultExampleSecret 常量须同源（弱凭据闸锚点）")
+	assert.Empty(t, cnf.App.Secret, "example 的 secret 在未设置 SECRET 时应解析为空（变量形态）")
 }
 
 // TestExampleJobTimeoutAnchorsDefault 样例配置 [job].timeout 与

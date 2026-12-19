@@ -281,6 +281,34 @@ func TestHTTPCacheForGuardTTL(t *testing.T) {
 	assert.LessOrEqual(t, ttlC, 300*time.Second)
 }
 
+// TestHTTPCacheDefaultTTLExplicit default_ttl 未配置（0，含负值）时缺省时长
+// 显式传入中间件（集中缺省 300 秒，不再依赖 pkg 内建缺省）：缓存条目 TTL
+// 应为 300 秒。
+func TestHTTPCacheDefaultTTLExplicit(t *testing.T) {
+	mr := newCacheTestRedis(t)
+
+	for _, defaultTTL := range []int{0, -5} {
+		mw, ok := HTTPCacheForGuard("user", config.HTTPCacheConfig{
+			Enabled:    true,
+			Addr:       mr.Addr(),
+			DefaultTTL: defaultTTL,
+			Rules:      []config.HTTPCacheRule{{Path: "/items/:id"}},
+		}, staticUserID(1))
+		require.True(t, ok)
+
+		r, runs := cacheEngine(t, mw)
+		require.Equal(t, http.StatusOK, get(r, "/items/7").Code)
+		assert.Equal(t, 1, runs["items"], "default_ttl=%d", defaultTTL)
+
+		ttl := mr.TTL("httpCache:user:GET:/items/7::uid=1")
+		assert.Greater(t, ttl, 299*time.Second, "default_ttl=%d 未配置应取集中缺省 300 秒", defaultTTL)
+		assert.LessOrEqual(t, ttl, 300*time.Second, "default_ttl=%d", defaultTTL)
+
+		mr.FlushDB()
+		ResetHTTPCacheForTest()
+	}
+}
+
 func TestHTTPCacheClientSharedPerPort(t *testing.T) {
 	mr := newCacheTestRedis(t)
 	cnf := enabledCacheConfig(mr.Addr())

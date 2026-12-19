@@ -4,21 +4,22 @@
 
 ## 安全警告
 
-- **JWT 密钥**：`app.secret` 必须改为强随机字符串，不要用默认值 `go-quick-server-template`
-- **示例文件**：生产环境设置 `app.clear_example_file=true` 清理示例代码（未守护）
+- **JWT 密钥**：`app.secret` 经 `.env` 或环境变量 `SECRET` 注入强随机字符串；存量配置仍带着出厂默认值 `go-quick-server-template` 时，生产形态启动即报错
 - **角色名称**：超级管理员角色为 `RoleSuper`（非 RoleAdmin）（守护测试：`TestAdminGuardFlow`）
 - **OpenAPI 三方应用缓存**：`open_apps` 表直改（禁用/换钥）后跑 `./main -mode=cmd -cmd.name=openapp:reload` 清缓存即刻生效（TTL 1h 内的旧数据窗口）；**OpenAPI 签名**：`appSecret` 存于 `open_apps` 表不可泄露；`sign-debugger` AppID 仅用于调试，生产环境确保不存在此记录；签名算法不加密传输内容，生产必须走 HTTPS（守护测试：`TestGuardChainShape`、`TestOpenAPPFirstByAppID`）；`Nonce` 必填+验签后查重已封 5 分钟时间窗内原样重放（守护测试：`TestAuthNonceReplayRejected`）——Redis 故障窗内保护归零（fail-open）
 - **入参不做 HTML 净化**：用户端与管理端的 GET 查询参数与 JSON/表单/多部分表单字符串值逐字到达控制器、入库前不被改写（守护测试：`TestXSSFilterLeavesInputUntouched`）；XSS 的防线在输出侧——安全响应头、上传类型白名单、URL scheme 校验、前端文本插值。确需净化的富文本字段在 `internal/httpserver/xss_filter.go` 按路由与字段显式开启：追加 `middleware.WithXSSRouteFieldPolicy("/user/articles", xss.PolicyUGC, "content")` 即该路由（含子路径）的 `content` 按 UGC 策略净化、其余字段与其余路由仍逐字放行；该选项须排在 `WithXSSGlobalPolicy` 之后（顺序反了会把那条路由的所有字段都净化），不要用 `WithXSSGlobalFieldPolicy`（全局策略为不净化时过滤器整件跳过，它不生效）
 - **登出与改密不使已签发的 access 立即失效**：无状态会话（默认）下登出只吊销刷新凭证（阻断续命），改密同此；已签发的 access 在到期前仍可通过各实例的验签——残留窗口上限即 `[app].access_token_ttl`（整数秒，默认 1800 即 30 分钟；改后需重启）加验签宽限（30 秒）。需要「即时失效」的部署改用有状态会话（`[app].session_mode = "stateful"`，登出后所有实例立即可见）或调短该时长（守护测试：`TestLogoutRevokesRefreshButKeepsIssuedAccess`）
 - **HTTP 缓存规则是白名单**：`[server.<port>].cache.rules` 不列 = 不缓存；缺省规则只缓存鉴权之后的受保护路由（命中不跳过鉴权），改规则需重启（守护测试：`TestGuardCacheTailAfterAuth`、`TestGuardChainCacheTailGated`）；公开路由须显式 `scope = "public"`，指向受保护路由的 public 规则不生效并告警（守护测试：`TestHTTPCacheForPublicSkipsProtectedRoutes`）；开放面的维度是已验签的应用，冒用 App-Id 头读不到别家应用的缓存（守护测试：`TestGuardCacheTailRequiresValidSignature`）
+- **远程配置未启用签名校验**：`-conf=https://…` 而 `-conf-pubkey` 未给时启动 WARN `remote config signature verification disabled (no -conf-pubkey)`（守护测试：`TestGetConfigFilenameHTTPPolicy`）——主配置对进程是最高信任输入（数据库 DSN、密钥引用、管理端密码都在其中），此形态下链路完整性不设防：配置中心被攻破或内容在传输中被篡改，进程下个轮询周期即照单全收。生产建议配公钥验签（签发与挂载见 `docs/deployment.md`「远程配置：签名与轮询」）；验签开启后配置与 `.sig` 必须成对发布，只更配置不同步签名则保留旧配置（启动期直接拒绝）
+- **`-conf-allow-http` 放行明文远程配置**：远程配置缺省仅 https，该旗标显式放行 `http://` 并告警 `remote config over plain http`（守护测试：`TestNewRemoteHTTPPolicy`）——明文链路上配置与签名可被整体替换（攻击者连 `.sig` 一起换，验签防不住），且内容对链路观察者可见；仅限链路自认安全（同可用区内网、已另行加密）的场景，跨公网拉配置一律 https + 公钥验签
+- **远程配置签名校验不防回滚**：`-conf-pubkey` 验签防的是「配置中心被攻破或误发布导致的任意内容注入」——私钥不在配置中心，攻破者签不出新内容；但它**不防回放**：攻破者可把配置与 `.sig` 一并回退到任一历史已签名版本——恢复已收紧的 CORS 白名单/数据源连接串、复活已下线的端点。签名只对字节负责，无版本号/时间戳校验，进程侧的拉取验证器（ETag/Last-Modified）是内存态、重启清零——旧版本重新发布即作为「新变更」通过验签落盘生效。缓解：配置中心侧保留发布审计与告警（发现内容回退即人工介入）；密钥轮换与版本标识纳入签名覆盖范围留后续设计
 
 ## 常见陷阱
 
 - **Cache 禁用但代码使用**：DAO/Service 调用 `global.StringCacheManager()` 前未检查错误，导致运行时 panic（守护测试：`TestAccessorsDisabledReturnError`）
 - **stateful 会话需 Redis**：`session_mode=stateful` 而 Redis 未启用时，登录/刷新/验签链返回明确错误（错误码 11011，指引启用 `[data.redis]` 后重启），无内存降级（守护测试：`TestStatefulStoresRedisDisabled`）
 - **模式别名**：`cron`/`job`/`cronjob` 等效；`cmd`/`command` 等效（未守护）
-- **配置文件删除**：`clear_config_file=true` 会删除本地配置文件，Docker 挂载卷时需注意（未守护）
-- **热重载**：watch 配置目录，配置原子整体替换（并发安全）（守护测试：`TestSwapAtomicity`、`TestConcurrentSwapAndRead`、`TestFileServerWatchAfterRemoveRecreate`、`TestFileServerWatchAfterRenameReplace`）；DB/Redis 连接与 `[app.trace]`/`[app.metrics]`（provider 装配期固化）仍需重启生效（未守护）。限流/审计的 `enabled` 开关与 CORS 白名单热更生效（未守护）（审计建表随启动态，**启用审计需重启**（守护测试：`TestMigrateEnabledGate`））；限流**限额**挂载期定值，改动需重启（未守护）
+- **热重载**：watch 加载链给出的监听集合（主配置、覆盖层与 `.env`，含启动时缺席、运行期才创建的），重载为原子整体替换（并发安全）（守护测试：`TestSwapAtomicity`、`TestConcurrentSwapAndRead`、`TestFileServerWatchAfterRemoveRecreate`、`TestFileServerWatchAfterRenameReplace`）；不可热段变更**拒绝整次重载**、保留旧配置——同次落盘的可热段变更也不单独生效；DB/Redis 连接与 `[app.trace]`/`[app.metrics]`（provider 装配期固化）等属此列，改动需重启（守护测试：`TestReloadConfigRejectsUnhotChange`、`TestReloadConfig_MixedChangeRejectsWholeReload`）。限流/审计的 `enabled` 开关与 CORS 白名单热更生效（未守护）（审计建表随启动态，**启用审计需重启**（守护测试：`TestMigrateEnabledGate`））；限流**限额**挂载期定值，改动需重启（未守护）
 - **OTLP 不可达**：`otlp_endpoint` 配了但 collector 连不上——不 crash、不阻塞启动（批量导出异步重试）（守护测试：`TestInitUnreachableEndpointStillSucceeds`）；错误经 otel ErrorHandler 收敛进 slog（`otel error` 行），排障先查 collector 可达性与 endpoint（`host:port`，`http://`/`https://` 前缀自动剥离）
 - **MQ 链路传播口径**：kafka 经消息 header 双向传播（不改消息体）（未守护）；redis/httpsqs 仅对 **JSON 消息**生效——traceparent 等字段内嵌进 JSON payload，注入会向 payload **追加字段**（异构消费方需知晓解析时忽略未知字段）；业务代码向引擎 API 传 ctx 即自动传播（生产注入/消费提取），无需手工传字段（守护测试：`TestTraceMQRedisProducerMessageCarriesTraceparent`、`TestTraceMQRedisProduceSmoke`）
 - **prod 必须配 `cors.origins`**：`[server.user/admin].cors` prod 未配置 = 跨域全拒（fail-secure）——前端跨域调不通先查这条（守护测试：`TestCORSModes`、`TestCORSNonProdAllowsAll`、`TestCORSPassesNoOriginRequests`、`TestOriginMatcher`）（启动时 warn 一条；仅显式的本地/测试环境全放行，未识别取值按生产形态处理，白名单支持热更（未守护），语义见 `docs/configuration.md`「CORS 跨域白名单」）

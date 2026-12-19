@@ -3,6 +3,7 @@ package global
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/gomooth/locker"
 	"github.com/gomooth/xerror"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"server-api/internal/config"
 	"server-api/internal/database"
@@ -177,20 +179,11 @@ func initRedis() error {
 		return xerror.Wrap(err, "redis client connect failed")
 	}
 
-	// 用户端/管理端会话客户端：DB 隔离实现端口间键空间隔离（默认 user=10、admin=11）
-	userSessionDB := config.Current().Server.User.Session.DB
-	if userSessionDB == 0 {
-		userSessionDB = 10
-	}
-	adminSessionDB := config.Current().Server.Admin.Session.DB
-	if adminSessionDB == 0 {
-		adminSessionDB = 11
-	}
-
+	// 用户端/管理端会话客户端：DB 隔离实现端口间键空间隔离（缺省 user=10、admin=11）
 	SessionStoreClient = redis.NewClient(&redis.Options{
 		Addr:     config.Current().Data.Redis.Addr,
 		Password: config.Current().Data.Redis.Password,
-		DB:       userSessionDB,
+		DB:       config.Current().UserSessionRedisDB(),
 	})
 	if redisHook != nil {
 		SessionStoreClient.AddHook(redisHook)
@@ -202,7 +195,7 @@ func initRedis() error {
 	AdminSessionStoreClient = redis.NewClient(&redis.Options{
 		Addr:     config.Current().Data.Redis.Addr,
 		Password: config.Current().Data.Redis.Password,
-		DB:       adminSessionDB,
+		DB:       config.Current().AdminSessionRedisDB(),
 	})
 	if redisHook != nil {
 		AdminSessionStoreClient.AddHook(redisHook)
@@ -342,6 +335,15 @@ func initLocker() error {
 	return nil
 }
 
+// MigrateData 执行启动期迁移（auto_migrate 门控）：先跑具名版本化迁移
+// （forward-only：仅在未应用过时执行一次，经 Migrator 留痕 schema_migrations，
+// 数据库级锁串行化同时启动的进程），再跑无名基线闭包（每次启动都执行的幂等
+// AutoMigrate——同在这把数据库级锁下执行）。
+//
+// 具名迁移在其目标连接上执行：连接名由 Migration.DBConnect 在此求值（执行期，
+// 配置解析之后）；应用记录恒写 platform。目标连接与 platform 不同库、或目标
+// 为 MySQL（DDL 隐式提交）的迁移，其记录与执行不能同事务——Up 在目标库先行
+// 提交，应用记录随后提交（失败语义见 Migrator.Run）。
 func MigrateData() error {
 	// 分布式迁移所有权：各模块/平台 store 经 registry 登记自己的 AutoMigrate
 	if !config.Current().Data.Persistent.Enabled || !config.Current().Data.Persistent.AutoMigrate {
@@ -350,13 +352,127 @@ func MigrateData() error {
 	}
 
 	ctx := context.Background()
-	for _, fn := range registry.Migrations() {
-		if err := fn(ctx); err != nil {
+
+	if versioned := registry.MigrationsVersioned(); len(versioned) > 0 {
+		if err := migrateVersioned(ctx, versioned); err != nil {
+			return xerror.Wrap(err, "migrate failed")
+		}
+	}
+
+	if baselines := registry.Migrations(); len(baselines) > 0 {
+		if err := migrateBaselines(ctx, baselines); err != nil {
 			return xerror.Wrap(err, "migrate failed")
 		}
 	}
 
 	return nil
+}
+
+// baselineLocker 无名基线闭包的互斥执行口——生产实现是 *database.Migrator 的
+// WithLock（与具名迁移同一把咨询锁）；收窄为接口只为测试能注入记录调用的替身。
+type baselineLocker interface {
+	WithLock(ctx context.Context, fn func() error) error
+}
+
+// newBaselineLocker 无名基线闭包加锁执行器的构造点（记录库恒为 platform）；
+// 包级变量是测试注入位。
+var newBaselineLocker = func(recordDB *gorm.DB) baselineLocker {
+	return database.NewMigrator(recordDB, Log)
+}
+
+// migrateBaselines 在迁移咨询锁下按登记顺序执行无名基线闭包：与具名迁移同一
+// 把锁、同一记录库 platform——api 与 worker 同时首启时，后到者等先到者的基线
+// AutoMigrate 做完再进入（否则两个进程可能在同一条 CREATE TABLE 上竞争）。
+// 闭包本体在各模块自己的连接上执行：锁只负责串行化，不给闭包传连接。
+func migrateBaselines(ctx context.Context, baselines []func(ctx context.Context) error) error {
+	recordDB, err := Database().Get("platform")
+	if err != nil {
+		return xerror.Wrap(err, "get record db failed")
+	}
+	return newBaselineLocker(recordDB).WithLock(ctx, func() error {
+		for _, fn := range baselines {
+			if err := fn(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// versionedMigrator 具名迁移的执行口——生产实现是 *database.Migrator；收窄为接口
+// 只为测试能注入记录调用的替身。
+type versionedMigrator interface {
+	Run(ctx context.Context, target *gorm.DB, migrations []registry.Migration) ([]string, error)
+}
+
+// newVersionedMigrator 具名迁移执行器的构造点（记录库恒为 platform）；包级变量
+// 是测试注入位。
+var newVersionedMigrator = func(recordDB *gorm.DB) versionedMigrator {
+	return database.NewMigrator(recordDB, Log)
+}
+
+// migrationGroup 同一目标连接上的一组具名迁移（组内保持登记顺序）。
+type migrationGroup struct {
+	target     *gorm.DB
+	migrations []registry.Migration
+}
+
+// migrateVersioned 按目标连接分组执行具名迁移：连接名由 Migration.DBConnect 在
+// 执行期求值（nil = platform；登记先于配置解析，故登记项只登记函数、不提前
+// 求值），应用记录恒写 platform 连接。全部连接名先于任何迁移执行解析——取不到
+// （配置笔误）即明确报错，不留下部分应用的库。
+//
+// 每个目标连接一轮 Run（PostgreSQL 上即一轮咨询锁加解锁），而不是逐条迁移各
+// 加解锁一轮：组内保持登记顺序，组间按该连接首次出现的顺序执行——不同连接上
+// 的迁移之间不再保证登记顺序（各连接的迁移只操作各自库内的对象）。
+func migrateVersioned(ctx context.Context, migrations []registry.Migration) error {
+	recordDB, err := Database().Get("platform")
+	if err != nil {
+		return xerror.Wrap(err, "get record db failed")
+	}
+
+	groups, err := resolveMigrationGroups(migrations)
+	if err != nil {
+		return err
+	}
+
+	migrator := newVersionedMigrator(recordDB)
+	for _, group := range groups {
+		if _, err := migrator.Run(ctx, group.target, group.migrations); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// resolveMigrationGroups 解析各迁移的目标连接（全部解析成功后才返回——任一
+// 连接取不到即报错）并按目标连接（连接句柄）分组：组间按连接首次出现的顺序，
+// 组内保持登记顺序。
+func resolveMigrationGroups(migrations []registry.Migration) ([]migrationGroup, error) {
+	targets := make([]*gorm.DB, len(migrations))
+	for i, mig := range migrations {
+		name := "platform"
+		if mig.DBConnect != nil {
+			name = mig.DBConnect()
+		}
+		target, err := Database().Get(name)
+		if err != nil {
+			return nil, fmt.Errorf("migration %s db connect %q unavailable: %w", mig.Name, name, err)
+		}
+		targets[i] = target
+	}
+
+	var groups []migrationGroup
+	byTarget := make(map[*gorm.DB]int)
+	for i, mig := range migrations {
+		if at, ok := byTarget[targets[i]]; ok {
+			groups[at].migrations = append(groups[at].migrations, mig)
+			continue
+		}
+		byTarget[targets[i]] = len(groups)
+		groups = append(groups, migrationGroup{target: targets[i], migrations: []registry.Migration{mig}})
+	}
+	return groups, nil
 }
 
 func isSQLiteDriver(driver string) bool {

@@ -2,12 +2,14 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // registry 为进程级状态：各测试使用独立端口/名称，互不串扰。
@@ -391,4 +393,45 @@ func TestSelfServiceRoutesRegisterAndReset(t *testing.T) {
 	assert.Equal(t, "DELETE", SelfServiceRoutes(PortAdmin)[0].Method, "返回副本不回写")
 	ResetForTest()
 	assert.Empty(t, SelfServiceRoutes(PortAdmin), "复位后清空")
+}
+
+// TestRegisterMigrationVersioned 具名版本化迁移登记位：空名/缺 Up 报错不
+// 登记、重名报 ErrDuplicateMigration 哨兵（errors.Is 可判）、返回副本改动
+// 不回写注册表。
+func TestRegisterMigrationVersioned(t *testing.T) {
+	t.Cleanup(ResetForTest)
+	up := func(context.Context, *gorm.DB) error { return nil }
+
+	require.NoError(t, RegisterMigrationVersioned(Migration{Name: "0001_a_baseline", Up: up, Checksum: "0.5.6"}))
+	require.Error(t, RegisterMigrationVersioned(Migration{Name: "", Up: up}), "空名应报错")
+	require.Error(t, RegisterMigrationVersioned(Migration{Name: "0002_a_x"}), "缺 Up 应报错")
+	err := RegisterMigrationVersioned(Migration{Name: "0001_a_baseline", Up: up})
+	require.True(t, errors.Is(err, ErrDuplicateMigration), "重名应为 ErrDuplicateMigration: %v", err)
+
+	got := MigrationsVersioned()
+	require.Len(t, got, 1, "报错项不登记")
+	require.Equal(t, "0001_a_baseline", got[0].Name)
+	require.Equal(t, "0.5.6", got[0].Checksum)
+	got[0].Name = "mutated"
+	require.Equal(t, "0001_a_baseline", MigrationsVersioned()[0].Name, "返回副本")
+}
+
+// TestResetForTestClearsVersionedMigrations 复位连带清具名迁移登记表
+// （复跑 -count=2 不累积）。
+func TestResetForTestClearsVersionedMigrations(t *testing.T) {
+	RegisterMigrationVersioned(Migration{Name: "0001_a_baseline", Up: func(context.Context, *gorm.DB) error { return nil }})
+	ResetForTest()
+	require.Empty(t, MigrationsVersioned())
+}
+
+// TestMigrationsReturnsCopy Migrations 返回副本：外部改动不得波及登记表
+// （与 MigrationsVersioned 同一口径）。
+func TestMigrationsReturnsCopy(t *testing.T) {
+	t.Cleanup(ResetForTest)
+	RegisterMigration(func(context.Context) error { return nil })
+	got := Migrations()
+	require.Len(t, got, 1)
+	got[0] = nil
+	rest := Migrations()
+	require.NotNil(t, rest[0], "登记表不应被外部改动波及")
 }

@@ -2,8 +2,13 @@ package testhelper
 
 import (
 	"database/sql"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 func TestDeriveMySQLDSN(t *testing.T) {
@@ -152,4 +157,43 @@ func TestPostgreSQLDriverRegistered(t *testing.T) {
 		}
 	}
 	t.Fatal("database/sql 未注册 pgx 驱动：PostgreSQL 管理连接依赖它")
+}
+
+// TestIsolateSQLiteDSNReentryKeepsDerivedFile 每轮 setup 重解析配置的形态：
+// 首次派生清理同名残留；第二次隔离（入参回到原始 DSN）不得删除本进程已派生的文件。
+func TestIsolateSQLiteDSNReentryKeepsDerivedFile(t *testing.T) {
+	isolatedSQLiteDSNs = nil
+	dir := t.TempDir()
+	base := dir + "/base.db"
+	pid := os.Getpid()
+	derived := deriveSQLiteDSN(base, pid)
+
+	require.NoError(t, os.WriteFile(derived, []byte("stale"), 0o644)) // 上轮异常残留
+	require.Equal(t, derived, isolateSQLiteDSN(base, pid))
+	_, err := os.Stat(derived)
+	require.True(t, os.IsNotExist(err), "首次派生应清理同名残留") // 本轮建库（模拟上一轮 setup 已打开派生库）
+	db, err := gorm.Open(sqlite.Open(derived), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB() // gorm.DB 无 Close，关底层 *sql.DB（同款语义）
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.Exec("CREATE TABLE t (id INTEGER)").Error)
+	require.NoError(t, db.Exec("INSERT INTO t VALUES (1)").Error)
+
+	require.Equal(t, derived, isolateSQLiteDSN(base, pid)) // 入参复位为原始 DSN 再隔离
+	_, err = os.Stat(derived)
+	require.NoError(t, err, "重入不得删除在用派生文件")
+	require.NoError(t, db.Exec("INSERT INTO t VALUES (2)").Error, "仍可写，非 SQLITE_READONLY")
+
+	cleanupIsolation()
+	_, err = os.Stat(derived)
+	require.True(t, os.IsNotExist(err), "cleanup 删除本进程派生文件")
+	require.Empty(t, isolatedSQLiteDSNs)
+}
+
+// TestIsolateSQLiteDSNMemoryNotTracked 内存库不入集合、不触文件系统。
+func TestIsolateSQLiteDSNMemoryNotTracked(t *testing.T) {
+	isolatedSQLiteDSNs = nil
+	require.Equal(t, "file::memory:?cache=shared", isolateSQLiteDSN("file::memory:?cache=shared", 1))
+	require.Empty(t, isolatedSQLiteDSNs)
 }

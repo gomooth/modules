@@ -35,6 +35,8 @@ EXPOSE 8000 8001 8002
 
 ENV CONF="config/config.toml"
 ENV MODE="all"
+# 环境标识（启动期输入）：镜像缺省按生产形态起；本地调试 -e ENV=local 覆盖
+ENV ENV="prod"
 
 COPY --from=builder /src/bin /app
 WORKDIR /app
@@ -47,4 +49,4 @@ RUN set -eux \
 
 USER 65530
 
-CMD ["sh", "-c", "exec ./main -conf ${CONF} -mode ${MODE}"]
+CMD ["sh", "-c", "exec ./main -conf ${CONF} -mode ${MODE} -env=${ENV}"]

@@ -11,10 +11,6 @@ import (
 	"server-api/internal/global"
 )
 
-// defaultMaxBodyBytes 请求体上限缺省值 10MiB：[server].max_body_bytes 未配置
-// 或 <=0 时取此值。
-const defaultMaxBodyBytes int64 = 10 << 20
-
 // BodyLimit 请求体上限中间件（协议级，三端口共用）。没有它端口对请求体
 // 不设上限：下游读请求体的内存开销随请求体线性增长（如开放面验签整份读入
 // 内存），超大请求即可打满内存。上限取 [server].max_body_bytes，每次请求
@@ -33,10 +29,7 @@ const defaultMaxBodyBytes int64 = 10 << 20
 // 被拒请求的请求体不再被任何下游读取。
 func BodyLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		limit := global.Config().Server.MaxBodyBytes
-		if limit <= 0 {
-			limit = defaultMaxBodyBytes
-		}
+		limit := global.Config().MaxBodyBytesOrDefault()
 
 		// 无请求体直接放行。Body 可能为 nil（程序内构造的请求），读取会 panic；
 		// 真实服务端请求无体时为 http.NoBody

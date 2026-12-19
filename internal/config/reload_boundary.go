@@ -25,9 +25,12 @@ var unhotReloadable = []struct {
 	// app.log 整段：级别在 logger 构造期烤进 handler（InitLogger 仅启动期
 	// 调用，重载无人重建）——热改级别不生效且无告警曾是排障盲区
 	{"app.log", func(a, b *ProjectConfig) bool { return reflect.DeepEqual(a.App.Log, b.App.Log) }},
-	{"app.clear_example_file", func(a, b *ProjectConfig) bool { return a.App.ClearExampleFile == b.App.ClearExampleFile }},
-	{"app.clear_config_file", func(a, b *ProjectConfig) bool { return a.App.ClearConfigFile == b.App.ClearConfigFile }},
 	{"app.watch_config_enabled", func(a, b *ProjectConfig) bool { return a.App.WatchConfigEnabled == b.App.WatchConfigEnabled }},
+	// 远程配置轮询间隔轮询器启动期读，改后需重启（DeepEqual 比较指向值：
+	// 两次 Load 的指针必不同，指针身份比会同值误报——先例同 job.timeout）
+	{"app.config_poll_interval", func(a, b *ProjectConfig) bool {
+		return reflect.DeepEqual(a.App.ConfigPollInterval, b.App.ConfigPollInterval)
+	}},
 	{"app.pprof_enabled", func(a, b *ProjectConfig) bool { return a.App.PProfEnabled == b.App.PProfEnabled }},
 	{"app.pprof_addr", func(a, b *ProjectConfig) bool { return a.App.PProfAddr == b.App.PProfAddr }},
 	{"app.admin", func(a, b *ProjectConfig) bool { return reflect.DeepEqual(a.App.Admin, b.App.Admin) }},
@@ -84,6 +87,9 @@ var unhotReloadable = []struct {
 	{"producer.rabbitmq", func(a, b *ProjectConfig) bool { return reflect.DeepEqual(a.Producer.RabbitMQ, b.Producer.RabbitMQ) }},
 	// 超时在 crontab 启动期读入任务包装链，重载无人重建包装链
 	{"job.timeout", func(a, b *ProjectConfig) bool { return reflect.DeepEqual(a.Job.Timeout, b.Job.Timeout) }},
+	// 模块私有配置整段——声明结构体与 Extras 一并——首版整段不可热，
+	// 模块按构造期快照消费
+	{"modules", func(a, b *ProjectConfig) bool { return reflect.DeepEqual(a.Modules, b.Modules) }},
 }
 
 // DiffUnhotReloadable 返回 old→new 间发生变化的不可热重载字段路径列表

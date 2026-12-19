@@ -13,10 +13,10 @@ import (
 )
 
 type PaginateRequest struct {
-	httmodel.SearchRequest
+	httmodel.SearchRequest `tstype:"-,extends"`
 
-	Account string `form:"account"`
-	Keyword string `form:"keyword"` // 账号/昵称/邮箱 三列模糊
+	Account string `form:"account" json:"account"`
+	Keyword string `form:"keyword" json:"keyword"` // 账号/昵称/邮箱 三列模糊
 }
 
 type CreateRequest struct {
@@ -25,7 +25,7 @@ type CreateRequest struct {
 	AvatarURL string  `json:"avatarUrl"`
 	Email     string  `json:"email"`
 	Password  string  `json:"password"`
-	Genres    []uint8 `json:"genres"`
+	Genres    []uint8 `json:"genres" tstype:"number[]"` // []uint8 被 tygo 特判为字节串，显式覆写与实体 []int8 同型
 }
 
 func (in *CreateRequest) Validate() error {
@@ -57,7 +57,7 @@ type ModifyRequest struct {
 	AvatarURL string  `json:"avatarUrl"`
 	Email     *string `json:"email"` // nil=不改、""=清空、非空=覆盖
 	Password  string  `json:"password"`
-	Genres    []uint8 `json:"genres"`
+	Genres    []uint8 `json:"genres" tstype:"number[]"` // []uint8 被 tygo 特判为字节串，显式覆写与实体 []int8 同型
 	State     int8    `json:"state"`
 }
 

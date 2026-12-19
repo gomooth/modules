@@ -141,23 +141,12 @@ func TestBodyLimitFallsBackToDefaultWhenUnset(t *testing.T) {
 	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/x", bytes.NewReader(make([]byte, defaultMaxBodyBytes))))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/x", bytes.NewReader(make([]byte, config.DefaultMaxBodyBytes))))
 	assert.Equal(t, http.StatusOK, w.Code, "恰为缺省上限的请求体应放行")
 
 	w = httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/x", bytes.NewReader(make([]byte, defaultMaxBodyBytes+1))))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/x", bytes.NewReader(make([]byte, config.DefaultMaxBodyBytes+1))))
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "超出缺省上限 1 字节应 413")
-}
-
-// 负值与 0 同样回落缺省上限（负值若被当成上限，任何带体请求都会超限）。
-func TestBodyLimitNegativeLimitFallsBackToDefault(t *testing.T) {
-	setBodyLimit(t, -1)
-	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
-
-	req := httptest.NewRequest(http.MethodPost, "/x", bytes.NewReader([]byte("abc")))
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusOK, w.Code, "负值配置应回落缺省上限")
 }
 
 // 读取中途出错（如连接中断）：400，处理器不被调用。

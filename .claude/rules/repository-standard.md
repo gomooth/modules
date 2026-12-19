@@ -34,7 +34,7 @@ modules/<模块>/internal/
 
 ## 迁移所有权（分布式）
 
-表的所有者（模块/平台 store）经 `registry.RegisterMigration` 自登记 AutoMigrate——模型即 DDL 权威，无迁移侧副本；统一走 `database.AutoMigrateWithComment`（禁外键、索引自动命名、sqlite 可移植 tag，见上文「数据库设计约定」）。
+表的所有者（模块/平台 store）经 `registry.RegisterMigration` 自登记 AutoMigrate——模型即 DDL 权威，无迁移侧副本；统一走 `database.AutoMigrateWithComment`（禁外键、索引自动命名、sqlite 可移植 tag，见上文「数据库设计约定」）。两轨并存——具名版本化迁移的登记、命名与所有权见 [versioned-migrations.md](versioned-migrations.md)。
 
 ## model — 实体模型
 

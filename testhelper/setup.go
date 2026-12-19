@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gomooth/xerror"
+
 	"server-api/internal/config"
 	"server-api/internal/global"
 	"server-api/internal/secrets"
@@ -40,7 +42,9 @@ type SetupOptions struct {
 	// LogLevel 测试日志级别，默认 "debug"
 	LogLevel string
 
-	// Env 测试环境，默认 "test"
+	// Env 测试环境标识（缺省 "test"）：解析配置前作为启动期环境标识传入
+	// （旗标级），决定 config.<env>.toml 覆盖层的发现档位并写入最终配置的
+	// [app].env；留空则跟随配置文件的 [app].env 推导（同真实进程的未提供形态）
 	Env string
 }
 
@@ -105,42 +109,60 @@ func SetupTestWithOptions(opts SetupOptions) error {
 		}
 	}
 
-	// 2. 解析配置
-	if _, err := global.ParseConfig(configPath); err != nil {
+	// 2. 加载配置：测试环境标识在解析前作为启动期环境标识传入（旗标级），
+	// config.<env>.toml 覆盖层随测试档位被发现；最终配置的 [app].env 即该值。
+	// 禁用 .env：主文件同目录的 .env 是开发者本机的起步文件，不得泄进测试
+	// （变量取值与 <前缀>_APP_ENV 的档位翻转都不例外）——测试只认显式给定的输入
+	if _, err := global.LoadConfig([]string{configPath}, config.LoadOptions{
+		StartupEnv:    config.ResolveStartupEnv(opts.Env, "", ""),
+		DisableDotenv: true,
+	}); err != nil {
 		return err
 	}
 
 	// 2.1 凭证加密密钥（与启动期同款：bootstrap.initialize 在解析配置后注入）：
-	// 配置了 [app].encryption_key 时，测试进程默认即「已配置」——用例不必各自注入；
-	// 依赖「未配置」的用例用 secrets.ResetForTest() 显式复位。密钥为空时不调用
-	// （留空 = 不启用，同生产语义；也不清除用例此前自行注入的密钥态）。
-	if key := global.Config().App.EncryptionKey; key != "" {
-		if err := secrets.Init(key); err != nil {
-			return err
-		}
+	// 配置了 [app].encryption_key 时直接使用；未配置时注入测试缺省密钥——测试
+	// 进程按「已配置」启动（与入库配置带测试密钥时的行为一致），凭证相关功能
+	// 在测试里开箱可用。依赖「未配置」的用例用 secrets.ResetForTest() 显式复位。
+	key := global.Config().App.EncryptionKey
+	if key == "" {
+		key = testEncryptionKey
+		global.Config().App.EncryptionKey = key
+	}
+	if err := secrets.Init(key); err != nil {
+		return err
 	}
 
-	// 3. 覆盖环境设置（如果指定）
-	if opts.Env != "" {
-		global.Config().App.Env = opts.Env
+	// JWT 签发密钥同理：配置未给 [app].secret 时注入测试缺省值——登录签发
+	// 链需要非空密钥，零配置形态（CI 锚定样例配置、密钥键为变量引用且无
+	// 环境来源时展开为空）下补位；已配置（开发者本地 config.toml）保持原值。
+	cfg := global.Config()
+	if cfg.App.Secret == "" {
+		cfg.App.Secret = testJWTSecret
 	}
 
-	// 4. 设置测试日志级别
+	// 2.5 基础设施差异程序化置位（配置已载入、数据库未初始化）：启用档位随
+	// SetupOptions 选项写入，Redis 地址与 PostgreSQL 连接随环境变量改写。
+	if err := applyInfraOverrides(opts); err != nil {
+		return err
+	}
+
+	// 3. 设置测试日志级别
 	if opts.LogLevel != "" {
 		global.Config().App.Log.Level = opts.LogLevel
 	}
 
-	// 5. 修复配置中的相对路径，使其相对于项目根目录
+	// 4. 修复配置中的相对路径，使其相对于项目根目录
 	if err := fixRelativePaths(); err != nil {
 		return err
 	}
 
-	// 6. 初始化日志，使用固定的 "test" 作为日志目录
+	// 5. 初始化日志，使用固定的 "test" 作为日志目录
 	if err := global.InitLogger("test"); err != nil {
 		return err
 	}
 
-	// 7. 初始化数据库（如果请求）。连接名齐备即幂等跳过：进程内已初始化
+	// 6. 初始化数据库（如果请求）。连接名齐备即幂等跳过：进程内已初始化
 	// （TestMain 一档 + 用例级再调、或 -count 复跑迭代）时配置的连接
 	// 已全部在注册表；真重名装配错误只在首装（表未齐）时发生、照常报错
 	// ——区分「已初始化幂等」与「配置重名」，不吞真实装配错误
@@ -157,6 +179,67 @@ func SetupTestWithOptions(opts SetupOptions) error {
 
 	return nil
 }
+
+// applyInfraOverrides 把基础设施差异程序化置位进已载入的内存态配置（配置
+// 载入之后、数据库初始化之前调用）：启用档位随 SetupOptions 选项写入，
+// Redis 地址与 PostgreSQL 连接随环境变量改写——测试进程不再依赖入库配置
+// 文件预先写好这些差异。全部输入缺席时不做任何改写。
+func applyInfraOverrides(opts SetupOptions) error {
+	// -short 单测档不做置位：轻档 setup 在该档照常执行，基础设施差异改写
+	// 只属于需要真实设施的完整档
+	if testing.Short() {
+		return nil
+	}
+	cfg := global.Config()
+
+	if opts.WithRedis {
+		cfg.Data.Redis.Enabled = true
+	}
+	if opts.WithCache {
+		cfg.Data.Cache.Enabled = true
+	}
+	if opts.WithLocker {
+		cfg.Data.Locker.Enabled = true
+	}
+
+	if addr := strings.TrimSpace(os.Getenv("TEST_REDIS_ADDR")); addr != "" {
+		cfg.Data.Redis.Addr = addr
+		cfg.Data.Cache.Redis.Addr = addr
+		cfg.Data.Locker.Redis.Addr = addr
+		cfg.Consumer.Redis.Addr = addr
+		cfg.Producer.Redis.Addr = addr
+	}
+
+	if dsn := strings.TrimSpace(os.Getenv("PG_TEST_DSN")); dsn != "" {
+		found := false
+		for i := range cfg.Data.Persistent.Connects {
+			conn := &cfg.Data.Persistent.Connects[i]
+			if conn.Name == "platform" {
+				conn.Driver = "postgres"
+				conn.Dsn = dsn
+				found = true
+				break
+			}
+		}
+		if !found {
+			return xerror.New("PG_TEST_DSN 已设置但配置里没有名为 platform 的数据库连接——PostgreSQL 档无法切换")
+		}
+	}
+
+	return nil
+}
+
+// testEncryptionKey 测试进程的缺省凭证加密密钥（32 字节随机数的 base64）：
+// 配置未提供 [app].encryption_key 时由 SetupTestWithOptions 注入 secrets 并
+// 写回配置——测试进程按「已配置」启动（与入库配置带测试密钥时的行为一致）。
+// 依赖「未配置」语义的用例用 secrets.ResetForTest() 显式复位。
+const testEncryptionKey = "l6dW/tB1sZt9mMQHZOelX9FyxqMJwG82s2aFKUkdIjU="
+
+// testJWTSecret 测试进程的缺省 JWT 签发密钥：配置未给 [app].secret 时注入。
+// 样例配置的密钥键为变量引用形态，CI 无环境来源时展开为空，而登录签发链
+// 需要非空密钥。取值固定公开（测试基建值、非生产秘密），与样例出厂密钥
+// （config.DefaultExampleSecret）不同值。
+const testJWTSecret = "ci-test-secret-not-for-production"
 
 // ConfigPathOrExample 返回可用的测试配置路径：优先本地 config.toml
 // （git-ignored 开发者态），fresh clone（尚无 config.toml）锚定 example

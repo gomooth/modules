@@ -309,14 +309,14 @@ func TestRulesScenarioBudget(t *testing.T) {
 	}{
 		// 红线=当前实测值（wc 口径；log-standard.md 精简后 2026-12-05 重校）
 		{"floor-modules", []string{"modules/account/facade.go"}, 122},
-		{"service", []string{"modules/account/internal/service/user/auth/service.go"}, 241},
+		{"service", []string{"modules/account/internal/service/user/auth/service.go"}, 257}, // 加入 tygo.md 后 2026-12-18 重校
 		{"userapi", []string{"modules/account/userapi/auth/controller.go"}, 304},
 		{"adminapi", []string{"modules/account/adminapi/file/controller.go"}, 304},
 		{"openapi-face", []string{"modules/account/openapi/signatures/controller.go"}, 222},
 		{"module-middleware", []string{"modules/account/internal/middleware/login_rate_limit.go"}, 143},
 		{"module-middleware-openapi", []string{"modules/account/internal/middleware/openapi/auth.go"}, 163},
 		{"httpserver", []string{"internal/httpserver/mount.go"}, 79},
-		{"registry", []string{"internal/registry/registry.go"}, 79},
+		{"registry", []string{"internal/registry/registry.go"}, 112}, // 加入 versioned-migrations.md 后 2026-12-18 重校
 		{"openapiport-mw", []string{"internal/server/openapiport/middleware.go"}, 99},
 		{"dao", []string{"modules/account/internal/dao/user.go"}, 322},
 		{"model", []string{"modules/account/internal/model/user.go"}, 322},
@@ -324,7 +324,7 @@ func TestRulesScenarioBudget(t *testing.T) {
 		{"module-go", []string{"modules/example/module.go"}, 281},
 		{"core", []string{"modules/example/internal/core/producer.go"}, 281},
 		{"consumer", []string{"modules/example/consumer/test.go"}, 225},
-		{"ecode-module", []string{"modules/account/internal/ecode/ecode.go"}, 268},
+		{"ecode-module", []string{"modules/account/internal/ecode/ecode.go"}, 284}, // 加入 tygo.md 后 2026-12-18 重校
 		{"langs-module", []string{"modules/account/langs/zh-CN.json"}, 149},
 		{"ecode-shared", []string{"shared/ecode/error_code.go"}, 149},
 		{"langs-shared", []string{"shared/lang/langs/zh-CN.json"}, 149},

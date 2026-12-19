@@ -28,9 +28,6 @@ const (
 )
 
 const (
-	// DefaultAccessTokenTTLSeconds 无状态 access 令牌默认寿命（整数秒，30 分钟）。
-	DefaultAccessTokenTTLSeconds = 30 * 60
-
 	SessionIdleTTL     = 2 * time.Hour
 	SessionAbsoluteTTL = 7 * 24 * time.Hour
 )
@@ -70,15 +67,11 @@ func ResetSessionModeForTest() {
 }
 
 // AccessTokenTTL 无状态 access 令牌寿命（[app].access_token_ttl 配置，整数秒，
-// 未配置或 <=0 取 DefaultAccessTokenTTLSeconds 即 30 分钟；改后需重启）：
+// 未配置（0）取集中缺省 30 分钟；改后需重启）：
 // **启动期首次调用即定形**（sync.Once 缓存）——热重载改键不改变签发时长。
 func AccessTokenTTL() time.Duration {
 	accessTokenTTLOnce.Do(func() {
-		secs := global.Config().App.AccessTokenTTL
-		if secs <= 0 {
-			secs = DefaultAccessTokenTTLSeconds
-		}
-		accessTokenTTLVal = time.Duration(secs) * time.Second
+		accessTokenTTLVal = global.Config().AccessTokenTTLOrDefault()
 	})
 	return accessTokenTTLVal
 }

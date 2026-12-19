@@ -28,9 +28,9 @@ type DomainAuditLog struct {
 	// Before/After 对象前后状态快照（JSON 原文）。快照大小不可预估，列为不限长的
 	// text：显式声明 type 而非只去掉 size——连接层给 MySQL 设了 DefaultStringSize，
 	// 不带 size 的 string 会落成 varchar(256)；定长列会让超限的审计行整条写不进去
-	Before    string `gorm:"type:text"`
-	After     string `gorm:"type:text"`
-	CreatedAt time.Time
+	Before    string    `gorm:"type:text"`
+	After     string    `gorm:"type:text"`
+	CreatedAt time.Time `gorm:"index"` // 时间范围检索走索引
 	UpdatedAt time.Time
 	DeletedAt gorm.DeletedAt `gorm:"index"`
 }

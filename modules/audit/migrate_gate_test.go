@@ -2,13 +2,13 @@ package audit
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/config"
+	"server-api/internal/database"
 	"server-api/internal/global"
 	"server-api/modules/audit/internal/dao"
 	"server-api/testhelper"
@@ -16,9 +16,12 @@ import (
 
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
 
-// TestMigrateEnabledGate 迁移门控（enabled 缺省关、显式开）：判别面取连接
-// 求值顺序——门控先于取连接（enabled=false 时对不存在连接名也静默 nil；
-// enabled=true 才到达取连接，ghost 连接名报错点名）。
+// TestMigrateEnabledGate 迁移门控（enabled 缺省关、显式开）：Up 的门控先于
+// 连接使用——关闭态返回跳过哨兵（db 传 nil 也到不了使用处，不存在连接名同理，
+// 不触连接）；开启态三个 Up 对真实连接幂等执行、基线表落库。目标连接取不到
+// （配置笔误）的守护在 internal/global 的
+// TestMigrateDataResolvesAllConnectsBeforeRunning（连接解析是 MigrateData 的
+// 职责，Up 不再自取连接）。
 func TestMigrateEnabledGate(t *testing.T) {
 	cfg := config.Current()
 	if cfg.Modules == nil { // 测试配置无 [modules] 段：nil map 直写 panic
@@ -41,20 +44,16 @@ func TestMigrateEnabledGate(t *testing.T) {
 
 	ctx := context.Background()
 
-	// 缺省关：ghost 连接名也静默通过（门控短路先于取连接）
-	setAudit(false, "audit-ghost-conn")
-	assert.NoError(t, migrate(ctx))
+	// 关闭：门控短路先于连接使用——返回跳过哨兵
+	setAudit(false, "")
+	assert.ErrorIs(t, migrateBaseline(ctx, nil), database.ErrMigrationSkipped)
 
-	// 显式开：到达取连接，ghost 连接名报错点名（证明门放行）
-	setAudit(true, "audit-ghost-conn")
-	err := migrate(ctx)
-	require.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "get db failed"), "应报取连接失败: %v", err)
-
-	// 显式开 + 真实连接：建表幂等成功
+	// 开启：三个 Up 对真实连接幂等执行，基线表落库
 	setAudit(true, "")
-	assert.NoError(t, migrate(ctx))
 	db, err := global.Database().Get(dao.DBName())
 	require.NoError(t, err)
+	require.NoError(t, migrateBaseline(ctx, db))
+	require.NoError(t, migrateDomainLogs(ctx, db))
+	require.NoError(t, migrateDomainLogsCreatedAtIndex(ctx, db))
 	assert.True(t, db.Migrator().HasTable("audit_logs"), "audit_logs 表应存在")
 }

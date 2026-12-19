@@ -5,7 +5,7 @@ import (
 )
 
 type Entity struct {
-	httmodel.ResponseModel
+	httmodel.ResponseModel `tstype:"-,extends"`
 
 	CheckedGenre  uint8  `json:"checkedGenre"`
 	Account       string `json:"account"`

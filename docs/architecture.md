@@ -24,7 +24,7 @@
 │   │   │   └── helper/ middleware/（openapi/：面专属件——签名/鉴权；HTTP 缓存件：受保护路由挂守卫链尾、公开路由经 registry 面级件挂载）
 │   │   ├── facade.go        # IFacade 接口 + var Facade 单例 + 私有实现（跨模块唯一契约）
 │   │   ├── seed.go          # 管理员种子（经 registry.BootHook 挂载）
-│   │   ├── migrate.go       # 模块迁移闭包（RegisterMigration 登记，模型即 DDL 权威）
+│   │   ├── migrate.go       # 模块迁移登记（基线闭包 RegisterMigration / 具名 RegisterMigrationVersioned）
 │   │   └── module.go       # (m *module) Register()：三面路由 + 迁移/启动钩子；Release() 配对释放；var Module 出口
 │   ├── audit/               # 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载；consumer/ 领域审计事件落库，topic 契约在 shared/events）
 │   ├── system/              # 系统域（开放能力族：openapi times / adminapi versions；无表纯查询，无码零词条）
@@ -33,7 +33,7 @@
 ├── internal/                # 平台层（零模块 import，archtest 守护强制）
 │   ├── bootstrap/           # 装配：initialize → 迁移 → BootHooks → Manager Run → global.Release
 │   ├── config/              # TOML 解析 + atomic 热重载（Swap/Current）
-│   ├── database/            # RWMutex 连接注册表 + 统一迁移入口（AutoMigrateWithComment）
+│   ├── database/            # RWMutex 连接注册表 + 统一迁移入口（AutoMigrateWithComment）+ 具名迁移执行器 Migrator
 │   ├── httpserver/          # 端口共用：Setup 中间件链 / Runner 生命周期壳 / 错误上报
 │   ├── logger/ registry/ mqhelper/ secrets/ archtest/
 │   ├── store/               # 平台持久化 store 子树（gorm 不出平台层）
@@ -162,7 +162,7 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Register 登记面/任务/命令/消费者/钩子/迁移 + Release 挂链
   → bootstrap.Boot(cnf)
     → initialize：ParseConfig → InitLogger → 配置告警输出（进应用日志）→ InitDataBase（DB→Locker→Redis→Cache）
-    → registerPlatformMigrations（平台 store 表）→ MigrateData（registry.Migrations 统一执行）
+    → registerPlatformMigrations（平台 store 表）→ MigrateData（具名迁移 Migrator → 基线闭包于锁下）
     → registry.BootHooks()（管理员种子等）
     → app.Manager 注册运行器（-mode 决定：all=user+admin+openapi+cron+consumer）
     → apps.Run(ctx)（信号 → 逆序 Shutdown）
@@ -176,6 +176,9 @@ cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Re
 `modules/<m>/migrate.go` 经 `registry.RegisterMigration` 登记（操作模型即 DDL
 权威，无迁移侧副本）；平台 store（failedstore/langstore）由 bootstrap 统一
 登记。`global.MigrateData` 在 `auto_migrate` 门控下按注册顺序统一执行。
+两轨并存——一次性 DDL / 数据回填 / 门控建表另走具名版本化迁移
+（`registry.RegisterMigrationVersioned`，先于基线闭包执行），机制见
+`docs/deployment.md`「版本化迁移」。
 迁移经 `database.AutoMigrateWithComment` 走统一入口：MySQL 表注释与时间列补丁、
 PostgreSQL 表注释 + `updated_at` 触发器 + 自增序列对齐、sqlite 跳注释与补丁、
 **禁建外键**（has-many 关联不落 FK 约束，仅存 id 软引用）、

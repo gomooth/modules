@@ -2,4 +2,3 @@
 !.gitignore
 !config
 !config/*.example.*
-!config/config.ci.toml

@@ -78,3 +78,30 @@ func TestInitDBInjectsGormPluginWhenDbSpan(t *testing.T) {
 		})
 	}
 }
+
+// TestSessionRedisDBDefaults 会话 Redis DB 缺省守护：initRedis 装配用户端/
+// 管理端会话客户端所读的两个取值方法，[server.<port>.session].db 未配置（0）
+// 时取缺省 10/11（键空间按端口隔离——同一用户两端登录互不顶号），显式
+// 配置原值透传。
+func TestSessionRedisDBDefaults(t *testing.T) {
+	if err := testhelper.SetupTest(); err != nil {
+		t.Fatalf("SetupTest 失败: %v", err)
+	}
+
+	c := config.Current()
+	savedUser, savedAdmin := c.Server.User.Session.DB, c.Server.Admin.Session.DB
+	t.Cleanup(func() {
+		c.Server.User.Session.DB = savedUser
+		c.Server.Admin.Session.DB = savedAdmin
+	})
+
+	c.Server.User.Session.DB = 0
+	c.Server.Admin.Session.DB = 0
+	assert.Equal(t, 10, c.UserSessionRedisDB(), "user 会话 DB 未配置应取缺省 10")
+	assert.Equal(t, 11, c.AdminSessionRedisDB(), "admin 会话 DB 未配置应取缺省 11")
+
+	c.Server.User.Session.DB = 5
+	c.Server.Admin.Session.DB = 6
+	assert.Equal(t, 5, c.UserSessionRedisDB(), "显式配置原值透传")
+	assert.Equal(t, 6, c.AdminSessionRedisDB(), "显式配置原值透传")
+}

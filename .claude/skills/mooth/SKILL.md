@@ -1,6 +1,6 @@
 ---
 name: mooth
-description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd，--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错。
+description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd、具名版本化迁移（add-migration，序号自动续），--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、加迁移、版本化迁移、具名迁移、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错。
 ---
 
 # mooth 脚手架使用
@@ -34,6 +34,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 | 模块加生产发送函数（topic 级） | `mooth add-producer <m> --topic <topic> [--engine kafka]` |
 | 模块加定时任务 | `mooth add-job <m> --name <m>.<action> --spec "<cron>"` |
 | 模块加一次性命令 | `mooth add-cmd <m> --name <m>:<action>` |
+| 模块加具名版本化迁移 | `mooth add-migration <m> --name <说明> [--model <Struct>]` |
 | 面内加业务域（增删改查 API） | `mooth gen-api -c user -m <m> -d <d> -e all` |
 | 有表结构 SQL，要 model/dao/filter/attr/cache | `mooth gen-repo -m <m> -d platform -s <f> -t <t>` |
 | 复合任务（有表结构要 API） | **先 `gen-repo` 后 `gen-api`**（数据先行——service 实现时 model/dao 已在位） |
@@ -66,8 +67,8 @@ mooth gen-api -c user -m order -d product -e all
 ```
 
 **命令必须传全参数**：mooth 缺参数会进 huh 交互式询问，AI 会挂死。
-含四追加命令：add-consumer（`--topic` 必填）、add-producer（`--topic` 必填）、
-add-job（`--name` + `--spec` 必填）、add-cmd（`--name` 必填）。
+含五追加命令：add-consumer（`--topic` 必填）、add-producer（`--topic` 必填）、
+add-job（`--name` + `--spec` 必填）、add-cmd（`--name` 必填）、add-migration（`--name` 必填）。
 例外：`remove-module` 缺名直接报用法错误不进交互；`regen-manifest` 无必填参数。
 
 ## 生成后收尾（零手工）
@@ -79,8 +80,10 @@ gen-api / gen-repo 的产物格式化（gofmt 落盘，语法破坏报错不落�
 （fail-secure：面壳自带 `account.Facade.XXXGuard()` 链）；显式公开用
 `--public`（挂公开组 `public`，同模块命名空间）。
 
-new-module / add-face / 四追加命令：无必做手工步骤（登记/常量/锚点全自动；
-add-job / add-cmd 模块已有同名登记的孤儿路径除外——按输出提示核验既有登记）
+new-module / add-face / 五追加命令：无必做手工步骤（登记/常量/锚点全自动；
+add-job / add-cmd 模块已有同名登记的孤儿路径除外——按输出提示核验既有登记；
+add-migration 缺省骨架返回跳过哨兵（不记账、每次启动重新参与）——补齐 Up 体
+业务并删除哨兵行后才会真正执行）
 
 细节与代码示例见对应 reference。
 
@@ -121,6 +124,6 @@ go build -C ../mooth -o mooth . && ../mooth/mooth gen-api -c user -m order -d pr
 |------|------|
 | `references/new-module.md` | 模块解剖、ecode 号段规则 |
 | `references/add-face.md` | 补面行为与报错 |
-| `references/module-additions.md` | 四追加命令（参数、生成物、--engine 连带启用、幂等语义） |
+| `references/module-additions.md` | 五追加命令（参数、生成物、--engine 连带启用、幂等语义；add-migration 的守卫与维护者旗标） |
 | `references/gen-api.md` | 参数、生成物、gofmt+挂载两步、JWT 边界 |
 | `references/gen-repo.md` | 参数、五件套行为、迁移登记、attr 精修 |

@@ -18,6 +18,7 @@ make clean                    # 清理构建产物
 make fmt                      # 格式化（goimports，pre-commit/CI gate 同款）
 make vet                      # 静态检查（pre-commit/CI gate 同款）
 make hooks                    # 启用 pre-commit 本地闸（可选，一次性）
+make gen:types                # 生成前端 TS 契约类型（tygo；可选）
 
 ./main                        # 启动所有服务（三端口+cron+consumer）
 ./main -mode=user             # 只启动用户端端口（:8000）
@@ -33,12 +34,13 @@ make hooks                    # 启用 pre-commit 本地闸（可选，一次性
 # 项目初始化与模块脚手架（独立仓 gomooth/mooth）
 mooth init server-api                 # 从零初始化项目（克隆模板+立装自基线；空目录亦可、仓外命令）
 mooth new-module <name> --faces user,admin,job
-# 模块内追加（topic/任务/命令粒度；--engine 非 redis 时自动连带启用引擎接线：
+# 模块内追加（topic/任务/命令/迁移粒度；--engine 非 redis 时自动连带启用引擎接线：
 # go get + engines.go 注册块 + tidy + 配置段，接线后 go build && go test 验证）
 mooth add-consumer <name> --topic <topic> [--engine kafka] [--kafka-group <g>]
 mooth add-producer <name> --topic <topic> [--engine kafka]
 mooth add-job <name> --name <module.action> --spec "*/10 * * * *"
 mooth add-cmd <name> --name <module:action>
+mooth add-migration <name> --name <说明> [--model <Struct>]   # 追加具名版本化迁移（序号自动续）
 # 模块退役/清单修复（remove 依赖非零会拒绝并列调用方；数据面不碰库）
 mooth remove-module <name>            # 删整树+重生成清单（--dry-run 预演）
 mooth add-module rbac                 # 从市场仓装成品模块（缺省最新发布版；详见 docs/module-market.md）
@@ -48,7 +50,8 @@ mooth regen-manifest                  # 清单损坏/漂移修复（幂等可重
 # mooth 全量用法（全部命令、生成后收尾、验证闭环）见 .claude/skills/mooth/，AI 自动触发或 /mooth
 # 配置
 # 配置文件：storage/config/config.toml
-# 远程配置：./main -conf=https://www.domain.com/app/config.toml
+# 远程配置：./main -conf=https://www.domain.com/app/config.toml（-conf-pubkey=<公钥文件> 开验签；-conf-allow-http 放行明文 http 并告警）
+# 环境标识：-env 旗标 > 环境变量 <前缀>_APP_ENV > .env 的 <前缀>_APP_ENV（缺省前缀 QST）> [app].env；本地起步 -env=local，生产由 systemd/compose 传 -env=prod
 # 热重载：app.watch_config_enabled
 ```
 
@@ -81,6 +84,7 @@ storage/           → 配置/日志/静态资源
 AutoMigrate（模型即 DDL 权威），平台 store 由 bootstrap 登记；
 `global.MigrateData` 统一执行（auto_migrate 门控）。迁移禁建外键
 （关联仅存 id 软引用），索引一律 gorm 自动命名（sqlite 索引名为库级全局）。
+具名版本化迁移（可选）见 `docs/deployment.md`「版本化迁移」。
 
 依赖方向：**装配层(cmd+modules 清单) → modules → shared → internal(平台)**。
 核心规则（`internal/archtest` 守护测试强制）：平台零模块 import；模块间只准 import
@@ -103,5 +107,6 @@ AutoMigrate（模型即 DDL 权威），平台 store 由 bootstrap 登记；
 ## 快速开始
 
 1. `cp storage/config/config.example.toml storage/config/config.toml`
-2. 修改数据库连接等参数
-3. `make build && ./main`
+2. 在同目录创建 `.env`（至少 `SECRET=<强随机串>` 与 `QST_APP_ENV=local`；密钥经变量引用注入，明文不进配置文件。新建项目用 `mooth init` 会自动生成）
+3. 修改数据库连接等参数
+4. `make build && ./main -env=local`（`.env` 已给 `QST_APP_ENV=local` 时直接 `./main`）

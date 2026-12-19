@@ -1,6 +1,6 @@
 # 配置说明
 
-配置字段清单及注释见 `storage/config/config.example.toml`；`config.toml` 不存在时启动会自动复制一份自 example（`-conf` 走缺省流程时）（守护测试：`TestGetConfigFilenameEmptyCopiesExample`、`TestGetConfigFilenameExplicitMissingNoCopy`、`TestGetConfigFilenameFastPathNoSideEffect`）。本文只记录 toml 表达不出的行为特性。
+配置字段清单及注释见 `storage/config/config.example.toml`；`config.toml` 不存在时启动报错并指明起步操作（`-conf` 走缺省流程时）（守护测试：`TestGetConfigFilenameEmptyMissingFailsLoud`、`TestGetConfigFilenameExplicitMissingNoCopy`、`TestGetConfigFilenameFastPathNoSideEffect`）。本文只记录 toml 表达不出的行为特性。
 
 ## 端口与形态
 
@@ -12,7 +12,7 @@
 
 - 用户端/管理端为独立引擎：各自 addr/host/cache/session，可分进程部署（`-mode=user|admin`）（未守护）。
 - 会话键空间按端口隔离（Redis DB user=10/admin=11）：同一用户两端登录互不顶号、注销不连坐（守护测试：`TestSessionStorePortIsolation`、`TestServerPortSplit`）。
-- access 令牌寿命：`[app].access_token_ttl`（整数秒；未配置或 `<= 0` 取 1800 即 30 分钟；仅无状态形态生效）。登出只吊销刷新凭证，已签发的 access 在到期前仍可通过验签——残留窗口上限即 `[app].access_token_ttl` 加验签宽限（30 秒）（守护测试：`TestLogoutRevokesRefreshButKeepsIssuedAccess`）；启动期首次读取即定形，**改后需重启**、不参与热重载（守护测试：`TestAccessTokenTTLFromConfig`）
+- access 令牌寿命：`[app].access_token_ttl`（整数秒；未配置（0）取 1800 即 30 分钟，负数启动报错；仅无状态形态生效）。登出只吊销刷新凭证，已签发的 access 在到期前仍可通过验签——残留窗口上限即 `[app].access_token_ttl` 加验签宽限（30 秒）（守护测试：`TestLogoutRevokesRefreshButKeepsIssuedAccess`）；启动期首次读取即定形，**改后需重启**、不参与热重载（守护测试：`TestAccessTokenTTLFromConfig`）
 
 ## 端口隔离模式
 
@@ -28,7 +28,7 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 `[server.user].cors` / `[server.admin].cors`（仅 `origins` 一键；openapi 为机器面不走 Setup 链，不涉及）：
 
 - 条目形如 `https://admin.example.com` 或 `https://*.example.com`（单层子域通配，见 `config.OriginMatcher`）（守护测试：`TestOriginMatcher`、`TestOriginMatcherEmpty`）。
-- **prod fail-secure**：prod 且 `origins` 未配置 = 拒绝所有跨域请求（启动时 warn 一条）——要放开跨域必须显式配白名单；仅显式的本地/测试环境全放行，环境标识未识别的取值（未配置、拼错）同样按生产形态处理（见「环境变量」）；无 `Origin` 头的请求（非 CORS 请求）不受白名单影响（守护测试：`TestCORSModes`、`TestCORSNonProdAllowsAll`、`TestCORSUnrecognizedEnvRejectsCrossOrigin`、`TestCORSPassesNoOriginRequests`）。
+- **prod fail-secure**：prod 且 `origins` 未配置 = 拒绝所有跨域请求（启动时 warn 一条）——要放开跨域必须显式配白名单；仅显式的本地/测试环境全放行，环境标识未识别的取值（未配置、拼错）同样按生产形态处理（见「变量引用」）；无 `Origin` 头的请求（非 CORS 请求）不受白名单影响（守护测试：`TestCORSModes`、`TestCORSNonProdAllowsAll`、`TestCORSUnrecognizedEnvRejectsCrossOrigin`、`TestCORSPassesNoOriginRequests`）。
 - 白名单每请求读当前配置——**支持热重载**（未守护）。
 
 ## 登录限流
@@ -38,8 +38,8 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 | 键 | 默认 | 语义 |
 |---|---|---|
 | `enabled` | `true` | `*bool`：缺省=开（安全默认），显式 `false` 才关（守护测试：`TestLoginRateLimitMounted`、`TestLoginRateLimitDisabled`）；每请求读取，开关热更生效（未守护） |
-| `ip_per_minute` | `10` | IP 维度每分钟限额（<=0 取默认） |
-| `account_per_minute` | `5` | IP+账号维度每分钟限额（<=0 取默认） |
+| `ip_per_minute` | `10` | IP 维度每分钟限额（未配置（0）取默认；负数报错） |
+| `account_per_minute` | `5` | IP+账号维度每分钟限额（未配置（0）取默认；负数报错） |
 
 - 两级限流：IP 级总量兜底 + 账号级精限（默认 10/5，见键表）；body 无 `account` 字段/解析失败回退纯 IP 键（fail-safe，缺字段不构成限流旁路）（守护测试：`TestLoginRateLimitFallbackToIP`、`TestLoginRateLimitBoundary`）。
 - 双 store：Redis 启用 → 多实例共享精确计数（键前缀分端口隔离）（守护测试：`TestLoginRateLimitSharedAcrossInstances`、`TestLoginRateLimitRedisPortIsolation`）；未启用 → 内存令牌桶（ulule）单实例计数，clone 开箱零依赖。Redis 运行期故障 → 放行+告警（fail-open：限流为软保护，不连坐登录可用性，守护测试：`TestLoginRateLimitStoreErrFailOpen`）。
@@ -52,7 +52,7 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 
 | 键 | 默认 | 语义 |
 |---|---|---|
-| `max_body_bytes` | `10485760`（10MiB） | 单个请求体的字节上限；未配置或 `<= 0` 取 10MiB（守护测试：`TestBodyLimitFallsBackToDefaultWhenUnset`、`TestBodyLimitNegativeLimitFallsBackToDefault`）；每次请求读取，**支持热重载**（守护测试：`TestBodyLimitReadsLimitPerRequest`） |
+| `max_body_bytes` | `10485760`（10MiB） | 单个请求体的字节上限；未配置（0）取 10MiB；负数启动报错（守护测试：`TestBodyLimitFallsBackToDefaultWhenUnset`、`TestValidateNumericRanges`）；每次请求读取，**支持热重载**（守护测试：`TestBodyLimitReadsLimitPerRequest`） |
 
 - 超限返回 413，只带状态码、不带响应体（守护测试：`TestBodyLimitRejectsWithBareStatus`），请求不到达处理器（守护测试：`TestBodyLimitRejectsKnownLengthOverLimit`）。
 - 超限的 413 与读取出错的 400 落访问日志（访问日志件在上限件之前；拒绝原因经错误链入日志，`http_log_only_error = true` 下同样可见）（守护测试：`TestBodyLimitRejectionLoggedByAccessLog`、`TestBodyLimitRejectionCarriesReason`）。
@@ -69,7 +69,7 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 
 | 键 | 默认 | 语义 |
 |---|---|---|
-| `shutdown_timeout` | `10`（秒） | 单端口优雅关停预算（秒）；未配置或 `<= 0` 取 10（守护测试：`TestShutdownTimeoutFallsBackToDefault`）；**构造期定值，不支持热重载**（改后需重启） |
+| `shutdown_timeout` | `10`（秒） | 单端口优雅关停预算（秒）；未配置（0）取 10；负数启动报错（守护测试：`TestShutdownTimeoutFallsBackToDefault`、`TestValidateNumericRanges`）；**构造期定值，不支持热重载**（改后需重启） |
 
 - 预算耗尽仍有未完成请求时 `http.Server.Shutdown` 返回错误，进程以非零退出码结束——对 systemd/k8s 呈现为停机失败。高负载部署（慢请求排空慢）可调大该值。
 - 该值须小于全局关停预算（framework 管理器对整个逆序关闭的 30 秒缺省预算）——端口预算不小于全局预算时，端口预算永远等不到到期全局关停已先超时。
@@ -82,9 +82,9 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 |---|---|---|
 | `enabled` | `false` | 缺省关；开启需重启（挂载是启动期动作） |
 | `addr` / `auth` / `db` | — | 缓存 Redis 连接（独立于主 `[data.redis]`） |
-| `default_ttl` | `300` | 规则未写 `ttl` 时的缓存时长（秒）；`<= 0` 取依赖包默认 5 分钟 |
+| `default_ttl` | `300` | 规则未写 `ttl` 时的缓存时长（秒）；未配置（0）取 300 秒 |
 | `rules.path` | 必填 | 路由模板（gin FullPath）：目录隔离带端口段（`/user/account/users/:id`），域名隔离无端口段（`/account/users/:id`）；精确或 `path + "/"` 前缀命中，多条命中取后配置者——配置顺序即优先级；空或不以 `/` 开头启动报错（守护测试：`TestValidateHTTPCacheRules`） |
-| `rules.ttl` | `default_ttl` | 本规则缓存时长（秒）；`<= 0` 取 `default_ttl` |
+| `rules.ttl` | `default_ttl` | 本规则缓存时长（秒）；未配置（0）取 `default_ttl` |
 | `rules.by_user` | `true` | 缺省按用户维度（缓存键含用户）；`false` = 已登录用户间共享；公开规则无效；开放面规则写 `false` 启动报错（恒按应用维度） |
 | `rules.skip_query` | 无 | 不计入缓存键的查询参数（`v` 恒不计入） |
 | `rules.scope` | 缺省 | 缺省 = 受保护路由；`public` = 公开路由（匿名缓存，仅用户端/管理端；开放面规则写 `public` 启动报错） |
@@ -93,7 +93,7 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 - 路由规则是**白名单**：不列 = 不缓存；只写 `enabled = true` 而无规则时不挂缓存件、全直通（守护测试：`TestHTTPCacheForGuardMountGate`）。
 - 只缓存 GET 的 2xx 响应；缓存键 `httpCache:<端口>:<方法>:<路径>:<查询参数>[:uid=<用户ID>]`——键带端口维度，用户端与管理端互不命中（域名隔离下两端口 URL 路径相同）（守护测试：`TestHTTPCacheForGuardCachesListedRoutesOnly`）。
 - 规则匹配与依赖包同语义：精确或 `path + "/"` 前缀，多条命中取后配置者（守护测试：`TestMatchRouteRule`、`TestHTTPCacheForGuardLastMatchingRuleWins`）；`skip_query` 指定的查询参数不计入键（守护测试：`TestHTTPCacheForGuardSkipsConfiguredQueryFields`）。
-- 时长取值顺序：规则 `ttl` → `default_ttl` → 依赖包默认（守护测试：`TestHTTPCacheForGuardTTL`）。
+- 时长取值顺序：规则 `ttl` → `default_ttl` → 300 秒（缺省常量）（守护测试：`TestHTTPCacheForGuardTTL`）。
 - **受保护路由**（规则缺省形态）：缓存件挂在鉴权守卫链尾——未登录 401、无权限 403、跨面令牌都到不了缓存，命中回放不跳过鉴权；用户维度直接取守卫写入的上下文，命中时审计身份已就绪（守护测试：`TestGuardCacheTailAfterAuth`）；令牌刚过期仍在守卫宽限内时照常响应、不再报 500（守护测试：`TestGuardCacheTailExpiredTokenWithinLeeway`）。
 - **公开路由**（`scope = "public"`，仅用户端/管理端）：由引擎级的匿名缓存件处理（缓存键不含用户），只对未挂鉴权守卫的路由生效——规则指向受保护路由时不生效，并按路由告警一次（守护测试：`TestHTTPCacheForPublicSkipsProtectedRoutes`、`TestHTTPCacheForPublicWarnsOnceOnMisconfiguredRule`）。安全闸依赖标准守卫链（`UserGuard()`/`AdminGuard()`）首环的标记；自建鉴权链不受此保护，勿将其路径或前缀纳入 `scope = "public"` 规则。
 - **开放面**：规则的用户维度即应用维度（取验签通过的应用，恒按应用分键）；不支持 `by_user = false` 或 `scope = "public"`（启动报错）；验签失败、应用停用的请求到不了缓存（守护测试：`TestGuardCacheTailPerApp`、`TestGuardCacheTailStoppedAppCannotHit`）。
@@ -119,7 +119,7 @@ POST/PUT/DELETE 生效，请求带 `Idempotency-Key` 头即参与）：
 | 键 | 默认 | 语义 |
 |---|---|---|
 | `enabled` | `false` | 显式开；每请求读取，开关热更生效 |
-| `window_seconds` | `86400` | 判重窗口（秒）；挂载期定值，改后需重启 |
+| `window_seconds` | `86400` | 判重窗口（秒）；未配置（0）取 86400、负数启动报错；挂载期定值，改后需重启 |
 
 行为：同键同指纹（method+path+query+body 的 SHA-256，查询串属请求内容）
 窗口内**回放首个响应**；同键异指纹 409（码 10601）；同键在途 409
@@ -137,7 +137,7 @@ Redis 未启用不挂载；运行期故障放行+告警
 
 `[app].idgen_worker_id`（雪花算法 64 位：41bit 毫秒｜10bit 机器｜12bit
 序列）：单进程形态缺省 `0` 合法；**多实例部署必须各配不同值**（同 ID 双
-实例序列独立必撞 ID）；越界（<0 或 >1023）启动报错。时钟回拨自动借上次
+实例序列独立必撞 ID）；越界（<0 或 >1023）解析期报错。时钟回拨自动借上次
 时间戳续发（单调不阻塞，告警一条）。
 
 ## 管理端操作审计
@@ -148,7 +148,7 @@ Redis 未启用不挂载；运行期故障放行+告警
 |---|---|---|
 | `enabled` | `false` | 默认关（用户裁定 2026-11-28），显式 `enabled = true` 才开（守护测试：`TestAuditMiddlewareDisabled`）；每请求读取，开关热更生效（未守护） |
 
-- **迁移门控**：`audit_logs` 表所有权归 audit 模块（`modules/audit/migrate.go`，连接名经 `[modules.audit].db_connect` 缺省 platform）——启动时 `enabled=false`/未配置即不执行 AutoMigrate（全新库不建表）；**启用审计需重启**（迁移与查询面随启动态）（守护测试：`TestMigrateEnabledGate`）。运行期热开 `enabled` 而表未建 → 写入失败走逐批 error 日志丢批路径（不 panic 不阻塞请求）（未守护）。
+- **迁移门控**：`audit_logs` 表所有权归 audit 模块（`modules/audit/migrate.go`，连接名经 `[modules.audit].db_connect` 缺省 platform）——启动时 `enabled=false`/未配置即不执行 AutoMigrate（全新库不建表）；**启用审计需重启**（迁移与查询面随启动态）；具名迁移关闭态返回跳过哨兵、不记账，开启后重启补建（守护测试：`TestMigrateEnabledGate`）。运行期热开 `enabled` 而表未建 → 写入失败走逐批 error 日志丢批路径（不 panic 不阻塞请求）（未守护）。
 
 - 行字段：Port/Method/Route（路由模式，404 回退原始路径）/Status/LatencyMs/IP/UA/身份（guard 注入；登录端点回退 body 的 `account`）/TraceID（trace 关闭时零值）/参数快照（BodyDigest）。探针（`/ping`、`/healthz`、`/readyz`、`/endpoint`）与 `/storage` 静态资源免记（守护测试：`TestAuditMiddlewareRecords`、`TestAuditMiddlewareFormBody`、`TestAuditMiddlewareOversizedBodyNotTruncated`、`TestAuditMiddlewareSkipsFreeRoutes`）。`/endpoint` 是请求回显调试端点，仅在非生产环境挂载（守护测试：`TestEndpointRouteAbsentInProd`、`TestEndpointRouteAbsentForUnrecognizedEnv`）。
 - 参数快照脱敏：GET 取 query、其余方法取 body（预读护栏：multipart 豁免退回 query；Content-Length 超 1MB 上限或未知即跳过预读——请求体原样到达 handler、快照退回 query）——body 形态与 CT 声明解耦（`{`/`[` 开头走 JSON 键扫描，其余 k=v 形态走键名脱敏路径，畸形 CT 不绕过键掩码）：敏感键（归一化包含匹配——键名小写、去 `_`/`-` 后含 `password`/`passwd`/`secret`/`token`/`authorization`/`apikey` 任一，或恰为 `key`；驼峰 `oldPassword`、`access_token` 等变体全命中）值掩 `****`，其余值 PII 掩码（手机号留前 3 后 4、身份证留前 4 后 4）；快照 ≤512 字节（守护测试：`TestSanitizeParams`、`TestSanitizeParamsSensitiveKeyVariants`、`TestDigestOfBodyShapeRouting`）。
@@ -156,9 +156,41 @@ Redis 未启用不挂载；运行期故障放行+告警
 
 ## 数据库方言
 
-`[[data.persistent.connects]]` 的 `type` 取 `sqlite`（出厂，开箱即用）、`mysql`（含 `tidb`）或 `postgres`，连接串形态见样例配置的三段示例。模板支持并实测的数据库：SQLite3、MySQL 5.7+、PostgreSQL 14+——三种方言经同一迁移入口建表，表注释、`updated_at` 自动刷新、索引命名由入口按方言处理（守护测试：`TestAutoMigratePostgreSQLTableAndComments`、`TestAutoMigratePostgreSQLUpdatedAtTrigger`、`TestAutoMigrateAddsOnUpdateForMySQL`）。`[data.persistent]` 整段不可热重载。各方言的行为差异（字符串比较大小写、变长列长度校验、自增序列）见 `docs/deployment.md`「数据库方言」。
+`[[data.persistent.connects]]` 的 `type` 取 `sqlite`（出厂，开箱即用）、`mysql`（含 `tidb`）或 `postgres`，连接串形态见样例配置的三段示例。模板支持并实测的数据库：SQLite3、MySQL 5.7+、PostgreSQL 18+——三种方言经同一迁移入口建表，表注释、`updated_at` 自动刷新、索引命名由入口按方言处理（守护测试：`TestAutoMigratePostgreSQLTableAndComments`、`TestAutoMigratePostgreSQLUpdatedAtTrigger`、`TestAutoMigrateAddsOnUpdateForMySQL`）。`[data.persistent]` 整段不可热重载。各方言的行为差异（字符串比较大小写、变长列长度校验、自增序列）见 `docs/deployment.md`「数据库方言」。
 
 ## 模块私有段
+
+`[modules.<name>]` 段是模块的私有配置通道（模块名 = 段名 = 包目录名），两种消费形态：
+
+### 声明式结构体（推荐）
+
+模块定义私有配置结构体并在 `Register()` 相位登记，运行期读当前生效配置：
+
+```go
+// 模块私有配置结构体（toml tag 标注键名）
+type Config struct {
+	Strict  bool `toml:"strict"`
+	Retries int  `toml:"retries"`
+}
+
+// Register 相位登记（模块名 = 段名 = 包目录名）
+func (m *module) Register() {
+	config.RegisterModuleConfig[Config]("example")
+}
+
+// 业务侧运行期读取
+cfg, ok := config.Module[Config]("example")
+```
+
+- 段缺席或未配置返回零值与 `false`——未配置不是错误，模块自备缺省（守护测试：`TestModuleReadsDeclaredConfig`）。
+- `db_connect` 是平台级键（由平台承接，缺省 `platform`），模块结构体不得声明（含经匿名嵌入间接声明），登记即 panic；空模块名、非 struct 类型、同名异类型重登记同样在登记期 panic，同名同类型重登记幂等（进程内重复 Register、测试复跑）（守护测试：`TestRegisterModuleConfigPanics`）。
+- 登记即把模块名计入段名核对的合法值域（与装配清单名集合并存）；登记了结构体却不在装配清单的模块名（拼错或模块未安装）解析时告警——仅在装配清单已登记（名集合非 nil，即经 `RegisterModuleNames` 登记过）时核对，无清单（如未经装配入口的测试进程）不核对（守护测试：`TestModuleConfigDeclaredOutsideManifestWarns`）。
+- 段内未声明的键（拼错、退役键）解析时与平台段同一条告警点名（父键与叶子键都列）（守护测试：`TestModuleConfigDeclaredUndeclaredKeyWarns`）；类型写错启动报错并点名 `[modules.<名>]`（行号相对本段）（守护测试：`TestModuleConfigDeclaredTypeMismatchFails`）。
+- 段级解码取变量引用展开与覆盖层合并后的最终值：`${VAR}` 照常展开（守护测试：`TestModuleConfigDeclaredVariableExpansion`），覆盖层可覆盖模块段键（守护测试：`TestModuleConfigDeclaredOverlayMerged`），嵌套表与数组正常解码进结构体（守护测试：`TestModuleConfigDeclaredDecodesNestedAndArrays`）。
+- **整段不可热**：段变更拒绝整次重载、需重启（见「热重载边界」）。
+- 示范范本与脚手架模板随 rbac 迁移同步另立。
+
+### `Extras` 回退（未声明结构体的模块）
 
 ```toml
 [modules.account]
@@ -167,13 +199,13 @@ db_connect = "platform"   # 模块使用的数据库连接名（默认 platform�
 db_connect = "platform"
 ```
 
-段内直接写下的键（含嵌套表；嵌套表须以表头形式声明，如 `[modules.account.xxx]`）进模块的 `Extras`，由模块自行解析。段名无对应模块（拼错或模块未安装）、经隐式中间表写下的嵌套键（如 `[modules.<name>.a.b]`）写了不生效，解析时告警（守护测试：`TestParseConfigWarnsUnknownModuleSections`、`TestParseConfigWarnsUnknownKeys`）。
+段内直接写下的键与嵌套表整棵进模块的 `Extras`，由模块自行断言解析、不告警——与此前行为一致；嵌套表不以表头形式声明亦可（隐式中间表形态如 `[modules.<name>.a.b]`，未写 `[modules.<name>.a]` 表头时整棵子树同样随表值可达）。段名无对应模块（拼错或模块未安装）解析时告警（守护测试：`TestModuleConfigUndeclaredModuleKeepsExtras`、`TestModuleConfigExtras`、`TestParseConfigWarnsUnknownKeys`、`TestParseConfigWarnsUnknownModuleSections`）。新模块一律走声明式结构体；`Extras` 退役时点随 rbac 迁移完成。
 
 ## 定时任务
 
 | 键 | 默认 | 语义 |
 |---|---|---|
-| `job.timeout` | `3600`（未配置即取此值） | 单轮任务执行超时（整数秒）；`0` 关闭；任务登记项声明 `Timeout` 时以任务为准。超时轮记入 `failed_jobs`，原因列以「超时：」开头（守护测试：`TestJobTimeoutSavedToFailedJobs`、`TestJobTimeoutPrecedence`）；负数取值启动报错（守护测试：`TestValidateRejectsNegativeJobTimeout`） |
+| `job.timeout` | `3600`（未配置即取此值） | 单轮任务执行超时（整数秒）；`0` 关闭；任务登记项声明 `Timeout` 时以任务为准。超时轮记入 `failed_jobs`，原因列以「超时：」开头（守护测试：`TestJobTimeoutSavedToFailedJobs`、`TestJobTimeoutPrecedence`）；负数取值启动报错（守护测试：`TestValidateJobTimeoutMovedIntoNumeric`） |
 
 - **本段不支持热重载，改动需重启**：超时在 crontab 启动期读入任务包装链。
 - 超时经轮次 ctx 取消传达：任务体须使用传入的 ctx（内部另建 `context.Background()` 的任务不受约束）（守护测试：`TestWrapAppliesTimeoutToRoundCtx`）。
@@ -213,13 +245,13 @@ db_connect = "platform"
 |---|---|---|
 | `enabled` | `false` | 总开关：关闭 = 全局 noop（provider/propagator），零开销（守护测试：`TestInitDisabledNoopProvider`） |
 | `otlp_endpoint` | `""` | OTLP collector 地址（`host:port`，`http://`/`https://` 前缀自动剥离）；`http://`（或无前缀）走明文（TLS 终结交由反代/collector 前置），`https://` 走 TLS（自签证书需系统信任或反代终结）；**空 = 不上报**，span 仍 recording，`trace_id`/`span_id` 仅进本地日志关联（守护测试：`TestInitEnabledNoEndpointRecordingSpan`、`TestInitHttpsEndpointAccepted`） |
-| `sample_ratio` | 缺省 `0.0`（= 全丢弃），手写段必须显式设置；推荐 `1.0` | 采样率 0.0~1.0（越界收敛：0=全丢弃、1=全采样）；采样器为 `ParentBased + TraceIDRatioBased`——带远端父链的请求跟随父决策，本地根按比例（守护测试：`TestInitSampleRatioZeroDropsAll`） |
+| `sample_ratio` | 缺省 `0.0`（= 全丢弃），手写段必须显式设置；推荐 `1.0` | 采样率 0.0~1.0，越界启动报错（0.0-1.0 之外即拒：0=全丢弃、1=全采样）；采样器为 `ParentBased + TraceIDRatioBased`——带远端父链的请求跟随父决策，本地根按比例（守护测试：`TestInitSampleRatioZeroDropsAll`） |
 | `db_span` | `false` | GORM SQL span（`db <op>`，属性含 db.system/rows/elapsed）（守护测试：`TestInitDBInjectsGormPluginWhenDbSpan`） |
 | `redis_span` | `false` | go-redis 命令 span（`redis <cmd>`）（守护测试：`TestCacheAndLockerProduceRedisSpan`） |
 
 > **注意**：`[app.trace]` 段为手写新增时（存量部署升级场景），`sample_ratio` 缺省取 Go 零值 `0.0` 即全采样丢弃——`enabled=true` 后日志仍无 `trace_id` 多属此因，需显式配置 `sample_ratio=1.0`（守护测试：`TestInitSampleRatioZeroDropsAll`）。`config.example.toml` 已显式写 `1.0`，照抄示例段则无此陷阱。
 
-- **本段不支持热重载，改动需重启**：TracerProvider 采样器在装配期固化、运行期不可切换（enabled/采样率/endpoint 的增改都走重启）；`watch_config_enabled` 的整体替换对 trace 段无效（与 DB/Redis 连接同一口径，见「三个清理/监听开关的交互」）（未守护）。
+- **本段不支持热重载，改动需重启**：TracerProvider 采样器在装配期固化、运行期不可切换（enabled/采样率/endpoint 的增改都走重启）；重载触及本段即整次拒绝（与 DB/Redis 连接同一口径，见「热重载边界」）（未守护）。
 - 采样决策独立于上报：`otlp_endpoint` 为空时 span 照常 recording 并进日志/传播，仅不上报——本地关联（日志按 trace_id 聚合）不依赖 collector（守护测试：`TestInitEnabledNoEndpointRecordingSpan`）。
 - 开启后：HTTP 端口入站提取 `traceparent`、响应头回写供调用方/网关串联；链内 `slog.*Context` 日志自动带 `trace_id`/`span_id`；MQ 生产按引擎口径传播（口径与陷阱见 `docs/notes.md`）；OTLP 不可达不阻塞启动（见 `docs/notes.md`）（守护测试：`TestTraceContextExtractsParentHeader`、`TestTraceContextGarbageHeaderStartsNewRoot`、`TestTraceEndToEndHttpRequestLogCarriesIDs`、`TestTraceDisabledLogHasNoTraceFields`、`TestInitUnreachableEndpointStillSucceeds`）。
 
@@ -239,55 +271,83 @@ db_connect = "platform"
 
 ## 热重载边界
 
-`watch_config_enabled` 的重载是原子整体替换：**可热段**（CORS 白名单、限流/幂等/审计开关、请求体上限、静态资源段——每请求读当前配置的件消费）改后即时生效；**不可热段**（构造期/装配期定型）改后须重启，重载时日志告警「fields requiring restart」列出变更字段（守护测试：`TestConfigReloadEnvChangeWarns`）。新配置段漏登记两表即红（守护测试：`TestHotReloadBoundaryCoversAllSections`）：
+`watch_config_enabled = true` 开启配置热重载（该开关自身改后需重启）：watcher 监听加载链给出的监听集合——启动实际读取的文件（主配置文件、叠加的覆盖层与 `.env`）外加启动时缺席的 `.env` 与当前档位的覆盖层（运行期才创建的同样触发重载；原子保存换 inode 不失效）——集合内任一文件变更即以启动时的同一份入参重跑加载链（守护测试：`TestBootWatcherUsesLocalFile`、`TestLoad_WatchSetIncludesAbsentFiles`、`TestReloadConfigReloadsOnOverlayChange`、`TestReloadConfigReloadsOnEnvFileChange`、`TestReloadConfigReloadsOnEnvFileCreatedAtRuntime`、`TestFileServerWatchAfterRemoveRecreate`、`TestFileServerWatchAfterRenameReplace`）。重载是原子整体替换（`config.Swap`，并发读安全，守护测试：`TestSwapAtomicity`、`TestConcurrentSwapAndRead`）：
+
+- **可热段**（每请求读当前配置的件消费：CORS 白名单、限流/幂等/审计的 `enabled` 开关、请求体上限、静态资源段、`app.name`）变更即时生效，不发拒绝日志（守护测试：`TestReloadConfigAcceptsHotChange`、`TestConfigReloadHotFieldsNoWarn`）。
+- **不可热段**（构造期/装配期定型，清单见下）变更**拒绝整次重载**：候选配置不 Swap、当前生效配置保留旧值，error 日志 `config reload rejected` 列出需重启的变更字段；同一次落盘里的可热段变更也不单独生效（整次拒绝，守护测试：`TestReloadConfig_MixedChangeRejectsWholeReload`）；拒绝无粘性——把不可热段改回原值后，下一次可热变更照常被接受（守护测试：`TestReloadConfigRejectsUnhotChange`、`TestConfigReloadEnvChangeWarns`、`TestReloadConfig_RejectionHasNoStickyState`）。
+
+新配置段漏登记两表即红（守护测试：`TestHotReloadBoundaryCoversAllSections`）。不可热段清单：
 
 - `[app.log]` **整段**（日志级别在 logger 构造期烤进 handler——热改不生效，须重启）
-- `app.env`、`app.id`、`app.secret`、`app.session_mode`、`app.access_token_ttl`、`app.idgen_worker_id`、`app.encryption_key`、`app.pprof_*`、`[app.trace]`、`[app.metrics]`、`[app.admin]`
-- `server.<port>.addr` / `isolation` / `[server.<port>].session` / `[server.<port>].cache`（整段：连接、时长与规则挂载期构造）/ 限流限额 / 幂等窗口
+- `app.env`、`app.id`、`app.secret`、`app.session_mode`、`app.access_token_ttl`、`app.idgen_worker_id`、`app.encryption_key`、`app.watch_config_enabled`、`app.config_poll_interval`（轮询器启动期读入）、`app.pprof_*`、`[app.trace]`、`[app.metrics]`、`[app.admin]`
+- `server.<port>.addr` / `isolation` / `shutdown_timeout` / `[server.<port>].session` / `[server.<port>].cache`（整段：连接、时长与规则挂载期构造）/ 限流限额 / 幂等窗口
 - `[data.persistent]`、`[data.redis]`、`[data.locker]`、`[data.cache]`（连接构造期）
 - `[consumer]` / `[producer]` 的 engine 与各引擎段（运行器接线期）
 - `[job]`（任务超时在 crontab 启动期读入任务包装链）
+- `[modules.*]` **整段**（模块私有配置：声明结构体与 `Extras` 一并——首版整段不可热，守护测试：`TestConfigReloadModuleSectionChangeRejected`）
 
-## 多源配置
+## 配置文件与分层
 
-- **本地文件**：`storage/config/config.toml`
-- **远程 URL**：`./main -conf=https://www.domain.com/app/config.toml`
-- **自动复制**：`config.toml` 不存在时从 `config.example.toml` 自动复制（守护测试：`TestGetConfigFilenameEmptyCopiesExample`、`TestGetConfigFilenameExplicitMissingNoCopy`）
+- **主配置文件**：缺省 `storage/config/config.toml`；`-conf=<路径>` 指定其他文件，多个路径逗号分隔、依序合并（后者表深合并覆盖前者，守护测试：`TestParam_MainConfigFiles`、`TestLoad_MultipleMainFilesInOrder`），也支持远程 URL（`-conf=https://www.domain.com/app/config.toml`）；多值中至多一个远程 URL——远程 URL 下载后都落同一个本地文件 `storage/config/config.toml`，多个远程 URL 会相互覆盖、解析即报错（守护测试：`TestResolveMainConfigFilesRemoteAtMostOne`）；远程 URL 的传输安全、签名校验、轮询与 SIGHUP 见下节「远程配置」
+- **缺文件即报错**：`config.toml` 不存在时启动报错并指明起步操作，不自动复制 example（守护测试：`TestGetConfigFilenameEmptyMissingFailsLoud`、`TestGetConfigFilenameExplicitMissingNoCopy`、`TestGetConfigFilenameFastPathNoSideEffect`）；起步路径见 `storage/config/config.example.toml` 文件头说明（`mooth init` 生成安全本地配置，或手工复制 example 后按头注释配置 `.env` 与 `-env`）
+- **环境分层覆盖**：启动期环境标识（解析见「变量引用」）决定叠加主配置同目录的覆盖层 `<主文件去扩展名>.<档位>.toml`（档位 prod/local/test，如 `config.toml` 的 local 档即 `config.local.toml`，守护测试：`TestOverlayPath`）。合并规则：表深合并、标量覆盖、`[[x]]` 表数组追加、`x = [...]` 静态数组整体替换（守护测试：`TestMergeTree_ScalarOverrideAndNestedMerge`、`TestMergeTree_ArrayHashAppends`、`TestMergeTree_StaticArrayReplaces`）；覆盖层引入基线没有的顶层段告警一次（提示段名可能拼错），段照常并入（守护测试：`TestMergeTree_WarnsUnknownTopLevel`、`TestLoad_AppliesOverlayAndDotenv`）
+- 覆盖层缺失不算错误（只加载主配置，守护测试：`TestLoad_OverlayMissingIsFine`）；存在但不可读报错（守护测试：`TestLoad_UnreadableOverlayErrors`）
 
-## 环境变量
+### 远程配置（-conf 为 URL）
 
-### 启动必需项覆盖（环境变量 > 配置文件 > 内置默认）
+`-conf=https://…` 时启动期从该地址拉取主配置、验签通过后落盘 `storage/config/config.toml`（原子写：同目录临时文件后 rename，读取方任何时候只见完整的旧文件或完整的新文件），首拉失败即启动失败；之后的加载链（覆盖层叠加、变量展开、校验、热重载）统一读本地文件——远程只在启动期下载一次，运行期更新走轮询与 SIGHUP。
 
-启动必需项支持经环境变量覆盖（compose / Docker secrets 注入，不依赖配置中心）。覆盖变量形如 `<前缀>_<后缀>`：前缀经 `QST_ENV_PREFIX` 指定（去首尾空白，缺省 `QST`）——克隆项目可保留自有品牌的变量名（如 `DEPLOYX_SECRET`），同机多实例也不互扰。解析与热重载同入口生效，覆盖先于校验（校验看到的是最终值）。
+- **仅 https**：`-conf=http://…` 缺省启动报错，文案点名 `-conf-allow-http` 旗标；显式放行后解析仍告警（`remote config over plain http`）——明文链路上的配置与签名可被整体替换（守护测试：`TestNewRemoteHTTPPolicy`、`TestGetConfigFilenameHTTPPolicy`）
+- **传输口径**：单次拉取（含重定向链）总超时 10 秒；重定向至多 10 跳，且拒绝 https→http 降级（降级判定看每一跳的前一请求，http 起步经 https 再回 http 同样拦下，守护测试：`TestFetchRejectsDowngradeRedirect`）；响应体上限配置 10 MiB、签名文件 4 KiB，超限报错不落盘（守护测试：`TestPullRejectsOversizedBody`）
+- **签名校验（`-conf-pubkey=<文件>`，可选）**：公钥文件为 PEM（PKIX 格式，类型须为 `PUBLIC KEY`）或 base64 标准编码的裸 32 字节 ed25519 公钥，两种形态等价、base64 均容忍折行与任意 ASCII 空白（GNU `base64` 缺省按 76 列折行不影响，守护测试：`TestNewRemotePubKeyFormats`、`TestPullAcceptsFoldedBase64Signature`）。给了公钥，远程须在同一 URL 的路径后加 `.sig` 发布签名文件（`config.toml` → `config.toml.sig`；查询串原样保留、`.sig` 插在查询串之前——签名 URL 常靠查询串带令牌，守护测试：`TestPullSignatureURLKeepsQuery`）；签名文件为 base64 标准编码的 64 字节 ed25519 签名（同样容忍折行与空白），验签对象是配置原始字节（不做规范化——等价的 TOML 写法也是不同字节，签发与发布须字节一致）。启动期验签失败拒绝启动；运行期（轮询/SIGHUP）验签失败保留旧配置、本地文件不动，且条件请求验证器不推进——下次拉取仍取全量、坏内容不会以 304 蒙混（守护测试：`TestGetConfigFilenameRemoteSignatureMismatchFails`、`TestRemotePollerBadSignatureKeepsOld`、`TestPullFailedVerificationKeepsPreviousValidators`）。签发命令见 `docs/deployment.md`「远程配置：签名与轮询」
+- **不给公钥**：启动 WARN `remote config signature verification disabled (no -conf-pubkey)`——配置中心到进程的链路无完整性校验，风险口径见 `docs/notes.md`「安全警告」
+- **公钥配本地路径**：本地文件不经传输、无签名可验，公钥不生效，启动告警 `-conf-pubkey ignored: config is a local path`（守护测试：`TestGetConfigFilenameLocalPubKeyIgnored`）
+- **远程只提供主文件**：环境覆盖层与 `.env` 仍从本地读——变量引用的取值（`SECRET` 等明文）不进配置中心（守护测试：`TestLoad_AppliesOverlayAndDotenv`）
+- **轮询**：`[app].config_poll_interval`（整数秒；`*int` 区分未配置与显式 0——未配置取 60 秒、显式 0 关闭轮询、负数解析期报错，守护测试：`TestValidateNumericRanges`）；轮询器启动期读入，**改后需重启**。只在 `-conf` 为远程 URL 时登记（本地路径无远程源不登记，守护测试：`TestBootWiresRemotePollerAndSIGHUP`）；置 0 后运行期仅剩 SIGHUP 手动触发。条件请求带 `If-None-Match`/`If-Modified-Since`，服务端不支持（无缓存头）则回退比对内容；无变化不进重载链（守护测试：`TestPullConditionalNotModified`、`TestPullSameContentNoWrite`、`TestRemotePollerNoChangeNoReload`）。拉取失败 WARN 并保留旧配置，连续失败达 3 次起每次升级 error，成功一次归零（守护测试：`TestRemotePollerFailuresResetOnSuccess`）
+- **SIGHUP 手动触发一次**（`kill -HUP <pid>`）：远程模式先拉取，**拉取成功即无条件重载**（无变化静默——由重载链深度比较吸收，不替换、不输出完成日志；watch 关闭时它是本地覆盖层与 `.env` 改动的生效通道，也是落盘成功而重载失败后的免重启恢复通道）；拉取失败只记日志不中断；本地模式直接重读文件；日志 `config reload triggered by SIGHUP`（守护测试：`TestSIGHUPTriggersReload`、`TestRemoteSIGHUPReloadsEvenWithoutChange`）
+- **重载同入口**：轮询、SIGHUP 与 watcher 三个入口经同一重载链互斥串行——并发触发同一份内容只出一条重载日志（守护测试：`TestReloadConfigConcurrentSingleLog`）；候选与当前生效配置深度相等时静默返回（告警仍输出）；重拉的配置里不可热段变更同样拒绝整次重载（守护测试：`TestRemotePollerUnhotChangeRejected`）
 
-| 后缀 | 覆盖目标 | 校验 |
-|---|---|---|
-| `APP_ENV` | `[app].env` | — |
-| `SECRET` | `[app].secret` | — |
-| `ADMIN_ACCOUNT` / `ADMIN_PASSWORD` | `[app.admin]` 初始账号/密码 | — |
-| `IDGEN_WORKER_ID` | `[app].idgen_worker_id` | 0–1023，越界启动报错 |
-| `ENCRYPTION_KEY` | `[app].encryption_key` | — |
-| `DB_DRIVER` / `DB_DSN` | platform 连接的 type / dsn | 连接不存在且有 DSN 时按内置默认追加（缺省 type=mysql）；只给 driver 不追加 |
-| `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | 五处 redis 段（`[data.redis]`、`[data.locker.redis]`、`[data.cache.redis]`、`[consumer.redis]`、`[producer.redis]`） | 库号 ≥0，越界启动报错 |
+## 变量引用
 
-- **Docker secrets 约定**：任一覆盖变量值为 `file:<路径>` 时读取文件内容并去首尾空白；文件缺失或内容为空均启动报错，不静默成空串（守护测试：`TestResolveSecretFileMissing`、`TestResolveSecretRejectsEmptyFile`、`TestApplyEnvOverridesReadsSecretFile`、`TestApplyEnvOverridesSecretFileMissingErrors`）
-- **非空才覆盖**：未设置、空串或纯空白等价于「不覆盖」（守护测试：`TestApplyEnvOverridesEmptyDoesNotOverride`、`TestApplyEnvOverridesBlankDoesNotOverride`、`TestParseConfigAppliesEnv`、`TestParseConfigAppliesEnvBeforeValidate`）
+### 语法与取值次序
+
+任意字符串值可写变量引用；bool/int 等非字符串值不替换，一轮替换不做递归——变量值里再出现 `${…}` 不二次解析，`$${` 转义为字面 `${`（守护测试：`TestExpandTree_Syntax`、`TestExpandTree_SkipsNonString`、`TestExpandTree_NoRecursiveExpansion`、`TestExpandTree_NestedAndSlices`、`TestExpandTree_ArrayOfTablesDecodedByBurntSushi`）：
+
+| 形态 | 语义 |
+|---|---|
+| `${VAR}` | 未设置展开为空串 |
+| `${VAR:-default}` | 未设置或为空取缺省值 |
+| `${VAR:?消息}` | 未设置或为空启动报错，文案含配置键路径与变量名（守护测试：`TestExpandTree_RequiredMissing`、`TestLoad_RejectsRequiredVar`） |
+
+- **取值优先级**：进程环境 > `.env` 文件；主源未命中的变量落到 `.env`——两者互为补充而非二选一（守护测试：`TestChainedVars_PrimaryWins`、`TestLoad_AppliesOverlayAndDotenv`）。进程环境里**设为空串**的变量同样算命中、遮蔽 `.env` 的同名值（容器编排里只列变量名不赋值的形态——如 compose 的 `environment: - SECRET`——常落成这种空串），不会回落 `.env`；而 `${VAR:-缺省}` 把空串视为未设置、照常取缺省（守护测试：`TestChainedVars_PrimaryWins`、`TestExpandTree_Syntax`）。解析与热重载同入口生效（守护测试：`TestParseConfig_ExpandsProcessEnv`）
+- **只落值不参与结构**：变量值只写到被引用的键上——值里的引号、换行与段头不会注入出新的配置键（守护测试：`TestLoad_NoInjectionThroughVariable`）
+- **Docker secrets 约定**：变量值为 `file:<路径>` 时读取文件内容并去首尾空白作为取值；文件缺失或内容为空均启动报错，不静默成空串（守护测试：`TestResolveFileRef_ReadsTrimmed`、`TestResolveFileRef_MissingFile`、`TestResolveFileRef_RejectsEmptyFile`、`TestExpandTree_FileRefThroughSource`）。判定只看取值前缀、不区分配置键——**任何**变量取值以 `file:` 开头都会被当文件读取；非密钥的值需要以 `file:` 开头时直接写在配置里、不经变量
+
+出厂 example 的密钥类键（`app.secret`、`app.encryption_key`、管理员密码、各 Redis auth、数据库 DSN）均为变量引用形态，明文不入仓——起步时在 `.env`（或进程环境/平台 secret 注入）给出对应变量。
+
+### .env 文件
+
+`.env` 位于首个主配置同目录，`-env-file=<路径>` 可指定其他位置；文件不存在按未提供处理，不报错。格式与 docker compose 的 `.env` 兼容：`NAME=值` 逐行键值（同名变量后者覆盖前者），`#` 注释行跳过，`export` 前缀剥离，首行 UTF-8 BOM 剥离；单引号值取字面（不处理转义），双引号值处理 `\\`、`\"`、`\n`、`\t` 转义且闭合引号后的行内注释忽略，引号未闭合按无引号处理（开头的引号是值的一部分），无引号值截到行内注释（「空格+#」）前；行内 `#` 出现在引号值内不算注释（守护测试：`TestParseDotenv_Basic`、`TestParseDotenv_EscapesInDoubleQuotes`、`TestParseDotenv_QuotedThenInlineComment`、`TestParseDotenv_UnclosedQuoteFallsBackToUnquoted`、`TestParseDotenv_StripsBOM`、`TestParseDotenv_HashInsideValueKept`、`TestLoadDotenv_MissingFileIsNil`、`TestParseDotenv_RejectsMalformed`）。解析失败报错带文件路径（守护测试：`TestLoad_DotenvParseErrorNamesFile`）。`.env` 恒作回退变量源参与热重载：文件变更同样触发重载，喂给可热段的变更即时生效、喂给不可热段的变更被拒绝（守护测试：`TestReloadConfigReloadsOnEnvFileChange`）；启动时缺席、运行期才创建的 `.env` 同样纳入监听并在重载时读取（守护测试：`TestReloadConfigReloadsOnEnvFileCreatedAtRuntime`）。
+
+### 环境标识（-env）
+
+启动期环境标识按四级优先级取值：`-env=<profile>` 旗标 > 进程环境变量 `<前缀>_APP_ENV` > `.env` 文件的 `<前缀>_APP_ENV` > 配置 `[app].env`——前三级都是启动期输入，配置文件绕不过；命中值决定叠加的覆盖层档位并写入最终配置（先于校验，出厂密钥拦截等按最终环境判定）（守护测试：`TestResolveStartupEnv_Priority`、`TestLoad_ProfileFromFlagOverridesFileEnv`、`TestLoad_DotenvAppEnvDrivesOverlay`、`TestLoad_FlagBeatsDotenvAppEnv`）。前缀经 `QST_ENV_PREFIX` 指定（去首尾空白，缺省 `QST`）——克隆项目可保留自有品牌的变量名（如 `DEPLOYX_APP_ENV`），同机多实例也不互扰（守护测试：`TestEnvKey_CustomPrefix`）。
+
+- **环境标识不要写成变量引用**：`[app].env` 写作 `"${VAR}"` 不参与覆盖层选层——档位推导发生在变量展开之前，引用只决定展开后的最终取值；环境标识经 `-env` 旗标或 `<前缀>_APP_ENV`（进程环境 / `.env`）给出（守护测试：`TestLoad_EnvReferenceDoesNotDriveOverlay`）。
+
+合法取值（大小写不敏感）：`prod`/`production`=生产、`local`/`localhost`=本地、`test`/`qa`=测试；**只有显式的本地与测试才是非生产**（驱动 CORS fail-secure、出厂密钥拦截、调试开关、`/endpoint` 挂载等），其余取值（未配置、拼错如 `dev`/`staging`）一律按生产形态处理并在解析时告警，出厂密钥未更换则启动报错；未识别取值不参与选层——不回落 `[app].env` 推导档位、不叠加文件档位的覆盖层（守护测试：`TestEnvClassifies`、`TestValidate_UnrecognizedEnvWarns`、`TestValidate_DefaultSecretRejectedInProd`、`TestLoad_UnrecognizedStartupEnvSkipsOverlay`）。
 
 ### 测试与约定变量
 
 ```bash
 export TEST_CONFIG_PATH=/path/to/config.toml   # 仅测试进程生效（testhelper 配置发现优先级之一）
+export TEST_REDIS_ADDR=redis:6379              # testhelper：五处 redis 段地址改写为该值（去首尾空白）
+export PG_TEST_DSN='host=postgres user=postgres password=ci-only dbname=platform port=5432 sslmode=disable'  # testhelper：platform 连接切 PostgreSQL；配置须含 platform 连接，否则报错
 ```
 
-环境标识（`global.Env()` 的 prod/local/test 判定，驱动 CORS fail-secure、出厂密钥拦截、调试开关、`/endpoint` 挂载等）读 `[app].env` 配置值（可经 `<前缀>_APP_ENV` 覆盖）。合法取值（大小写不敏感）：`prod`/`production`=生产、`local`/`localhost`=本地、`test`/`qa`=测试；**只有显式的本地与测试才是非生产**，其余取值（未配置、拼错如 `dev`/`staging`）一律按生产形态处理并在解析时告警，出厂密钥未更换则启动报错（守护测试：`TestEnvClassifies`、`TestValidate_UnrecognizedEnvWarns`、`TestValidate_DefaultSecretRejectedInProd`）。
+后两个变量由 testhelper 在配置加载之后、数据库初始化之前消费（`-short` 单测档不触发）：`TEST_REDIS_ADDR` 写五处 redis 段地址——`[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`（守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；`PG_TEST_DSN` 把名为 `platform` 的持久化连接切到 PostgreSQL（驱动置 `postgres`、DSN 换为该值），配置缺该连接名则 setup 报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。redis/cache/locker 三档启用位同样随 setup 选项程序化写入（守护测试：`TestSetupInfraOverridesEnableTriad`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时由 testhelper 注入固定测试值、非空保持原值（守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）。
 
-## 三个清理/监听开关的交互
-
-| 开关 | 作用 | 交互 |
-|------|------|------|
-| `app.clear_example_file` | 删除 `config.example.toml` | 独立生效（未守护） |
-| `app.clear_config_file` | 删除 `config.toml` | 若同时开启 `watch_config_enabled` 则跳过删除（未守护） |
-| `app.watch_config_enabled` | 监听配置**目录**（原子保存换 inode 不失效），热重载 | 热重载为原子整体替换（`config.Swap`）（守护测试：`TestSwapAtomicity`、`TestConcurrentSwapAndRead`、`TestFileServerWatchAfterRemoveRecreate`、`TestFileServerWatchAfterRenameReplace`）；DB/Redis 连接等仍需重启（未守护） |
+测试进程（`testhelper` 的 setup）禁用 `.env`：主文件同目录的开发者 `.env` 不泄进测试——变量引用取不到它的值，它的 `<前缀>_APP_ENV` 也不翻转测试档位（测试档位由 `SetupOptions.Env` 以旗标级注入，守护测试：`TestSetupEnvDrivesOverlayDiscovery`、`TestSetupIgnoresDotenvNextToConfig`）。
 
 ## 配置验证
 
@@ -295,4 +355,6 @@ export TEST_CONFIG_PATH=/path/to/config.toml   # 仅测试进程生效（testhel
 ./main -conf=config.toml -mode=user
 ```
 
-未识别的键（结构体没有对应字段的键——拼错的键、已退役的键与段）不生效，解析时告警并列出键名，只告警不报错：存量配置带退役键不会导致启动失败。`[modules.<name>]` 段内直接写下的键属模块私有配置通道，不在告警之列；段名无对应模块、经隐式中间表写下的嵌套键同样告警（守护测试：`TestParseConfigWarnsUnknownKeys`、`TestParseConfigWarnsUnknownModuleSections`）。环境标识未识别、链路采样率未配的告警同走此通道。启动与热重载都经同一解析入口：启动期告警在日志初始化之后输出到应用日志（配置解析先于日志初始化，直接输出只到标准错误流、进不了文件日志），热重载同路径（守护测试：`TestReloadConfigEmitsWarnings`、`TestServerLifecycleConfigWarningsInAppLog`）。
+加载链 fail-loud：配置文件缺失、必选变量（`${VAR:?消息}`）未设置、`file:` secrets 文件缺失或为空、覆盖层存在但不可读，均启动报错；校验不过同样报错（连接名重复或为空、`isolation` 非法取值、出厂默认密钥上生产、`[job].timeout` 负数等，守护测试：`TestValidate_DuplicateConnectName`、`TestValidate_IsolationIllegalValue`、`TestValidate_DefaultSecretRejectedInProd`、`TestValidateJobTimeoutMovedIntoNumeric`）。未识别的键（结构体没有对应字段的键——拼错的键、已退役的键与段）不生效，解析时告警并列出键名，只告警不报错：存量配置带退役键不会导致启动失败。未声明结构体的模块段内键不在告警之列；声明了结构体的模块段内未声明键同样点名告警（见「模块私有段」）；段名无对应模块告警。环境标识未识别、链路采样率未配、`secret`/`encryption_key` 留空的告警同走此通道。启动与热重载都经同一解析入口：启动期告警在日志初始化之后输出到应用日志（配置解析先于日志初始化，直接输出只到标准错误流、进不了文件日志），热重载同路径且只在重载被接受时输出（守护测试：`TestParseConfigWarnsUnknownKeys`、`TestParseConfigReturnsWarnings`、`TestReloadConfigEmitsWarnings`、`TestServerLifecycleConfigWarningsInAppLog`）。
+
+**数值口径**：数值键负数与越界一律**解析期报错**（带上界的键：`[app].idgen_worker_id` 合法 0-1023、`[app.trace].sample_ratio` 合法 0.0-1.0），报错文案点名键、实际取值、合法范围与 0 的语义（守护测试：`TestValidateNumericRanges`）；启动与热重载同口径——重载候选校验不过即拒绝整次重载。0 一律放行：缺省型取缺省（消费点经 `internal/config/defaults.go` 的取值方法补齐——缺省值单一来源）；0 自带语义的键按自身语义生效：`[job].timeout` 0 = 关闭超时、Redis `db` 0 = 缺省库、`[app].idgen_worker_id` 0 = 单进程形态、`[app.trace].sample_ratio` 0 = 全丢弃、`[app].config_poll_interval` 0 = 关闭轮询。example 与本文档写着的缺省数字由守护测试与常量对拍（`TestExampleDefaultNumbersMatchConstants`、`TestDocsDefaultNumbersMatchConstants`），任一侧漂移即测试失败。

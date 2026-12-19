@@ -18,11 +18,7 @@ import (
 	"server-api/internal/global"
 )
 
-// 登录限流默认限额（[server.<port>].rate_limit 限额 <=0 时取值）。
 const (
-	loginRateDefaultIPPerMinute      int64 = 10
-	loginRateDefaultAccountPerMinute int64 = 5
-
 	// loginRateMaxBodyBytes 账号提取的 body 预读上限（1MB）：登录为公开
 	// 预认证端点，本件自有上限比端口全局链的请求体上限（[server].max_body_bytes，
 	// 缺省 10MiB）在缺省配置下更小、不随它变化——超长 body 不全量缓冲。
@@ -109,7 +105,8 @@ func gateLoginRateLimit(port string, limit gin.HandlerFunc) gin.HandlerFunc {
 	}
 }
 
-// loginRateLimits 挂载期读端口段限额（<=0 取默认：IP 10/min、账号 5/min）。
+// loginRateLimits 挂载期读端口段限额（未配置（0）取集中缺省：IP 10/min、
+// 账号 5/min）。
 func loginRateLimits(port string) (ipPerMinute, accountPerMinute int64) {
 	cnf := global.Config()
 	section := &cnf.Server.User.RateLimit
@@ -117,14 +114,7 @@ func loginRateLimits(port string) (ipPerMinute, accountPerMinute int64) {
 		section = &cnf.Server.Admin.RateLimit
 	}
 
-	ipPerMinute, accountPerMinute = section.IPPerMinute, section.AccountPerMinute
-	if ipPerMinute <= 0 {
-		ipPerMinute = loginRateDefaultIPPerMinute
-	}
-	if accountPerMinute <= 0 {
-		accountPerMinute = loginRateDefaultAccountPerMinute
-	}
-	return ipPerMinute, accountPerMinute
+	return section.IPPerMinuteOrDefault(), section.AccountPerMinuteOrDefault()
 }
 
 // loginRateLimitEnabled 每请求读端口段 enabled：nil=默认开（安全默认，
