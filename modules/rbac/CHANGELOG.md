@@ -4,6 +4,25 @@
 
 ## 未发布
 
+## 0.2.5（2026-12-23）
+
+### 新增
+
+- 存量库菜单补种命令 `rbac:backfill-menus`（`-mode=cmd`）：菜单基线只在菜单表为空时一次性建线，存量库后续版本新增页面的菜单行不会自动长出、预置角色的菜单绑定随之缺位；本命令按登记种子的菜单树逐节点补种缺失行并补齐预置角色的菜单绑定。只加不删、幂等可重跑：按 path 含软删查、存在即跳过（不复活被删菜单、不覆盖管理员改名/调序/隐藏）；软删父下的缺行子不补；空 path 节点（按钮级）不补；软删绑定 = 管理员显式解绑，不回填；角色不存在（含软删）静默跳过。内嵌与 `rbac:sync-permissions` 同源的权限点增量同步（补建页面的入口权限点本轮即解析落值），权限点归属补解析随跑，末尾权限集缓存全失效。与默认数据种子共用种子互斥锁（被他持本轮跳过、重跑即完成），同步锁被他持报占用。出口汇总日志 `rbac: menus backfilled summary`（`created`/`roles`/`granted`，空转同样留痕）+ 逐角色明细；与 `rbac:sync-permissions` / `rbac:grant-preset-permissions` 各补存量库升级缺口的一段，互不依赖、可任意顺序重跑
+
+### 修复
+
+- golangci-lint 门禁清零（模板 v0.5.9 基线起 lint 纳入 pre-commit / CI 门禁）：方言名改 `db.Name()` 直取（去掉对嵌入字段 `Dialector` 的冗余选择符，三处）、角色数据范围的 `switch` 改标签化、删除 departments 包未被调用的 `uniqueIDs` 拷贝（正本在 dao 包）
+
+### 测试
+
+- 补种用例数据面清理收窄：权限点行按内嵌同步前的 id 基线删除，不再按路径宽匹配——其他来源、其他用例的权限点行不受波及（与补授用例同口径）
+- 补种命令闭包冒烟轮：真实装配（`Module.Register`）经 `registry.CommandByName` 取命令闭包执行，断言两段运维契约日志键（`rbac: menus backfilled summary` 与逐角色 `rbac: preset menu bindings granted`）经闭包照常输出——实现体直跑覆盖不到闭包的折算与明细段
+
+### 变更
+
+- **模板基线同步 v0.5.10：sqlite 方言换纯 Go**（framework v0.5.6，modernc.org/sqlite v1.64.0）：全链路不再依赖 CGO——`CGO_ENABLED=0` 全量测试通过，`make build:linux` 产物 sqlite 开箱可用，Dockerfile 不再装 gcc。约束错误消息文本形态变为 `constraint failed: UNIQUE constraint failed: <表列> (2067)`，按完整文本断言的调用方注意。**glebarez 冲突注意**：项目依赖图若含 `github.com/glebarez/sqlite`（gorm 纯 Go 驱动，注册名同为 `sqlite`），与本方言同进程启动即 init panic——升级时移除该依赖或统一改走本方言。v0.5.10 另接入 framework v0.5.6（sqlite 重建表撞依赖视图修复，附迁移幂等守护用例）与 testhelper PostgreSQL 档两处用例修，对模块无行为影响
+
 ## 0.2.4（2026-12-19）
 
 ### 新增
