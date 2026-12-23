@@ -146,7 +146,7 @@ func TestReplaceUserRolesConcurrentLastSuperHolder(t *testing.T) {
 	bind := NewRbacUserRole()
 
 	rowLockDialect := false
-	switch db.Dialector.Name() {
+	switch db.Name() {
 	case "mysql", "postgres":
 		rowLockDialect = true
 	}

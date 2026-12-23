@@ -54,7 +54,7 @@ func TestMigrateDropsLegacyPermissionIndex(t *testing.T) {
 	// 无前缀长度语法，全列建）
 	require.NoError(t, db.AutoMigrate(&model.Permission{}))
 	legacyDDL := "CREATE INDEX idx_api_point ON permissions (method, path)"
-	if db.Dialector.Name() == "mysql" {
+	if db.Name() == "mysql" {
 		legacyDDL = "CREATE INDEX idx_api_point ON permissions (method, path(170))"
 	}
 	require.NoError(t, db.Exec(legacyDDL).Error)

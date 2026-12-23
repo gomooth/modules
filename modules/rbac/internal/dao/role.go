@@ -293,10 +293,10 @@ func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, 
 		return false, xerror.NewXCode(xcode.DBRequestParamError)
 	}
 	scope := seed.DataScope
-	switch {
-	case scope == 0:
+	switch scope {
+	case 0:
 		scope = attr.DataScopeSelfDept
-	case scope == attr.DataScopeCustom:
+	case attr.DataScopeCustom:
 		return false, xerror.NewXCode(xcode.DBRequestParamError)
 	default:
 		if _, err := attr.ParseDataScope(uint8(scope)); err != nil {

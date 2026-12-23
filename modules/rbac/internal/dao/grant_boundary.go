@@ -286,7 +286,7 @@ func ensurePermissionsExist(db *gorm.DB, permissionIDs []uint) error {
 // 返回的包装作用于查询链末（finisher 之前）。
 func rowLocking(tx *gorm.DB) func(*gorm.DB) *gorm.DB {
 	return func(q *gorm.DB) *gorm.DB {
-		switch tx.Dialector.Name() {
+		switch tx.Name() {
 		case "mysql", "postgres":
 			return q.Clauses(clause.Locking{Strength: "UPDATE"})
 		default:

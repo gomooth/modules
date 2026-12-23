@@ -138,17 +138,3 @@ func toEntity(d *model.Department) *entity {
 		ParentID: d.ParentID, Title: d.Title, Sort: d.Sort, State: d.State,
 	}
 }
-
-// uniqueIDs 去重保序。
-func uniqueIDs(ids []uint) []uint {
-	seen := make(map[uint]struct{}, len(ids))
-	out := make([]uint, 0, len(ids))
-	for _, id := range ids {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	return out
-}
