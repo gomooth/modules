@@ -34,6 +34,14 @@ type IMenu interface {
 	// CreateBaseline 菜单树基线一次性建线（含软删全表计数 >0 即返 false 不写；
 	// 否则单事务递归建行，页面入口权限点经回调解析为 permission_id）。
 	CreateBaseline(ctx context.Context, seeds []model.MenuSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error)
+	// BackfillMissing 增量菜单补种（只加不删）：种子树按 path 含软删逐节点
+	// 幂等补建缺失行——已存在（含软删）跳过，绝不复活被删菜单、绝不覆盖
+	// 管理员修改；软删父下的缺行子不补（不挂到已删父下）；空 path 节点无法
+	// 按 path 幂等匹配，不补。逐节点独立写入、无事务（与基线建线的整树同生
+	// 同滚不同）：中途失败已建行保留，重跑续补。页面入口权限点经回调解析为
+	// permission_id（解析不到落 0 不阻断）。返回补建的菜单 path（建线序——
+	// 父先于子）。
+	BackfillMissing(ctx context.Context, seeds []model.MenuSeed, resolvePermission func(method, path string) (uint, bool)) ([]string, error)
 }
 
 type menu struct {

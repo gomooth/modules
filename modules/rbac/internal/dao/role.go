@@ -53,6 +53,14 @@ type IRole interface {
 	// 解析为权限点 id（回调在事务外执行——可能查库）；解析不到的引用跳过。
 	// 角色不存在（含软删）→ (0, nil)。返回新增绑定条数。
 	GrantPermissions(ctx context.Context, roleTitle string, refs []string, resolve func(method, path string) (uint, bool)) (added int, err error)
+	// GrantMenus 预置角色菜单绑定补齐（只加不删；与 GrantPermissions 同形）：
+	// 按角色名定位未删角色，为清单中角色尚缺的菜单绑定补行——已有绑定不重复、
+	// 清单外既有绑定不动；软删绑定 = 管理员显式解绑，命中的引用直接跳过
+	// （不复活、不新建、不计新增——(role_id, menu_id) 唯一索引含软删行，恰好
+	// 挡住新建）。refs 形态与 RoleSeed.Menus 一致（菜单前端路由 path），经
+	// resolve 回调解析为菜单 id（回调在事务外执行——可能查库）；解析不到的
+	// 引用跳过。角色不存在（含软删）→ (0, nil)。返回新增绑定条数。
+	GrantMenus(ctx context.Context, roleTitle string, refs []string, resolve func(path string) (uint, bool)) (added int, err error)
 }
 
 type role struct {
@@ -392,6 +400,64 @@ func (u *role) GrantPermissions(ctx context.Context, roleTitle string, refs []st
 				continue
 			}
 			if err := tx.Create(&model.RolePermission{RoleID: role.ID, PermissionID: pid}).Error; err != nil {
+				return err
+			}
+			added++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, wrapDBErr(err)
+	}
+	return added, nil
+}
+
+// GrantMenus 预置角色菜单绑定补齐（命令 rbac:backfill-menus 的写路径；契约见
+// IRole.GrantMenus）。与 GrantPermissions 同形：引用解析在事务外（回调可能查库
+// ——事务内不得再从连接池取连接），补缺在单事务内（现状集读与写入同事务）。
+func (u *role) GrantMenus(ctx context.Context, roleTitle string, refs []string, resolve func(path string) (uint, bool)) (int, error) {
+	if len(roleTitle) == 0 {
+		return 0, xerror.NewXCode(xcode.DBRequestParamError)
+	}
+	menuIDs := resolveSeedMenuIDs(refs, resolve)
+	if len(menuIDs) == 0 {
+		return 0, nil
+	}
+	added := 0
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var role model.Role
+		if err := tx.Where("title = ?", roleTitle).First(&role).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil // 角色不存在（含软删）：静默跳过，不报错不建行
+			}
+			return err
+		}
+		// 现状一次 Unscoped 读拆「活跃集 + 软删集」：软删绑定 = 管理员显式解绑
+		// 的授权，补绑不得静默加回——命中的 menu_id 直接跳过（不复活、不新建、
+		// 不计新增；同键唯一索引含软删行，恰好挡住新建路径）
+		var rows []model.RoleMenu
+		if err := tx.Unscoped().Model(&model.RoleMenu{}).
+			Where("role_id = ?", role.ID).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		have := make(map[uint]struct{}, len(rows))
+		unbound := make(map[uint]struct{})
+		for _, r := range rows {
+			if r.DeletedAt.Valid {
+				unbound[r.MenuID] = struct{}{}
+				continue
+			}
+			have[r.MenuID] = struct{}{}
+		}
+		for _, mid := range menuIDs {
+			if _, ok := have[mid]; ok {
+				continue
+			}
+			if _, ok := unbound[mid]; ok {
+				continue
+			}
+			if err := tx.Create(&model.RoleMenu{RoleID: role.ID, MenuID: mid}).Error; err != nil {
 				return err
 			}
 			added++

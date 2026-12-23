@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 
 	fwmod "github.com/gomooth/framework/module"
 	"github.com/gomooth/xerror"
@@ -163,6 +164,31 @@ func (m *module) Register() {
 			}
 			for _, role := range sortedGrantRoles(added) {
 				slog.InfoContext(ctx, "rbac: preset permissions granted", "role", role, "added", added[role])
+			}
+			return nil
+		},
+	})
+
+	// 存量库菜单补种命令：-mode=cmd -cmd.name=rbac:backfill-menus（菜单基线
+	// 一次性建线，存量库后续版本新增页面的菜单行不会自动长出——按种子菜单树
+	// 逐节点补种缺失行并补齐预置角色的菜单绑定；只加不删，管理员删除的菜单与
+	// 解绑的绑定不被回填；内嵌与 rbac:sync-permissions 同源的增量同步，装后
+	// 第三步，可重复执行；种子互斥锁被他持本轮跳过——与默认数据种子同款）
+	registry.RegisterCommand(registry.Command{
+		Name: "rbac:backfill-menus",
+		Run: func(ctx context.Context, args map[string]string) error {
+			res, err := BackfillMenus(ctx)
+			if err != nil {
+				if errors.Is(err, core.ErrSyncOccupied) {
+					return xerror.NewXCode(ecode.SyncOccupied)
+				}
+				return err
+			}
+			if len(res.CreatedMenus) > 0 {
+				slog.InfoContext(ctx, "rbac: menus backfilled", "created", strings.Join(res.CreatedMenus, ","))
+			}
+			for _, role := range sortedGrantRoles(res.GrantedMenus) {
+				slog.InfoContext(ctx, "rbac: preset menu bindings granted", "role", role, "added", res.GrantedMenus[role])
 			}
 			return nil
 		},
