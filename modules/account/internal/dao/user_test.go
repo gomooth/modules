@@ -139,17 +139,19 @@ func TestCreateAndBindThirdUser_CreateNewWhenAbsent(t *testing.T) {
 }
 
 // TestVWUserPaginateAccountLike filter 查询构造（风险位补位）：零值
-// 不筛选、AccountLike 模糊命中（buildFilter 拼接路径的真实行为断言）。
+// 不筛选、AccountLike 模糊命中与通配符按字面匹配（buildFilter 拼接路径的
+// 真实行为断言——用户输入的 % 与 _ 不得展开为通配符）。
 func TestVWUserPaginateAccountLike(t *testing.T) {
 	ctx := context.Background()
 	acc1, acc2 := "filter-like-a@t.com", "filter-like-b@t.com"
-	for _, acc := range []string{acc1, acc2} {
+	accPct, accUnder := "filter-like-%x@t.com", "filter-like-_x@t.com"
+	for _, acc := range []string{acc1, acc2, accPct, accUnder} {
 		db, _ := global.Database().Get("platform")
 		db.Unscoped().Where("account = ?", acc).Delete(&model.User{})
 	}
 	t.Cleanup(func() {
 		db, _ := global.Database().Get("platform")
-		db.Unscoped().Where("account IN ?", []string{acc1, acc2}).Delete(&model.User{})
+		db.Unscoped().Where("account IN ?", []string{acc1, acc2, accPct, accUnder}).Delete(&model.User{})
 	})
 	pwd, err := userutil.Sum("filter-pass-123")
 	require.NoError(t, err)
@@ -157,19 +159,45 @@ func TestVWUserPaginateAccountLike(t *testing.T) {
 		&model.User{Account: acc1, Nickname: "过滤A", Password: pwd, State: 1}, &model.UserStat{}))
 	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)},
 		&model.User{Account: acc2, Nickname: "过滤B", Password: pwd, State: 1}, &model.UserStat{}))
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)},
+		&model.User{Account: accPct, Nickname: "过滤百分号", Password: pwd, State: 1}, &model.UserStat{}))
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)},
+		&model.User{Account: accUnder, Nickname: "过滤下划线", Password: pwd, State: 1}, &model.UserStat{}))
 
 	// 零值 filter：全量（两条都见）
-	recs, total, err := NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{}))
+	_, total, err := NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{}))
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, int(total), 2, "零值 filter 不筛选")
 
 	// AccountLike 模糊：只命中 like-a
-	recs, _, err = NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{AccountLike: "filter-like-a"}))
+	recs, _, err := NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{AccountLike: "filter-like-a"}))
 	require.NoError(t, err)
 	assert.Len(t, recs, 1, "AccountLike 模糊命中唯一")
 	if len(recs) == 1 {
 		assert.Equal(t, acc1, recs[0].Account)
 	}
+
+	// AccountLike 含 %：按字面匹配，只命中账号含字面 % 的那个
+	// （此前未转义，% 为通配符——"filter-like-%" 等价 "%filter-like-%%" 即全表）
+	recs, _, err = NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{AccountLike: "filter-like-%"}))
+	require.NoError(t, err)
+	assert.Len(t, recs, 1, "AccountLike 含 % 应按字面匹配，只命中含字面 % 的账号")
+	if len(recs) == 1 {
+		assert.Equal(t, accPct, recs[0].Account)
+	}
+
+	// AccountLike 含 _：按字面匹配，只命中账号含字面 _ 的那个（此前 _ 展开为任意单字符）
+	recs, _, err = NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{AccountLike: "filter-like-_"}))
+	require.NoError(t, err)
+	assert.Len(t, recs, 1, "AccountLike 含 _ 应按字面匹配，只命中含字面 _ 的账号")
+	if len(recs) == 1 {
+		assert.Equal(t, accUnder, recs[0].Account)
+	}
+
+	// 普通模糊不受转义影响：四条夹具全部命中
+	recs, _, err = NewVWUser().Paginate(ctx, dbquery.NewQuery(filter.User{AccountLike: "filter-like-"}))
+	require.NoError(t, err)
+	assert.Len(t, recs, 4, "AccountLike 普通模糊应命中全部四条夹具")
 }
 
 // TestUpdateRejectsEmptyGenres Update 空角色列表拒绝（DAO 层防线）：
@@ -507,4 +535,85 @@ func TestIsUniqueConstraintErrDialects(t *testing.T) {
 			assert.Equal(t, c.want, IsUniqueConstraintErr(c.err), "err=%v", c.err)
 		})
 	}
+}
+
+// TestUpdateEmailIfBlank 空邮箱定向补填：空邮箱写入且读回等于入参；已有邮箱
+// 零写入（返回 false，原值保留）；入参缺漏拒绝。
+func TestUpdateEmailIfBlank(t *testing.T) {
+	ctx := context.Background()
+	account := "oidc-email-blank"
+	cleanupUserRowsByAccount(account)
+	t.Cleanup(func() { cleanupUserRowsByAccount(account) })
+
+	record := &model.User{Account: account, Nickname: "补邮箱", Password: "x", State: 1}
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)}, record,
+		&model.UserStat{FromPlatformID: attr.UserFromPlatformAccount}))
+	db, err := global.Database().Get(DBName())
+	require.NoError(t, err)
+
+	// 空邮箱 → 补填成功，读回等于入参
+	wrote, err := NewUser().UpdateEmailIfBlank(ctx, record.ID, "fill@t.com")
+	require.NoError(t, err)
+	assert.True(t, wrote, "空邮箱应补填成功")
+	var got model.User
+	require.NoError(t, db.Where("id = ?", record.ID).First(&got).Error)
+	assert.Equal(t, "fill@t.com", got.Email, "补填后邮箱应等于入参")
+
+	// 已有邮箱 → 零写入（false），原值保留
+	wrote, err = NewUser().UpdateEmailIfBlank(ctx, record.ID, "other@t.com")
+	require.NoError(t, err)
+	assert.False(t, wrote, "已有邮箱不得再写")
+	require.NoError(t, db.Where("id = ?", record.ID).First(&got).Error)
+	assert.Equal(t, "fill@t.com", got.Email, "已有邮箱应原样保留")
+
+	// 入参缺漏拒绝
+	_, err = NewUser().UpdateEmailIfBlank(ctx, 0, "a@t.com")
+	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "主键为空应拒绝，实际: %v", err)
+	_, err = NewUser().UpdateEmailIfBlank(ctx, record.ID, "")
+	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "空邮箱入参应拒绝，实际: %v", err)
+}
+
+// TestSoftDeleteCascadeOIDC 级联软删：用户与其 OIDC 绑定行同事务软删
+// （Unscoped 下两行 DeletedAt 均置位）；无绑定用户照常软删；主键为空拒绝。
+func TestSoftDeleteCascadeOIDC(t *testing.T) {
+	ctx := context.Background()
+	account := "oidc-cascade-del"
+	cleanupUserRowsByAccount(account)
+	t.Cleanup(func() { cleanupUserRowsByAccount(account) })
+
+	record := &model.User{Account: account, Nickname: "级联删", Password: "x", State: 1}
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)}, record,
+		&model.UserStat{FromPlatformID: attr.UserFromPlatformAccount}))
+	db, err := global.Database().Get(DBName())
+	require.NoError(t, err)
+
+	const providerID = uint(9601)
+	bind := &model.OIDCAccountBind{ProviderID: providerID, UserID: record.ID, Subject: "subject-cascade-x"}
+	require.NoError(t, db.Create(bind).Error)
+	t.Cleanup(func() {
+		db.Unscoped().Where("provider_id = ?", providerID).Delete(&model.OIDCAccountBind{})
+	})
+
+	require.NoError(t, NewUser().SoftDeleteCascadeOIDC(ctx, record.ID))
+
+	var gotUser model.User
+	require.NoError(t, db.Unscoped().Where("id = ?", record.ID).First(&gotUser).Error)
+	assert.True(t, gotUser.DeletedAt.Valid, "用户应已软删")
+	var gotBind model.OIDCAccountBind
+	require.NoError(t, db.Unscoped().Where("id = ?", bind.ID).First(&gotBind).Error)
+	assert.True(t, gotBind.DeletedAt.Valid, "绑定行应随用户级联软删")
+
+	// 无绑定用户照常软删
+	solo := &model.User{Account: "oidc-cascade-solo", Nickname: "无绑定", Password: "x", State: 1}
+	require.NoError(t, NewUser().Create(ctx, []int8{int8(attr.RoleUser)}, solo,
+		&model.UserStat{FromPlatformID: attr.UserFromPlatformAccount}))
+	t.Cleanup(func() { cleanupUserRowsByAccount("oidc-cascade-solo") })
+	require.NoError(t, NewUser().SoftDeleteCascadeOIDC(ctx, solo.ID))
+	var gotSolo model.User
+	require.NoError(t, db.Unscoped().Where("id = ?", solo.ID).First(&gotSolo).Error)
+	assert.True(t, gotSolo.DeletedAt.Valid, "无绑定用户应照常软删")
+
+	// 主键为空拒绝
+	err = NewUser().SoftDeleteCascadeOIDC(ctx, 0)
+	assert.True(t, xerror.IsXCode(err, xcode.DBRequestParamError), "主键为空应拒绝，实际: %v", err)
 }

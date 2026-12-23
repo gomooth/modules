@@ -24,7 +24,7 @@ mooth add-face demo --face consumer
 
 ## 生成后收尾
 
-无必做手工步骤。验证同 new-module：`go test ./... -short`（收尾 build 已内建）
+无必做手工步骤。验证同 new-module：`make test-short`（收尾 build 已内建）
 
 ## 错误与注意
 

@@ -1,16 +1,19 @@
-package database
+package database_test
 
 import (
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gomooth/framework/dbutil/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+
+	"server-api/internal/database"
+	"server-api/testhelper"
 )
 
 // 迁移禁外键：模板规则「禁止外键约束，引用外部表 id 做软约束」。
@@ -35,8 +38,8 @@ func TestAutoMigrateSkipsForeignKey(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, AutoMigrateWithComment(db, &fkParent{}, "父表"), "主表迁移")
-	require.NoError(t, AutoMigrateWithComment(db, &fkChild{}, "子表"), "子表迁移")
+	require.NoError(t, database.AutoMigrateWithComment(db, &fkParent{}, "父表"), "主表迁移")
+	require.NoError(t, database.AutoMigrateWithComment(db, &fkChild{}, "子表"), "子表迁移")
 
 	var fks []map[string]any
 	require.NoError(t, db.Raw("PRAGMA foreign_key_list(fk_children)").Scan(&fks).Error)
@@ -56,16 +59,25 @@ type updProbe struct {
 
 func (*updProbe) TableName() string { return "upd_probe_test" }
 
-// mysqlTestDB 本地 mysql 连接（不可达时 skip——CI sqlite 形态）。
+// mysqlTestDB 测试配置声明的 mysql 连接：方言门控以配置声明为准（未声明即
+// 跳过——CI sqlite 形态），不按连通性判定；声明后的连接失败显式报错而非
+// 静默跳过（与 pgTestDB 同一口径）。病态配置（声明 mysql 但连接串为空）同
+// migrator_lock_test.go 的 pgTestDSN 口径：显式跳过并注明，不把空串当可用串
+// 去开门——误配置无害缺测，FAIL 反而把它升格为构建红；真连接失败仍 Fatalf
+// fail-loud。
 func mysqlTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := "root:@tcp(127.0.0.1:3306)/gomooth_platform?charset=utf8mb4&parseTime=true&loc=Local"
+	testhelper.SkipUnlessDialect(t, "mysql")
+	dsn := strings.TrimSpace(testhelper.TestDSN("mysql"))
+	if dsn == "" {
+		t.Skipf("测试配置已声明 mysql 但连接串为空（检查配置），跳过 MySQL 用例")
+	}
 	db, err := gorm.Open(mysql.New(mysql.Config{
 		DSN:                      dsn,
 		DisableDatetimePrecision: true, // 对齐 dbutil 生产连接（MySQL 5.6 前兼容）
 	}), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	if err != nil {
-		t.Skip("本地 mysql 不可达，跳过 ON UPDATE 用例")
+		t.Fatalf("连接 MySQL 测试库失败: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = db.Exec("DROP TABLE IF EXISTS upd_probe_test").Error
@@ -80,7 +92,7 @@ func mysqlTestDB(t *testing.T) *gorm.DB {
 func TestAutoMigrateAddsOnUpdateForMySQL(t *testing.T) {
 	db := mysqlTestDB(t)
 
-	require.NoError(t, AutoMigrateWithComment(db, &updProbe{}, "探针"), "首次迁移")
+	require.NoError(t, database.AutoMigrateWithComment(db, &updProbe{}, "探针"), "首次迁移")
 
 	var tblName, ddl string
 	require.NoError(t, db.Raw("SHOW CREATE TABLE upd_probe_test").Row().Scan(&tblName, &ddl))
@@ -89,7 +101,7 @@ func TestAutoMigrateAddsOnUpdateForMySQL(t *testing.T) {
 	}
 
 	// 幂等：二跑不炸
-	require.NoError(t, AutoMigrateWithComment(db, &updProbe{}, "探针"), "重复迁移幂等")
+	require.NoError(t, database.AutoMigrateWithComment(db, &updProbe{}, "探针"), "重复迁移幂等")
 
 	// 列序归位：三时间列物理移到表末（ORDINAL_POSITION 断言）
 	var maxBiz int
@@ -114,5 +126,5 @@ func TestAutoMigrateAddsOnUpdateForMySQL(t *testing.T) {
 func TestAutoMigrateOnUpdateSqliteNoop(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/upd.db"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, AutoMigrateWithComment(db, &updProbe{}, "探针"))
+	require.NoError(t, database.AutoMigrateWithComment(db, &updProbe{}, "探针"))
 }

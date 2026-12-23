@@ -18,6 +18,7 @@ const (
 	UserFromPlatformGoogle                     // 谷歌
 	UserFromPlatformTwitter                    // Twitter
 	UserFromPlatformTiktok                     // Tiktok
+	UserFromPlatformOIDC                       // OIDC 统一身份认证
 )
 
 func ParseUserFromPlatform(str string) UserFromPlatform {
@@ -31,6 +32,8 @@ func ParseUserFromPlatform(str string) UserFromPlatform {
 		return UserFromPlatformWechat
 	case "alipay", "alipay-mp":
 		return UserFromPlatformAlipay
+	case "oidc":
+		return UserFromPlatformOIDC
 	default:
 		return UserFromPlatformUndefined
 	}

@@ -27,7 +27,7 @@ func pointProducerRedisAt(t *testing.T, mr *miniredis.Miniredis, db int, passwor
 func queueLen(t *testing.T, opts *goredis.Options, key string) int64 {
 	t.Helper()
 	client := goredis.NewClient(opts)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	n, err := client.LLen(context.Background(), key).Result()
 	require.NoError(t, err)
 	return n
@@ -67,7 +67,7 @@ func TestRedisProducerFactoryUsesConfiguredPassword(t *testing.T) {
 
 	// 夹具自证：无密码连接确实被拒（防止认证要求失效时用例空转）
 	noauth := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	defer noauth.Close()
+	defer func() { _ = noauth.Close() }()
 	assert.Error(t, noauth.Ping(context.Background()).Err(), "夹具自证：无密码连接应被拒")
 
 	p, err := mqhelper.EngineProducer("redis")

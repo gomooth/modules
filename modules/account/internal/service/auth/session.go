@@ -10,7 +10,9 @@ import (
 
 // Session 面差异件上下文：user/admin 两面共用本包（面无关段）的归一
 // 实现，面差异经 Session 注入、由面段薄包装构造。Service 恒空结构体
-// （分层约定：无状态、差异件经参数显式传递）。
+// （分层约定：无状态、差异件经参数显式传递）。装配例外：管理端差异件
+// 因有两个面段消费方住面无关包（session_admin.go，AdminSession）；用户端
+// 无第二消费者，不为对称提升。
 type Session struct {
 	// Face 面标识：写入 refresh token 的 face 扩展数据——跨面 refresh 在
 	// 对端刷新点直接拒绝（不触发族吊销）。

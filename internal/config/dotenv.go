@@ -128,6 +128,6 @@ func LoadDotenv(path string) (map[string]string, error) {
 		}
 		return nil, xerror.Wrap(err, "打开 .env 文件失败")
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return ParseDotenv(f)
 }

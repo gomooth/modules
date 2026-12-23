@@ -229,7 +229,7 @@ func TestAuthWithoutSignSkipsSignHeaderRequirement(t *testing.T) {
 	// 无 Sign 头 → 放行（其余头齐）
 	resp, err := http.DefaultClient.Do(newReq(false))
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode, "轻链无 Sign 头应放行（不带签名校验的端点）")
 
 	// 缺 App-Id → 仍拒（其余头必填语义不变）
@@ -237,7 +237,7 @@ func TestAuthWithoutSignSkipsSignHeaderRequirement(t *testing.T) {
 	req.Header.Del("App-Id")
 	resp2, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusBadRequest, resp2.StatusCode, "轻链仍要求 App-Id（MissRequired 400 口径）")
 }
 

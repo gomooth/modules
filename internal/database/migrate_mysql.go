@@ -13,7 +13,7 @@ import (
 // MySQL 模式等国产 MySQL 系随本分支生效）：
 //   - updated_at 加 `ON UPDATE CURRENT_TIMESTAMP`——gorm 约定（Updates
 //     自动维护）只覆盖 gorm 写入路径，DDL 层防御非 gorm 写入（手工 SQL/
-//     异构客户端）
+//     异构客户端）与 gorm 跳过 updated_at 的写法（UpdateColumns 等）
 //   - created_at/updated_at/deleted_at 三时间列物理移到表末（模型字段序
 //     约定=列末，本补丁把存量表列序同步归位）
 //

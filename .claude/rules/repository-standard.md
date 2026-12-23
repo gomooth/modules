@@ -98,7 +98,7 @@ func (u *vwUser) buildFilter(filter *filter.User, db *gorm.DB) *gorm.DB {
         db = u.db.Model(model.VWUser{})  // 必须，保证 Count 查询正确
     }
     if v := filter.AccountLike; len(v) > 0 {
-        db = db.Where("account like ?", fmt.Sprintf("%%%s%%", v))
+        db = db.Where("account LIKE ? "+database.LikeEscapeClause, "%"+database.EscapeLike(v)+"%")
     }
     if v := filter.State; v != nil {      // 指针：v != nil，不判断 *v
         db = db.Where("state = ?", v)

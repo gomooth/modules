@@ -45,7 +45,7 @@ migrate.go 缺失（非 new-module 产物）→ 报错指路。
 
 可选精修（repository-standard 要求）：枚举字段用 attr 业务类型——把 model 的 `Status int8` 改为 `Status attr.ProductStatus`。
 
-验证：`go test ./... -short`（收尾 go build 已由 mooth 命令内建；archtest 含在测试套内）
+验证：`make test-short`（收尾 go build 已由 mooth 命令内建；archtest 含在测试套内）
 
 ## 错误与注意
 

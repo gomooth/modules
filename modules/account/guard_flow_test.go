@@ -85,7 +85,7 @@ func TestAdminGuardFlow(t *testing.T) {
 	resp, err := http.Post(srv.URL+"/admin/account/auth/tokens", "application/json",
 		strings.NewReader(`{"account":"`+loginAccount+`","password":"guard-pass-123"}`))
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, "登录应成功（RESTful POST → 201）")
 	var login struct {
 		AccessToken string `json:"accessToken"`
@@ -96,7 +96,7 @@ func TestAdminGuardFlow(t *testing.T) {
 	// 无 token → 被拒（guard 确实在守卫）
 	resp1, err := http.Get(srv.URL + "/admin/account/users")
 	assert.NoError(t, err)
-	resp1.Body.Close()
+	_ = resp1.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp1.StatusCode, "无 token 应被 guard 拒绝")
 
 	// 带 token → 200（RESTFul + JWT + RoleSuper + 会话 store 全链走通）
@@ -105,7 +105,7 @@ func TestAdminGuardFlow(t *testing.T) {
 	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(login.AccessToken))
 	resp2, err := http.DefaultClient.Do(req)
 	assert.NoError(t, err)
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusOK, resp2.StatusCode, "带 token 的受保护路由应走通 guard 链")
 }
 
@@ -134,7 +134,7 @@ func TestUserGuardFlow(t *testing.T) {
 	resp, err := http.Post(srv.URL+"/user/account/auth/tokens", "application/json",
 		strings.NewReader(`{"account":"`+loginAccount+`","password":"user-pass-123"}`))
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, "登录应成功（RESTful POST → 201）")
 	var login struct {
 		AccessToken string `json:"accessToken"`
@@ -147,7 +147,7 @@ func TestUserGuardFlow(t *testing.T) {
 	require.NoError(t, err)
 	resp1, err := http.DefaultClient.Do(req1)
 	assert.NoError(t, err)
-	resp1.Body.Close()
+	_ = resp1.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp1.StatusCode, "无 token 应被 UserGuard 拒绝")
 
 	// 带 token 登出 → 200（RESTFul + JWT + RoleUser + 单端 store 全链走通）
@@ -156,7 +156,7 @@ func TestUserGuardFlow(t *testing.T) {
 	req2.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(login.AccessToken))
 	resp2, err := http.DefaultClient.Do(req2)
 	assert.NoError(t, err)
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusNoContent, resp2.StatusCode, "带 token 的登出应走通 UserGuard 链（RESTful DELETE → 204）")
 }
 
@@ -187,7 +187,7 @@ func TestSessionModeFlow(t *testing.T) {
 	postJSON := func(path, body string) (int, map[string]any) {
 		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var m map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&m)
 		return resp.StatusCode, m
@@ -209,7 +209,7 @@ func TestSessionModeFlow(t *testing.T) {
 	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(accessToken))
 	respA, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	respA.Body.Close()
+	_ = respA.Body.Close()
 	assert.Equal(t, http.StatusOK, respA.StatusCode, "stateless access 应过 guard")
 
 	// 刷新：一次性轮换（隔 1.1s 保证 iat 不同秒——同秒签发 JWT 确定性碰撞
@@ -246,7 +246,7 @@ func TestSessionModeFlow(t *testing.T) {
 	req2.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(accessS))
 	respB, err := http.DefaultClient.Do(req2)
 	require.NoError(t, err)
-	respB.Body.Close()
+	_ = respB.Body.Close()
 	assert.Equal(t, http.StatusOK, respB.StatusCode, "stateful access 应过滑动 guard")
 }
 
@@ -273,7 +273,7 @@ func TestRefreshBannedUserRejected(t *testing.T) {
 	postJSON := func(path, body string) (int, map[string]any) {
 		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var m map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&m)
 		return resp.StatusCode, m
@@ -336,7 +336,7 @@ func TestRefreshCrossFaceRejected(t *testing.T) {
 	postJSON := func(srvURL, path, body string) (int, map[string]any) {
 		resp, err := http.Post(srvURL+path, "application/json", strings.NewReader(body))
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var m map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&m)
 		return resp.StatusCode, m
@@ -392,7 +392,7 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 	postJSON := func(path, body string) (int, map[string]any) {
 		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var m map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&m)
 		return resp.StatusCode, m
@@ -411,7 +411,7 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(accessToken))
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode, "登出应走通 guard 链")
 
 	// 登出后的旧 refresh：401（残留续命防线）
@@ -454,7 +454,7 @@ func TestAccessCrossFaceRejected(t *testing.T) {
 		resp, err := http.Post(srv.URL+path, "application/json",
 			strings.NewReader(`{"account":"`+account+`","password":"cross-pass-123"}`))
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		require.Equal(t, http.StatusCreated, resp.StatusCode, "登录应成功")
 		var body struct {
 			AccessToken string `json:"accessToken"`
@@ -473,7 +473,7 @@ func TestAccessCrossFaceRejected(t *testing.T) {
 	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(adminToken))
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode,
 		"admin 面签发的 token 不应通过用户端口 guard（面绑定）")
 
@@ -483,7 +483,7 @@ func TestAccessCrossFaceRejected(t *testing.T) {
 	req2.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(userToken))
 	resp2, err := http.DefaultClient.Do(req2)
 	require.NoError(t, err)
-	resp2.Body.Close()
+	_ = resp2.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp2.StatusCode,
 		"user 面签发的 token 不应通过管理端口 guard")
 
@@ -493,7 +493,7 @@ func TestAccessCrossFaceRejected(t *testing.T) {
 	req3.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(userToken))
 	resp3, err := http.DefaultClient.Do(req3)
 	require.NoError(t, err)
-	resp3.Body.Close()
+	_ = resp3.Body.Close()
 	assert.Equal(t, http.StatusNoContent, resp3.StatusCode, "同面 token 的登出应走通 UserGuard 链")
 }
 
@@ -531,7 +531,7 @@ func TestAccessWithoutFaceClaimRejected(t *testing.T) {
 	req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(tokenStr))
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode,
 		"无 face claim 的存量形态 token 应被面校验拒绝（重登即得新形态）")
 }

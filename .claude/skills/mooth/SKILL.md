@@ -93,14 +93,14 @@ add-migration 缺省骨架返回跳过哨兵（不记账、每次启动重新参
 不回滚）——AI 生成后只需补测试：
 
 ```bash
-go test ./... -short
+make test-short
 ```
 
 - archtest 含在测试套内，仍是两仓版本漂移红线——生成物过不了，先 `mooth doctor`
   对拍（漂移在命令第一秒已被硬报错，走到这里多为手工改动冲突）
 - ecode 号段报错 → 补 `modules/<m>/README.md` 的 `ecode: Nxxx` 声明，或显式 `--ecode-start` 空段
-- `--engine` 非 redis 的追加（连带启用引擎接线）后建议全量 `go build ./... &&
-  go test ./...`：默认形态锚测试（queuer `TestNonRedisEnginesNotWiredByDefault`、
+- `--engine` 非 redis 的追加（连带启用引擎接线）后建议全量 `make test`（闸门态）：
+  默认形态锚测试（queuer `TestNonRedisEnginesNotWiredByDefault`、
   example `TestRedisConsumerOnly`）会红——预期信号，见 `references/module-additions.md`
 
 ## 本地联调（例外路径）

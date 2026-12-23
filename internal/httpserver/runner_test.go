@@ -15,12 +15,12 @@ import (
 // Start 必须当场返回（异步绑定形态会延到 ReportStartError 路径、调用方
 // 拿到 nil 以为已起）。
 func TestStartOccupiedAddrFails(t *testing.T) {
-	testhelper.SetupTest()
+	require.NoError(t, testhelper.SetupTest())
 	t.Cleanup(registry.ResetForTest)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	addr := ln.Addr().String()
 
 	r := NewRunner("occupy-test", registry.PortUser, addr, nil, 0)

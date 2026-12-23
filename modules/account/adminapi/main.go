@@ -5,6 +5,7 @@ import (
 
 	"server-api/modules/account/adminapi/auth"
 	"server-api/modules/account/adminapi/file"
+	"server-api/modules/account/adminapi/oidc"
 	"server-api/modules/account/adminapi/user"
 	"server-api/modules/account/internal/helper"
 	"server-api/shared/facepath"
@@ -19,6 +20,12 @@ func Register(router *gin.Engine) {
 
 	// 受保护组：仅喂业务域（安全组合单点 helper.AdminGuard， 反目标）
 	ra := router.Group(facepath.Prefix("admin", "account"), helper.AdminGuard()...)
+
+	// OIDC 域：[modules.account.oidc].enabled 启动态门控（缺省关=不挂路由不登记
+	// 豁免；表随基线建）；公开组域内自建，自助/管理路由收受保护组
+	if helper.OIDCEnabled() {
+		oidc.Register(router, ra)
+	}
 
 	user.Register(ra)
 	file.Register(ra)

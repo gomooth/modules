@@ -33,7 +33,7 @@ func TestVersionsGuarded(t *testing.T) {
 
 	resp, err := http.Get(srv.URL + "/admin/system/versions/current")
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "无 token 请求应被管理端鉴权链拒绝（401）")
 }
 

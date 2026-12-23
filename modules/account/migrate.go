@@ -12,6 +12,7 @@ import (
 
 // registerMigration 登记模块迁移：表所有权归模块（ 分布式迁移），
 // 操作模型即 DDL 权威（迁移侧副本已废除，单一定义）。
+// OIDC 两表随基线建、与 [modules.account.oidc].enabled 无关。
 func registerMigration() {
 	registry.RegisterMigration(migrate)
 }
@@ -24,13 +25,15 @@ func migrate(ctx context.Context) error {
 	}
 
 	tables := map[any]string{
-		&model.User{}:         "用户表",
-		&model.UserStat{}:     "用户统计",
-		&model.UserRole{}:     "用户角色",
-		&model.UserLoginLog{}: "用户登录日志",
-		&model.UserWechat{}:   "微信绑定",
-		&model.UserAlipay{}:   "支付宝绑定",
-		&model.OpenAPP{}:      "Open APP",
+		&model.User{}:            "用户表",
+		&model.UserStat{}:        "用户统计",
+		&model.UserRole{}:        "用户角色",
+		&model.UserLoginLog{}:    "用户登录日志",
+		&model.UserWechat{}:      "微信绑定",
+		&model.UserAlipay{}:      "支付宝绑定",
+		&model.OpenAPP{}:         "Open APP",
+		&model.OIDCProvider{}:    "OIDC 身份源配置",
+		&model.OIDCAccountBind{}: "OIDC 账号绑定",
 	}
 	for table, comment := range tables {
 		if err := database.AutoMigrateWithComment(db, table, comment); err != nil {

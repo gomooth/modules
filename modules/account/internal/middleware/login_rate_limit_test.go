@@ -309,6 +309,48 @@ func TestLoginRateLimitRedisPortIsolation(t *testing.T) {
 	}
 }
 
+// TestIPOnlyRateLimit 仅 IP 级一级限流（无账号语义公开端点）：达到
+// ip_per_minute 即 429；无 account 字段的 body 不触发账号级拦截——IP 限额
+// (3) 故意大于账号限额 (2)：若误挂账号级限流，无账号 body 走纯 IP 回退键
+// 第 3 次即以限额 2 触顶；仅 IP 级时应第 4 次才以限额 3 触顶。
+func TestIPOnlyRateLimit(t *testing.T) {
+	avoidMinuteBoundary(t)
+	setLoginRateLimitConfig(t, nil, 3, 2)
+
+	srv := newLoginRateTestServer([]gin.HandlerFunc{IPOnlyRateLimit("user")})
+	t.Cleanup(srv.Close)
+
+	body := `{"password":"no-account"}`
+	for i := 1; i <= 3; i++ {
+		resp := doLoginRateRequest(t, srv, body)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "第 %d 次无账号请求应放行（仅 IP 级，无账号维度）", i)
+	}
+	resp := doLoginRateRequest(t, srv, body)
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "第 4 次应被 IP 级限额 3 触顶")
+	assert.Equal(t, "3", resp.Header.Get("X-RateLimit-Limit"), "拒响应应来自 IP 级限流器（限额 3）")
+	assert.NotEmpty(t, resp.Header.Get("Retry-After"), "超限响应应带 Retry-After 头")
+}
+
+// TestIPOnlyRateLimitDisabled enabled=false 直通：先以默认开构造（enabled
+// 每请求读 global.Config()，热更语义），构造后置 false——超限额连发仍全 200。
+func TestIPOnlyRateLimitDisabled(t *testing.T) {
+	setLoginRateLimitConfig(t, nil, 3, 2)
+	mw := IPOnlyRateLimit("user")
+
+	// 构造后关停：显式 false 才关闭（nil=开）
+	disabled := false
+	config.Current().Server.User.RateLimit.Enabled = &disabled
+
+	srv := newLoginRateTestServer([]gin.HandlerFunc{mw})
+	t.Cleanup(srv.Close)
+
+	body := `{"password":"no-account"}`
+	for i := 1; i <= 4; i++ { // 超 IP 限额 3 仍应直通
+		resp := doLoginRateRequest(t, srv, body)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "enabled=false 第 %d 次请求应直通", i)
+	}
+}
+
 // TestLoginRateLimitStoreErrFailOpen Redis 运行期故障：放行不 500
 // （WithRateLimitFailOpen 生效——限流是软保护，不连坐登录可用性）。
 func TestLoginRateLimitStoreErrFailOpen(t *testing.T) {

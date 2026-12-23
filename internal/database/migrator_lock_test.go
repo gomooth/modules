@@ -19,24 +19,63 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"server-api/internal/config"
 	"server-api/internal/registry"
 )
 
-// pgTestDSN 取 PG 门控用例的连接串：testing.Short 或未设 PG_TEST_DSN 即跳过
-// （文案带变量名，-v 可见为何没跑）。本包内部测试（package database）看不到外部
-// 测试包 database_test 的 pgTestDB（migrate_pg_test.go），也不能 import testhelper
-// （它 import 本包，成环）——门控口径与 pgTestDB 的环境变量回退一致：PG_TEST_DSN
-// 是本包内部门控用例的唯一连接来源。
+// pgTestDSN 取 PG 门控用例的连接串，兼作门控：testing.Short 或方言未开启即跳过
+// （文案带变量名，-v 可见为何没跑）。开启判定以测试配置声明的驱动为准——声明
+// postgres 即开启，不按连通性探测；环境变量 PG_TEST_DSN 显式注入亦视同开启，
+// 且连接串优先取环境串（CI 与本地临时库经它注入），无环境串时回退配置声明串。
+// 本包内部测试（package database）看不到外部测试包 database_test 的 pgTestDB
+// （migrate_pg_test.go），也不能 import testhelper（它 import 本包，成环）——
+// 门控经 config.TestConfigDrivers 判定，主文件路径在本测试内解析：
+// TEST_CONFIG_PATH 非空用之，否则相对包目录的 ../../storage/config/config.toml
+// （go test 的 cwd 为包目录）；配置缺失/不可读视同无配置，只认 PG_TEST_DSN。
+// 病态配置（声明 postgres 但连接串为空）显式跳过并注明，不把空串当可用串——
+// 误配置无害缺测，FAIL 反而把它升格为构建红；真连接失败仍由调用方 fail-loud
+// （与 automigrate_test.go 的 mysqlTestDB 同一口径）。
 func pgTestDSN(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("short mode: skip PostgreSQL migration tests")
 	}
-	dsn := strings.TrimSpace(os.Getenv("PG_TEST_DSN"))
-	if dsn == "" {
-		t.Skipf("环境变量 PG_TEST_DSN 未设置 PostgreSQL 连接，跳过 PostgreSQL 用例")
+	if dsn := strings.TrimSpace(os.Getenv("PG_TEST_DSN")); dsn != "" {
+		return dsn
 	}
-	return dsn
+	main := pgTestMainConfigPath()
+	drivers, err := config.TestConfigDrivers([]string{main})
+	if err != nil || !drivers["postgres"] {
+		t.Skipf("环境变量 PG_TEST_DSN 未设置且测试配置未声明 PostgreSQL 连接，跳过 PostgreSQL 用例")
+	}
+	// TestConfigDrivers 只回驱动集合，配置声明串回退取自同参数的完整加载结果
+	loaded, err := config.Load([]string{main}, config.LoadOptions{
+		StartupEnv:    config.ResolveStartupEnv("test", "", ""),
+		DisableDotenv: true,
+	})
+	if err != nil {
+		t.Skipf("读取测试配置失败，跳过 PostgreSQL 用例: %v", err)
+	}
+	for _, conn := range loaded.Config.Data.Persistent.Connects {
+		if strings.EqualFold(strings.TrimSpace(conn.Driver), "postgres") {
+			if dsn := strings.TrimSpace(conn.Dsn); dsn != "" {
+				return dsn
+			}
+			t.Skipf("测试配置已声明 PostgreSQL 但连接串为空（检查配置），跳过 PostgreSQL 用例")
+		}
+	}
+	t.Skipf("环境变量 PG_TEST_DSN 未设置且测试配置未声明 PostgreSQL 连接，跳过 PostgreSQL 用例")
+	return ""
+}
+
+// pgTestMainConfigPath 测试配置主文件路径：TEST_CONFIG_PATH 非空用之，否则相对
+// 包目录（go test 的 cwd）的项目配置；文件不存在时 TestConfigDrivers 如实报错，
+// 调用侧视同无配置。
+func pgTestMainConfigPath() string {
+	if p := strings.TrimSpace(os.Getenv("TEST_CONFIG_PATH")); p != "" {
+		return p
+	}
+	return "../../storage/config/config.toml"
 }
 
 // openPGTestDB 按 dsn 开一个独立的 PG 连接池（并发用例的每个执行者各持一个池：

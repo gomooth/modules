@@ -59,6 +59,7 @@ type UserBrief struct {
 	Account  string
 	Nickname string
 	Email    string
+	State    int8 // 账号状态原值（1 有效，其余取值见 model.User.StateText），消费方按它过滤停用账号
 	Roles    []string
 }
 
@@ -89,6 +90,7 @@ func (f *facade) UserBriefs(ctx context.Context, ids ...int64) ([]UserBrief, err
 			Account:  u.Account,
 			Nickname: u.Nickname,
 			Email:    u.Email,
+			State:    u.State,
 			Roles:    roles,
 		})
 	}

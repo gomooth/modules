@@ -119,7 +119,7 @@ import；Up 函数追加文件尾（缺省骨架 `return database.ErrMigrationSk
 ## 生成后收尾与验证
 
 ```bash
-go test ./... -short   # 收尾 build 与 vet 已由 mooth 命令内建，AI 只补 test
+make test-short       # 收尾 build 与 vet 已由 mooth 命令内建，AI 只补 test
 ```
 
 - 五命令产物无手工收尾步骤（登记/常量/锚点全自动）；add-migration 缺省骨架须补齐业务并

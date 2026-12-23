@@ -23,13 +23,15 @@ func SetupAccountTablesForTest() {
 		return
 	}
 	tables := map[any]string{
-		&model.User{}:         "用户表",
-		&model.UserStat{}:     "用户统计",
-		&model.UserRole{}:     "用户角色",
-		&model.UserLoginLog{}: "用户登录日志",
-		&model.UserWechat{}:   "微信绑定",
-		&model.UserAlipay{}:   "支付宝绑定",
-		&model.OpenAPP{}:      "Open APP",
+		&model.User{}:            "用户表",
+		&model.UserStat{}:        "用户统计",
+		&model.UserRole{}:        "用户角色",
+		&model.UserLoginLog{}:    "用户登录日志",
+		&model.UserWechat{}:      "微信绑定",
+		&model.UserAlipay{}:      "支付宝绑定",
+		&model.OpenAPP{}:         "Open APP",
+		&model.OIDCProvider{}:    "OIDC 身份源配置",
+		&model.OIDCAccountBind{}: "OIDC 账号绑定",
 	}
 	for table, comment := range tables {
 		_ = database.AutoMigrateWithComment(db, table, comment)

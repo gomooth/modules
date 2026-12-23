@@ -2,6 +2,7 @@ package helper
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/pkg/http/jwt"
@@ -18,8 +19,30 @@ import (
 	sharedaudit "server-api/shared/audit"
 )
 
+// restfulNegotiator 出厂 RESTFul 内容协商件（包级一次构造，非每请求新建）：
+// RestfulGuard 未命中登记豁免时委托它。
+var restfulNegotiator = middleware.RESTFul(global.ApiVersionLatest)
+
+// RestfulGuard RESTFul 内容协商守卫段：请求期读 registry 的内容协商豁免表
+// （业务模块面壳挂载相位（adminapi/main.go，配置解析后）经 RegisterRESTFulIgnore 登记——流式/下载/浏览器
+// 直连端点 Accept 非 JSON 媒体类型，平台模块无从得知这类路由），命中即放行；
+// 未命中委托出厂件（restfulNegotiator）。读取须在请求期——登记可能晚于守卫
+// 构造（宿主模块挂载序不定），构造期快照会漏（契约同 RegisterSelfServiceRoute）。
+func RestfulGuard(port registry.Port) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for _, ig := range registry.RESTFulIgnores(port) {
+			if ig.Path == c.FullPath() && strings.EqualFold(ig.Method, c.Request.Method) {
+				c.Next()
+				return
+			}
+		}
+		restfulNegotiator(c)
+	}
+}
+
 // AdminGuard 管理端口受保护组中间件链（面壳组与 auth 域受保护组共用同一组合，前缀经 facepath）；
-// 改端口安全策略只动这里。链形：受保护标记 → RESTFul → JWT → 面绑定 → 角色段 →
+// 改端口安全策略只动这里。链形：受保护标记 → RESTFul（RestfulGuard，请求期读
+// registry 内容协商豁免表）→ JWT → 面绑定 → 角色段 →
 // 审计身份注入 → HTTP 缓存（[server.admin.cache] 启用且含受保护规则时才挂）。
 // 首环标记供引擎级的匿名缓存件识别受保护路由；形态经 SessionMode 切换（helper/jwt_option.go）：
 // stateless（默认）= 无状态 access+refresh 双轨（access 寿命经 [app].access_token_ttl
@@ -41,7 +64,7 @@ func AdminGuard() []gin.HandlerFunc {
 
 	chain := []gin.HandlerFunc{
 		accountmw.ProtectedRouteMark,
-		middleware.RESTFul(global.ApiVersionLatest),
+		RestfulGuard(registry.PortAdmin),
 		middleware.JWTWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
@@ -57,7 +80,7 @@ func AdminGuard() []gin.HandlerFunc {
 func statefulAdminGuard() []gin.HandlerFunc {
 	chain := []gin.HandlerFunc{
 		accountmw.ProtectedRouteMark,
-		middleware.RESTFul(global.ApiVersionLatest),
+		RestfulGuard(registry.PortAdmin),
 		middleware.JWTStatefulWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
@@ -83,7 +106,8 @@ func appendRoleSegment(chain []gin.HandlerFunc) []gin.HandlerFunc {
 }
 
 // UserGuard 用户端口受保护组中间件链（链同构：单端登录 + RoleUser；
-// auth 域受保护组与未来用户端业务域共用）。链形：受保护标记 → RESTFul → JWT →
+// auth 域受保护组与未来用户端业务域共用）。链形：受保护标记 → RESTFul
+// （RestfulGuard，请求期读 registry 内容协商豁免表）→ JWT →
 // 面绑定 → RoleUser → 审计身份注入 → HTTP 缓存（[server.user.cache] 启用且含
 // 受保护规则时才挂）。首环标记、形态切换与链尾缓存件语义同 AdminGuard。
 func UserGuard() []gin.HandlerFunc {
@@ -93,7 +117,7 @@ func UserGuard() []gin.HandlerFunc {
 
 	chain := []gin.HandlerFunc{
 		accountmw.ProtectedRouteMark,
-		middleware.RESTFul(global.ApiVersionLatest),
+		RestfulGuard(registry.PortUser),
 		middleware.JWTWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
@@ -108,7 +132,7 @@ func UserGuard() []gin.HandlerFunc {
 func statefulUserGuard() []gin.HandlerFunc {
 	chain := []gin.HandlerFunc{
 		accountmw.ProtectedRouteMark,
-		middleware.RESTFul(global.ApiVersionLatest),
+		RestfulGuard(registry.PortUser),
 		middleware.JWTStatefulWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,

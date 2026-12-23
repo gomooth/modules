@@ -38,6 +38,9 @@ func (m *module) Register() {
 	// import shared/lang，带依赖件走 registry 通道）
 	registry.RegisterPortMiddleware(registry.PortOpenAPI, registry.OrderFeature, openapiFaceMiddleware)
 
+	// 模块私有段声明式结构体登记（先于一切面路由注册——面壳挂载期读门控）
+	registerModuleConfig()
+
 	// 用户端端口路由（端口探针归装配层注册，cmd/server 统一登记三端口）
 	registry.RegisterRoutes(registry.PortUser, userapi.Register)
 
@@ -67,6 +70,13 @@ func (m *module) Register() {
 	})
 
 	// NOTE: 新命令登记加在此处之前
+}
+
+// registerModuleConfig 登记 account 模块私有段的声明式结构体（[modules.account]
+// 段解码进 helper.ModuleConfig）：声明后段内未声明键解析时告警、不再收进
+// Extras；登记为进程级、同名同类型重复登记幂等（Register 复跑/-count=2 安全）。
+func registerModuleConfig() {
+	config.RegisterModuleConfig[helper.ModuleConfig]("account")
 }
 
 // reloadOpenAPPCache 清三方应用缓存（幂等无状态，无需并发锁）。

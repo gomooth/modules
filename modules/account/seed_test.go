@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gomooth/framework/dbutil/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -92,7 +92,7 @@ func TestSeedAdminSurvivesModifyOfSeedAdmin(t *testing.T) {
 	before := superRoleRowID(t)
 
 	_, err := new(adminuser.Service).Modify(superActorCtx(), 1, &adminuser.ModifyRequest{
-		Account: "seed-admin", Nickname: "改名", Genres: []uint8{uint8(RoleSuper)}, State: 1,
+		Account: "seed-admin", Nickname: "改名", Genres: []int8{int8(RoleSuper)}, State: 1,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, before, superRoleRowID(t), "修改后角色行主键应保持")
@@ -112,7 +112,7 @@ func TestSeedAdminRestoresSuperRoleAfterModify(t *testing.T) {
 	// 修改通道拒绝保留账号去 super（防线钉在 admin user Modify 用例），
 	// 故直改库模拟降权后的角色集
 	_, err := new(adminuser.Service).Modify(superActorCtx(), 1, &adminuser.ModifyRequest{
-		Account: "seed-admin", Nickname: "降权", Genres: []uint8{uint8(RoleUser)}, State: 1,
+		Account: "seed-admin", Nickname: "降权", Genres: []int8{int8(RoleUser)}, State: 1,
 	})
 	require.Error(t, err, "保留账号去 super 的修改应被拒绝")
 
@@ -173,7 +173,7 @@ func TestSeedAdminKeepsAutoIncrementUsable(t *testing.T) {
 		Account:  "after-seed",
 		Nickname: "after",
 		Password: "after-pass-123",
-		Genres:   []uint8{uint8(RoleUser)},
+		Genres:   []int8{int8(RoleUser)},
 	})
 	require.NoError(t, err, "种子后建第一个不带主键的用户不应撞主键")
 	assert.Greater(t, entity.ID, uint(1), "新建用户的主键不应与种子管理员的固定主键 1 相同")

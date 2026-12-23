@@ -36,7 +36,7 @@ mooth add-producer order --topic order.created --engine kafka
 `go get github.com/gomooth/mq-kafka@latest`（require 驱动仓，取最新发版；需要复现性时自行钉 tag）+ engines.go 消费/生产两个
 注册块（锚点前插入）+ `go mod tidy` + `storage/config/config.toml` 与
 `config.example.toml` 追加 `[consumer.kafka]`/`[producer.kafka]` 配置段。完成后
-固定闭环：`go build ./... && go test ./...`。
+固定闭环：`make test-short`（轻档全量测试；构建与 vet 已由 mooth 收尾自动执行）。
 
 **只接线不切引擎**：`[consumer].engine` / `[producer].engine` 是部署决策，
 mooth 不替你切换——需自行修改配置（producer 段显式必填）。

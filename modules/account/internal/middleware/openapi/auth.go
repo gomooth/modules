@@ -59,7 +59,7 @@ func auth(withoutSign bool) gin.HandlerFunc {
 			}
 
 			requestAt := time.Unix(int64(valutil.Int(h.Timestamp)), 0)
-			if math.Abs(time.Now().Sub(requestAt).Minutes()) > 5 {
+			if math.Abs(time.Since(requestAt).Minutes()) > 5 {
 				rru.WithError(xerror.NewXCode(ecode.RequestExpired))
 				return
 			}

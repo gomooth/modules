@@ -20,7 +20,7 @@ func funcName(h gin.HandlerFunc) string {
 // 边界（链注释「顺序不要随意调整」），新协议级中间件入链属架构决策，
 // 应连带更新本断言与链注释。
 func TestSetupMiddlewareChainShape(t *testing.T) {
-	testhelper.SetupTest()
+	require.NoError(t, testhelper.SetupTest())
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

@@ -411,10 +411,12 @@ func modulePath() string {
 	return ""
 }
 
-// GetTestConfigPath 返回测试中使用的配置文件路径
-// 这对于需要知道配置位置的测试很有用
+// GetTestConfigPath 返回测试中使用的配置文件路径（TEST_CONFIG_PATH → 项目
+// config.toml 候选查找，落空回退 config.example.toml）。与 loadTestConfig、
+// setup 自动发现共用 ConfigPathOrExample 同一回退语义——fresh clone（尚无
+// config.toml）返回 example 路径而非报错。这对于需要知道配置位置的测试很有用。
 func GetTestConfigPath() (string, error) {
-	return findConfigFile()
+	return ConfigPathOrExample()
 }
 
 // IsCI 检查是否在CI环境中运行

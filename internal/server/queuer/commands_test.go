@@ -217,7 +217,7 @@ func TestReplayListenerRealProducer(t *testing.T) {
 		Addr: mr.Addr(),
 		DB:   config.Current().Producer.Redis.DB,
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	n, err := client.LLen(ctx, "queue:fl-real-replay").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n, "replay 应经真实生产者投回原 topic")

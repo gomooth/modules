@@ -2,6 +2,112 @@
 
 本文件记录模板仓对外可见的变更，发版（tag）必附条目，破坏性变更显式标注。本文件不随 `mooth init` 进入你的项目；`mooth upgrade-template` 在升级报告里展示两版之间的增量，破坏性变更单列。
 
+## v0.5.10（2026-12-23）
+
+两项修复源自下游项目升级 v0.5.9 后的实测回报：模板自带测试基建的两用例在 PostgreSQL 档必红，以及 sqlite 方言二次迁移重建表撞依赖视图。无 API 破坏性变更；framework 连带升级。
+
+### 修复
+
+- **测试基建两用例在 PostgreSQL 档必红（下游注意）**：`testhelper` 包的 `TestIsolationCoversMQRedis` 与 `TestSetupIgnoresDotenvNextToConfig` 在 `PG_TEST_DSN` 注入下必红（前者桩位改 DSN 未同步驱动、后者夹具无 platform 连接），本地 sqlite 档绿、只在 PG 档暴露；下游 PG 档全量的「testhelper 包红」自此消失。测试约定补一条：自造夹具的轻档用例须清 `PG_TEST_DSN`、桩位改写连接时驱动与 DSN 成对置位。
+- **sqlite 方言二次迁移重建表（下游注意）**：framework v0.5.5 起 sqlite 方言的 `ColumnTypes` 把列长度落到驱动按首行存储类回推，表有数据后对映射为 text 的 string 列判出「长度变了」的假差异 → `AlterColumn` → 整表重建；表上若有依赖视图（如 account 的 `vw_users`），重建期 `DROP TABLE` 后视图悬空、`RENAME` 报 `error in view …no such table`，迁移失败。表现为 sqlite 全量档多包同签名失败、PG 与 `-short` 档不触发。升级后 sqlite 全量档回绿，无需动作。
+- **重建表不再撞依赖视图**：sqlite 方言的整表重建（AlterColumn / DropColumn / 约束增删）去掉 `ALTER TABLE … RENAME`，改按原名重建再拷回——依赖视图在重建后自然恢复有效；注意视图若引用被删的列，迁移本身成功、视图在查询时报错（迁后重建视图即可，account 的 `vw_users` 已如此）
+
+### 配套
+
+- framework v0.5.6：sqlite 方言 `ColumnTypes` 列长度只认声明类型；`recreateTable` 按原名重建、不撞依赖视图；同族依赖对齐 utils v0.3.1（本仓 go.mod 本就在 v0.3.1，无感知）
+- account 迁移幂等守护用例 `TestMigrateIdempotentWithData`（sqlite 专属）：表有数据时二次迁移断言全部建表语句逐字不变、`schema_version` 增量不超视图重建底噪（抓「重建产物与原表逐字相同」的静默重建——DDL 比对对其无效），依赖视图仍可查；PG 档注入下按生效驱动跳过——framework 回归从此在模板树可见
+
+## v0.5.9（2026-12-20）
+
+golangci-lint 正式成为门禁：本地 pre-commit 与 CI gate 同构三步硬拦（goimports → golangci-lint → 单测档），lint 顶替原 `go vet` 步。工具不再依赖官方 Docker 镜像，改经 `go run` 以项目自身的 Go 构建（官方镜像的 Go 版本低于本仓 `go.mod` 的 go 指令——历史分诊期 job 只有 typecheck 噪音、从未产出真实结论的根因）；版本在 Makefile `GOLANGCI_VERSION` 单点（当前 v2.15.0），升版本只改一处。测试运行资源协调器的 `-p` 注入扩到编译类子命令，mooth 的收尾编译自检自此经它启动。无 API 破坏性变更；**CI 行为变更单列见下**。首次运行 `make lint` 需网络拉取并编译 golangci-lint（分钟级），之后热跑约 10 秒。同批并入测试链提速与 sqlite 去 CGO 两件事：测试二进制落稳定路径缓存并 strip、架构守护的 import 图一次加载，单测档重跑约 60 s → 约 24 s（实测自一台整体偏慢的高负载机器；随缓存温度与机器状态波动）；全量档重跑约 87 s → 约 70 s；sqlite 方言换纯 Go 实现，CGO 自构建、测试到镜像整条链消失（约束错误消息文本形态变化见「变更」节）。同版并入一批鉴权与平台能力修缮及发版纪律工具化（源自下游项目实践）：refresh 并发轮换互斥提前、流式端点内容协商豁免登记口、时间区间解析收敛、LIKE 转义单点、领域审计检索/导出面、平台缺陷登记机制、CHANGELOG 转版本节/发版说明抽取/公开仓卫生检查三脚本等，条目见各节。
+
+### 破坏性变更
+
+- **CI 流水线翻阻断（下游注意）**：原 `golangci` 分诊期 job 退役（`allow_failure` 报告不阻断），lint 并入 gate 与 pre-commit 同为硬闸、不设豁免（不用 nolint / exclude / 增量模式）。**存量迁移：升级后先本地跑 `make lint` 清掉自己项目的存量发现（模板自带代码已零发现），再合并**——否则你的流水线会在自己的存量上变红。
+- **操作审计检索的时间区间语义收紧（下游注意）**：`GET /admin/audit/audits` 的 `start` 晚于 `end` 时从此前返回 200 空列表改为报 10001（`shared/timerange.CheckOrder` 统一口径）；`end` 为 date-only（`2026-12-20` 形态）时上界从「当日 23:59:59 闭区间」改为「次日零点开边界」——亚秒行（23:59:59.5）不再漏检，带时刻 / RFC3339 写法保持闭区间不变。按「倒序区间返回空列表」或「date-only end 不含亚秒行」旧语义写断言的调用方随本次调整。
+- **操作审计检索的分页缺省（下游注意）**：`page` 省略或为 0 时从此前报 10001 改为缺省按第 1 页，负数与超上限仍报 10001——按「缺 page 必须显式传」旧契约写断言的调用方随本次调整。
+- **管理端用户列表的账号模糊过滤改字面匹配（下游注意）**：`GET /admin/account/users` 的 `account` 参数此前未转义 LIKE 通配符（含 `%`/`_` 的取值即全表通配），现经 `database.EscapeLike` 转义按字面匹配——存量调用若依赖「传 `%` 做全表」的行为改为不传该参数；关键字 `keyword` 检索本就字面匹配、不受影响。
+- **`[modules.account]` 段改为声明式结构体解码（下游注意）**：account 模块登记了私有配置结构体（`[modules.account.oidc]`，模块内声明式配置首例），段内未声明的键（拼错、退役键、下游自加键）解析时与平台段同一通道告警点名，且不再收进 `config.Current().Modules["account"].Extras`——曾在 `[modules.account]` 下自写键并经 `Extras` 读取的下游须把键迁到自有模块段；`db_connect` 平台键行为不变（守护测试：`TestOIDCEnabledReadsDeclaredConfig`）。
+
+### 新增
+
+- **`make lint` 静态检查门禁**：根级 `.golangci.yml` 钉死五件 linter（errcheck / govet / ineffassign / staticcheck / unused，显式列举——升 golangci-lint 默认集变化不漂移），输出不截断（`max-issues-per-linter` / `max-same-issues` 归零，一次看全）；pre-commit 本地闸与 CI gate job 同步接入，`go vet` 步退役（govet 是 `go vet` 默认分析器超集，并存纯冗余）——CI `gate:windows` 交叉编译门的裸 `go vet` 保留
+- **CI gate 构建缓存**：`GOCACHE` / `GOMODCACHE` / golangci-lint 自身分析缓存（`GOLANGCI_LINT_CACHE`）落 `.dist/`（已 gitignore、dockerignore、守护测试遍历跳过）经 GitLab cache 复用，键取 `go.sum` + `Makefile`——新键首跑重建（编译 golangci-lint 分钟级），命中后 lint 步回到秒级；gate 的 fmt/import 步随之改为只扫入库文件（`git ls-files -- '*.go'`——`gofmt -l .` / `goimports -l .` 不跳过点目录，缓存目录进项目树后会把依赖源码扫出来）
+- **资源协调器的 `-p` 注入扩到 `go build` / `go vet`**：`testhelper/testrun` 此前只给 `go test` 注入并行度，其余命令只登记槽位、原样透传；现编译类子命令（`test` / `build` / `vet`）一律按活跃路数均分后注入 `-p`（已显式给出 `-p` 仍不重复注入；`go mod` / `go run` 等非编译类子命令与非 go 命令照旧透传）。配套 mooth v0.12.5：生成/升级命令的收尾编译自检与市场仓全量验证在项目自带协调器时经它启动——mooth 那一路既被并发的 `make test` 看见、自己也受限，多路并行不再各按满核跑
+- **流式与下载端点的内容协商豁免登记口**：`registry.RegisterRESTFulIgnore(port, method, fullPath)` 供模块面壳挂载相位（adminapi/main.go，配置解析后）登记 SSE / 下载 / 浏览器直连类非 RESTful 协议端点（Accept 不在 application/json 族白名单的），鉴权守卫链请求期读表放行、未登记路由照常内容协商拦截——平台模块不再需要知晓业务模块的流式路由（`pkg` 的 `RESTFulWithIgnores` 既有能力的登记口化）；读取契约与自助路由登记位同构（请求期读取、不在守卫构造期快照）
+- **`shared/timerange` 时间区间参数解析**：`ParseStart` / `ParseEnd` / `CheckOrder` 三函数统一「三格式本地时区解析 + date-only end 含当日语义（次日零点开边界）+ 区间先后校验」口径，错误统一业务码 10001——操作审计检索改接，后续时间区间消费方复用
+- **`database.TimeArg` 时间比较参数方言适配**：sqlite 驱动把 `time.Time` 按值自身偏移落 TEXT，参数与行偏移不一致（调用方给 UTC 时刻即如此）即退化为跨偏移字符串比较、日界附近漏检——sqlite 形态下把参数格式化成与落盘一致的文本；MySQL / PostgreSQL 参数仍传 `time.Time`。方言落盘形态的守护探针与 notes.md 差异条目同批落地
+- **`testhelper` 平台缺陷登记表**：`PlatformDefects` 登记模板仓既有、不在本仓修的测试缺陷（`SkipPlatformDefect(t, id)` 仅 CI 跳过、本地照常跑让缺陷可见；未登记 id panic；跳过信息含摘要与模板侧引用）——下游项目应对模板缺陷的结构化通道，模板自身出厂零条目
+- **`auth.Service.IssueForUser` 免密签发入口**：登录尾段（软单端清理 + 签发 + 登录副作用）抽为独立方法，闸校验由调用方负责——第三方登录链（OIDC 等）复用同一签发路径的扩展点
+- **`UserBrief` 契约补 `State` 字段**：跨模块只读简要信息携带账号状态原值，消费方（通知收件人过滤等）不再回查
+- **`database.EscapeLike` / `LikeEscapeClause` LIKE 转义单点**：LIKE 模糊参数的通配符转义收敛到 `internal/database` 单点（转义符取 `!`——MySQL 缺省模式下 `'\'` 字面量不可写，三方言公共可写），配 `LikeEscapeClause` 拼接使用；account 关键字检索改接、账号模糊过滤补转义（行为变更见「破坏性变更」），守护测试 `TestEscapeLike` 及 DB 级配对探针同批落地
+- **领域审计检索/维度/流式导出面（下游注意）**：`domain_audit_logs` 此前只写不读，现开放管理端查询面三端点——`GET /admin/audit/domain-audits`（分页检索，分页与时间区间口径同操作审计）、`/domain-audits/facets`（对象类型与动作两维度去重词表）、`/domain-audits/export`（CSV/JSON 流式导出，上限 10000 行超限报 12002、游标分批）；导出端点经豁免登记口放行内容协商（浏览器直连下载），登录后受管理端守卫链保护
+- **OIDC 统一身份认证登录（account 内置 `oidc` 域，`[modules.account.oidc].enabled` 门控、缺省关）**：管理端新增 15 条路由——公开 3 条（`GET /admin/account/oidc/providers/public` 登录页身份源摘要、`POST /admin/account/oidc/providers/:id/authorize` 发起授权、`POST /admin/account/oidc/callback` 回调换票，仅 IP 级限流、回调登记内容协商豁免）；自助 3 条（`GET/DELETE …/oidc/bindings/me[/:id]`、`POST …/oidc/bindings/authorize`，解绑带防锁死校验，三条登记自助路由表——出厂角色段下仅超管可达、装有授权模块的下游经其角色校验件放行本人路由，同登出/改密形态）；管理 9 条（身份源 CRUD 与 `/:id/test` 测试连接、`/:id/bindings` 绑定分页、`GET /admin/account/users/:id/oidc-bindings`、`DELETE …/oidc/bindings/:id` 强制解绑）。授权码流程带 PKCE S256 + nonce，一次性 state 存主 Redis（GETDEL 原子消费、5 分钟）；绑定回调先鉴权（401 不消耗 state 供刷新重试、归属不符 403 作废）；回调账号解析顺序「既有绑定 → 按账号名自动匹配（可选，仅认 `email_verified`）→ 自动建号（可选）」，自动匹配带超管防接管；身份源 `client_secret` 经 `[app].encryption_key` 密文落库、响应只出布尔；`insecure_skip_verify` 缺省关、仅供内网自签 IdP 调试。关闭态：路由不挂、豁免不登记，两张表 `oidc_providers` / `oidc_account_binds` 仍随 `auto_migrate` 建立；开启需重启（`[modules.*]` 整段不可热）。错误码 11020–11035（中英词条）；登录签发复用 `auth.Service.IssueForUser` 与管理端会话差异件单点 `auth.AdminSession()`；绑定表 `subject` 列宽 191（utf8mb4 组合唯一索引前缀上限的三方言安全宽）；配置、前置条件与安全语义见 `docs/configuration.md`「OIDC 统一身份认证」与 `docs/notes.md`「安全警告」
+- **`helper.ParseAdminAccessUser` 与 `middleware.IPOnlyRateLimit`**：guard 链外独立解析管理端 Bearer（面绑定校验、stateful 下 store 一次一验不续期）；仅 IP 级限流件供无账号语义的公开端点挂载（与登录两级限流共用 `enabled` / `ip_per_minute`、键空间独立）（守护测试：`TestParseAdminAccessUser`、`TestIPOnlyRateLimit`）
+- **`attr.UserFromPlatformOIDC`**：用户来源枚举新增 `oidc`（自动建号的 `user_stats.from_platform_id` 归因）
+- **`internal/archtest` 新增 R9：能力包 service 层禁直接依赖 gorm**：`modules/*/internal/service/` 非测试源码含 `gorm.io/gorm` import 即红——分层契约（DB 操作全部落 DAO、复杂事务下沉 DAO 方法）此前仅是规则句、现落守护；测试文件豁免（夹具可建库）（守护测试：`TestServiceNoGorm`）
+
+### 修复
+
+- 模板存量 86 条清零（含测试）：go-redis 废弃 `ScanIterator.Next`/`Val` 改原生 `iter.Vals` 迭代、`time.Now().Sub` 改 `time.Since`、未检查的 `Close` 与 miniredis 写入显式处理返回值、gorm `Config.Dialector` 嵌入字段改提升字段写法、`reflect.Ptr` 改 `reflect.Pointer`、冗余 nil 判断与错误串大写起句等
+- **资源协调器裸跑路径补登记窗内信号转发**：子进程启动期间到达的终止信号此前被消费而不转发，Ctrl+C 要按第二次才停得住（该窗口随 v0.5.8 的协调器发过）；现启动后按已到的信号立即补杀，与多路执行路径同口径
+- **refresh 并发轮换互斥提前到凭证校验之前（下游注意）**：per-user 轮换互斥此前在 `Check` 之后加锁——被调度延迟的败者会在胜者删除旧凭证之后才 `Check`，误入「重放 → 族吊销」把胜者新凭证清掉（多端登录被连带登出）；现锁提前到 `Check` 之前，拿不到锁即 fail-secure 拒绝不族吊销。行为取舍：轮换完成后才抵达的迟到旧凭证按重放处置（族吊销），与重放语义既定口径一致
+
+### 性能
+
+- **测试二进制稳定路径缓存**：`go test` 经资源协调器把测试二进制落稳定路径 `.dist/testbin/`（各路子目录 `r<N>/`，同名测试包分属不同路、产物不互踩），包按产物命名拆多路并行链接、槽位池调度（同缓存目录单路互斥，两路同时跑时后到者回落裸跑）——未改动包免重链接，单测档重跑约 60 s → 约 24 s（实测自一台整体偏慢的高负载机器；随缓存温度与机器状态波动）；全量档重跑约 87 s → 约 70 s；任一注入条件不成立自动回落裸跑、行为不劣于此前。配套三环境变量：`TESTRUN_TESTBIN_DIR` 换缓存目录（缺省 `.dist/testbin`，`.dist` 未被 git 忽略则不缓存）、`TESTRUN_TESTBIN_DAYS` 调超龄清理（缺省 30 天）、`TESTRUN_STRIP=0` 关 strip
+- **测试二进制 strip 注入**：`go test` 统一注入 `-ldflags "-s -w"`——产物不带符号表与 DWARF，链接更快、缓存目录随之瘦身；`TESTRUN_STRIP=0` 可关（注入 `-o` 的路仍保留 `-w`），需要带符号调试时直跑 `go test`
+- **架构守护 import 图一次加载**：`internal/archtest` 的依赖守护此前每个守护测试各自 `go list` 全仓建图；现进程内一次加载、各守护复用（加载失败逐调用落红、不吞错），该包测试 7.0 s → 1.3 s
+
+### 变更
+
+- **sqlite 方言换纯 Go，CGO 全链退场**：sqlite 驱动自 gorm sqlite（mattn/go-sqlite3，需 CGO）换为纯 Go 实现（modernc.org/sqlite 内核，引擎同为 SQLite 3.54.1，经 framework 新增的 `dbutil/sqlite` 子包接入）——构建、测试、镜像整条链不再依赖 CGO：`make build:linux` 产物 sqlite 可直接运行、Dockerfile builder 不再装 gcc、CI 全 job 显式 `CGO_ENABLED=0`。**约束错误消息文本形态变化（调用方注意）**：由 mattn 的 `UNIQUE constraint failed: t.c` 变为 `constraint failed: UNIQUE constraint failed: t.c (2067)`（多出前缀与尾部扩展码）——按完整文本断言错误的调用方改走 `framework/dberror` 的 `IsDuplicateEntry` 等判定（识别已改断言 modernc 错误类型，不受本次变化影响）。**升级注意**：`github.com/glebarez/sqlite` 的驱动注册名同为 `sqlite`，与本模板新方言同进程并存会在 init 时 panic（`sql: Register called twice for driver sqlite`）——下游依赖图含它时，升级须先行移除或改走 `dbutil/sqlite`
+- **用户管理请求契约补 `omitempty`（下游注意）**：用户分页 / 新建 / 修改请求中可不传的字段（关键字、账号、昵称、头像、邮箱、密码）加 `omitempty`——`make gen:types` 生成的 TS 类型把对应字段标为可选；前端按「省略 = 保留原值」语义传参即可，无字段形态变化。操作审计检索请求六字段同批补 `omitempty`（`page` 缺省行为见「破坏性变更」），生成类型 `audit-domain-audits.ts` 同口径
+- **领域审计导出 CSV 公式注入防护**：导出 CSV 的自由文本列（操作账号、来源 IP、请求 ID、对象类型/ID、动作、变更前后）以公式起始字符（`=`/`+`/`-`/`@`/Tab/CR）开头时自动加 `'` 前缀（OWASP CSV Injection 惯例缓解）——表格软件打开导出文件时这类列按文本呈现、不以公式执行；防护在服务端生成侧，下游如对导出内容做逐字节比对需知晓
+- **无本地密码账号改密拒绝（下游注意）**：改密端点（管理端 `PUT /admin/account/auth/passwords`，与用户端同端点同实现）对未设本地密码的账号改报 11031「当前账号未设置本地密码，不支持修改密码」（此前报 11014 原密码错误，语义误导）——无密码账号仅来自 OIDC 自动建号，既有账号不受影响（守护测试：`TestChangePwdRejectsPasswordlessAccount`）
+- **管理端删号级联软删 OIDC 绑定**：`DELETE /admin/account/users/:id` 同事务软删该用户的 `oidc_account_binds` 行；OIDC 绑定/身份源的唯一索引用全量唯一 + DAO 同事务「先硬删软删撞键行再插」实现「软删后可重建、解绑后可重绑」，三方言一致——不用 `where:` 部分索引 tag（gorm MySQL 驱动不支持其 WHERE，静默退化全量索引会永久阻断重绑）（守护测试：`TestOIDCProviderNameUniqueRecreatable`、`TestOIDCBindUniqueIndexes`）
+- **管理面会话差异件收敛为单点**：`service/auth.AdminSession()` / `AdminLoginAllowed()` 成为密码登录链与免密链的唯一装配源（`service/admin/auth` 改调，行为不变；守护测试：`TestAdminSessionSingleton`）
+- **`dao.User` 新增 `UpdateEmailIfBlank` / `SoftDeleteCascadeOIDC`**：OIDC 登录邮箱空才回填（`WHERE id=? AND email=''` 条件单列更新）与删号同事务级联软删绑定（守护测试：`TestUpdateEmailIfBlank`、`TestSoftDeleteCascadeOIDC`）
+
+### 配套
+
+- framework v0.5.5：纯 Go sqlite 方言子包 dbutil/sqlite；dberror SQLite 识别去 cgo 拆分
+- Dockerfile 构建缓存与镜像站参数：`COPY go.mod go.sum` 先锁文件（依赖层不随源码变化重建）、构建 RUN 挂模块与编译 cache mount（改源码重建只编译变化部分）、`ARG APK_MIRROR` 可覆盖 apk 镜像站（带空串守卫，缺省 USTC）
+- `docs/deployment.md` 补 `updated_at` 契约声明（gorm 三条跳过 `updated_at` 的写法在 MySQL/PostgreSQL 同样被库层刷新、显式写回旧值也不保留，语义化时间戳另立列）与 PG 触发器守护用例、生产清单补镜像钉明确版本一条
+- 新增依赖 `github.com/coreos/go-oidc/v3 v3.22.0`（OIDC Discovery / id_token 验签）、`golang.org/x/oauth2 v0.38.0`（PKCE / 授权码交换）、`github.com/go-jose/go-jose/v4 v4.1.9`（测试假 IdP 签发）；下游 go.mod 合并时注意版本取最新
+
+## v0.5.8（2026-12-20）
+
+测试基建版：`make test` / `make test-dev` / `make test-short` 三个测试入口统一经资源协调器启动（多路并发时槽位均分机器资源、编译残留与缓存盘卫生），进程生命周期端到端用例的子进程构建产物进程级复用（cmd/server 包全量测试 64s → 约 5s），数据库方言专属用例门控统一走配置判定；另修管理端用户角色契约的 base64 序列化坑与消息两端 Redis 测试库跨包串扰，并固化 Windows 交叉编译门禁；配套 framework v0.5.4。无破坏性变更（用户角色请求形态纠偏的调用方适配见修复节）。
+
+### 新增
+
+- **测试运行资源协调器（`testhelper/testrun`）**：`make test`（提交前与 CI test job 共用口径，`-count=1` 禁用结果缓存）、`make test-dev`（开发态：迭代用，未改包命中结果缓存秒回）、`make test-short`（轻档：`-short` 跳过重档）三个入口统一经它启动。启动前两件卫生：清理被中断编译留下的 `go-build*` 临时目录（目录自身与内部最新文件 mtime 均超龄 2 小时才判残留，`TESTRUN_RESIDUE_HOURS` 可调、0 关闭）；GOCACHE 所在盘可用比低于 5% 时回收缓存内超龄文件（`TESTRUN_MIN_FREE` 可调）。再按当前活跃并发路数均分机器资源（按 CPU 核数与内存计算）给 `go test` 注入合适的 `-p`——后启动的一份按当时活跃路数（含自己）均分，先启动的保持原值跑完（`-p` 是启动参数，不中途调整），多路并行互不挤爆机器；跑完自动注销槽位，被信号杀掉留下的槽位下次启动按超龄自愈。`TESTRUN_P` 显式覆盖 `-p`；CI 托管环境或 `TESTRUN_OFF=1` 自动只透传不协调。协调摘要落 stderr 一行（`testrun: slots=2 -p=4 mem=16G gocache_free=… residue=1`）；`go run ./testhelper/testrun --check`（加 `-v` 看明细）随时体检、不执行命令
+- **数据库方言专属用例门控统一走配置判定**：`config.EnabledDrivers()` / `config.HasDriver()` 按配置声明的持久化连接驱动集合判定（声明即开启，不做连通性探测）；testhelper 配套 `DialectEnabled` / `SkipUnlessDialect` / `TestDSN`（postgres 额外认 `PG_TEST_DSN`——显式给出连接串即视为开启）。`internal/database` 的方言专属用例统一改走该判定：使用者选定方言后其他方言专属用例直接 skip——不按连通可达性判定（可达不等于声明要用）、不再用 sqlite 顶替他方言断言；测试规则同步（`.claude/rules/testing-standard.md` 两档判据）
+- **Windows 交叉编译门禁（CI `gate:windows`）**：`GOOS=windows CGO_ENABLED=0 go vet ./...` 全仓固化为独立 job（与 gate 并行），一次覆盖 Windows 无 POSIX 信号面与非 cgo 构建两个维度；测试侧 `SIGHUP` 用例按平台拆分（信号类只在非 Windows 构建，生命周期契约全平台运行），全仓该门零红点
+
+### 修复
+
+- **管理端建号/改用户的 `genres`（角色集）契约 `[]uint8` → `[]int8`**：`[]uint8` 即 `[]byte`，encoding/json 按 base64 字符串序列化——请求契约与实体、model、DAO 层的 `[]int8` 数值数组形状相悖（此前仅靠 `tstype:"number[]"` 覆写 TS 类型，类型面与运行时分裂）。`genres` 的正确请求形态是数值数组，此前按 base64 字符串传参的调用方须改回数值数组；负 `int8` 值经 `uint8` 环绕落到 128–255 段的枚举外角色，现也在请求层拒绝
+- **消息两端 Redis 测试库随进程派生**：testhelper 的进程级隔离此前覆盖 cache/主连接/locker，consumer/producer 的 Redis 段仍落配置 db——多包并行跑全量时跨包共用同 topic 互串消息；现与其余 Redis 段同口径派生独占 db（同进程内两端仍同库对通，引擎非 redis 不读该段、不受影响）
+- **子进程构建锁的死进程残留自愈并发互拆**：多路并发测试时，持锁进程死亡留下的残留锁自愈不设并发互斥——并发双方都判可自愈、先后清理重建互拆对方的锁，出现两进程同时持锁并发构建，拷贝可能读到被截断重写中的稳定产物；现改为目录改名原子认领（认领目录带本进程 pid），并发自愈只有一个成功者、其余退回等待新锁；认领清理连续失败达 3 次降级独立构建，不再无退避地空转到锁超时
+- **方言专属用例对「门控已开、连接串为空」的病态配置显式跳过**：此前该形态以连接失败判 FAIL——误配置被升格为测试失败；现统一显式跳过并在跳过消息写明根因（误配置无害缺测），真实连接失败仍照常报错
+- **子进程探活判定平台分载**：探活此前直接调用 POSIX 专属系统调用，Windows 交叉编译下 testhelper 包整体不过；现抽平台文件——POSIX 侧信号 0 探活（无权限视同存活）、Windows 侧恒判不存活（无对应信号语义，仅保可编译）
+- **测试配置路径解析与资源协调器体检同源**：`testhelper.GetTestConfigPath` 与 setup 的配置自动发现统一走同一 example 回退；资源协调器的临时目录体检与残留清理同根（`GOTMPDIR` 另设时报告与动作不再各看一盘）
+
+### 性能
+
+- **进程生命周期端到端用例的子进程构建产物进程级复用**：testhelper 起子进程的用例（构建主服务二进制 → 独立配置起进程 → 探活）此前每个用例各链一次完整二进制；现产物落稳定路径并按内容哈希寻址——同进程内首次构建后其余用例只付拷贝（源码变更或并发进程同内容重建时让位，保证产物新鲜）。cmd/server 包全量测试 64s → 约 5s（包测试时间；含测试二进制编译合计约 9s，随缓存温度波动）
+
+### 文档
+
+- **PostgreSQL 语句缓存与 DDL 的交互**：`docs/deployment.md` 增补——多实例滚动升级窗口中，先升级实例跑完 DDL 迁移后，尚未重启实例池内已缓存的语句重执行即报 `SQLSTATE 0A000`，重启自愈；给出分组升级或窗口内重试的处置建议与各方言行为差异。迁移入口（`internal/global/database.go` 的 `MigrateData`）注记同款窗口
+- **收尾验证口径统一**：mooth 技能与 `docs/mq.md` 的引擎接线后验证建议统一到 make 测试档（收尾出红核对走闸门态 `make test`、验证类建议走轻档 `make test-short`）；测试规则「运行测试」节回补单用例调试配方（`go test -run 'TestXxx' -v` 直跑、受影响包直跑）并显式化收尾验证口径；`docs/deployment.md` CI 表测试行去冗余括注
+
+### 配套
+
+- framework v0.5.4：SQLite 外键与非空约束识别——`dberror.IsForeignKeyViolation` / `IsNotNullViolation` 此前对 SQLite 约束错误恒 false
+
 ## v0.5.7（2026-12-19）
 
 脚手架配套与环境下限版：mooth 新增第五个模块内追加命令 `add-migration`（给自有模块追加具名版本化迁移，生成物与 audit 范本同形），模板侧技能、规则与平台命令清单同步；数据库支持下限 PostgreSQL 14+ → 18+，CI 方言矩阵镜像同步。无代码变更。

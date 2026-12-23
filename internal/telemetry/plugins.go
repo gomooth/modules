@@ -63,7 +63,7 @@ func (p *gormPlugin) Name() string { return "otel:db" }
 // before 起 span、after 收 span；plugin Initialize 晚于 Dialector.Initialize
 // （gorm.Open 时序），锚点必然已注册。
 func (p *gormPlugin) Initialize(db *gorm.DB) error {
-	p.system = db.Dialector.Name()
+	p.system = db.Name()
 
 	cb := db.Callback()
 	ops := []struct {

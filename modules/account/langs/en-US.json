@@ -17,5 +17,21 @@
   "11016": "Cannot disable or delete the current account",
   "11017": "Cannot delete or disable a super administrator account",
   "11018": "Account name already used (including deleted accounts), please choose another",
-  "11019": "Not allowed to modify or disable a super administrator account"
+  "11019": "Not allowed to modify or disable a super administrator account",
+  "11020": "Provider name already exists",
+  "11021": "Provider not found",
+  "11022": "Provider is not enabled",
+  "11023": "Secret encryption key not configured; unable to save or read provider secrets",
+  "11024": "Provider still has bound accounts; unbind them before deleting",
+  "11025": "This external account or the current user already has a binding",
+  "11026": "External account not bound; contact an administrator or log in to bind manually",
+  "11027": "Account has been disabled; contact an administrator",
+  "11028": "Account has no admin access yet; contact an administrator to assign a role",
+  "11029": "Cannot unbind the last external login method without a local password",
+  "11030": "Super admin account does not support auto-linking; sign in with password and bind manually",
+  "11031": "No local password set for this account; password change is not supported",
+  "11032": "Login state invalid or expired; please start over",
+  "11033": "Provider authentication exchange failed; try again later or use local sign-in",
+  "11034": "Default role missing, disabled, or not allowed",
+  "11035": "Authorization state does not match the current account; please start over"
 }

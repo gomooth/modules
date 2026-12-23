@@ -2,9 +2,10 @@ package testhelper
 
 // 进程级隔离：跨包并行测试（go test 每包一进程）对共享库与缓存键的
 // 竞争在此结构性消除——MySQL/sqlite 派生本进程独占库（文件），PostgreSQL
-// 派生本进程独占 schema，Redis cache/主连接/locker 派生独占 db。派生名带
-// `_t<pid>`（PostgreSQL schema 为 `test_t<pid>`），异常 kill 的残留可按
-// 前缀手动清扫；正常路径 Cleanup 收尾自删。
+// 派生本进程独占 schema，Redis 主连接/cache/locker 与 MQ 两端（consumer/
+// producer）派生独占 db。派生名带 `_t<pid>`（PostgreSQL schema 为
+// `test_t<pid>`），异常 kill 的残留可按前缀手动清扫；正常路径 Cleanup
+// 收尾自删。
 
 import (
 	"context"
@@ -156,8 +157,8 @@ func derivedRedisDB(slot int64) int {
 
 // isolateTestProcess 改写内存态配置为本进程独占形态（配置已载入、
 // 基础设施未初始化时调用一次；幂等）。MySQL 先建库再改 DSN，Redis
-// 经 db 0 原子取号派生 db——cache/主连接/locker 同 slot（键空间前缀
-// 不同无冲突），stateful 会话不在测试态路径。
+// 经 db 0 原子取号派生 db——cache/主连接/locker/consumer/producer 同
+// slot（键空间前缀不同无冲突），stateful 会话不在测试态路径。
 func isolateTestProcess() error {
 	pid := os.Getpid()
 	c := config.Current()
@@ -191,7 +192,7 @@ func isolateTestProcess() error {
 
 	slot, err := redisTestSlot(c)
 	if err != nil {
-		return fmt.Errorf("Redis 取号失败（隔离不可用）: %w", err)
+		return fmt.Errorf("redis 取号失败（隔离不可用）: %w", err)
 	}
 	db := derivedRedisDB(slot)
 	c.Data.Redis.DB = db
@@ -201,6 +202,11 @@ func isolateTestProcess() error {
 	if c.Data.Locker.Enabled {
 		c.Data.Locker.Redis.DB = db
 	}
+	// MQ 两端同 slot：consumer/producer 的 redis 段与主连接共用派生 db，
+	// 缺派生则多包并行经 MQ 的用例共用配置 db、同 topic 跨包串消息
+	// （engine 非 redis 时不读该段，直接赋值无害）
+	c.Consumer.Redis.DB = db
+	c.Producer.Redis.DB = db
 	global.Log.Debug("test process isolated", "pid", pid, "mysql", isolatedMySQLDB, "postgres_schema", isolatedPGSchema, "redis_db", db)
 	return nil
 }
@@ -214,7 +220,7 @@ func ensureMySQLDatabase(adminDSN, name string) error {
 	if err != nil {
 		return fmt.Errorf("管理连接打开失败: %w", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS `"+name+"`"); err != nil {
@@ -232,7 +238,7 @@ func dropMySQLDatabase() {
 	if err != nil {
 		return
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, "DROP DATABASE IF EXISTS `"+isolatedMySQLDB+"`"); err != nil {
@@ -253,7 +259,7 @@ func ensurePostgreSQLSchema(adminDSN, schema string) error {
 	if err != nil {
 		return fmt.Errorf("PostgreSQL 管理连接打开失败: %w", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	quoted := quotePGIdent(schema)
@@ -293,7 +299,7 @@ func dropPostgreSQLSchemas() {
 func redisTestSlot(c *config.ProjectConfig) (int64, error) {
 	rc := c.Data.Redis
 	rdb := redis.NewClient(&redis.Options{Addr: rc.Addr, Password: rc.Password, DB: 0})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return rdb.Incr(ctx, testRedisSlotKey).Result()

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"server-api/testhelper"
@@ -21,6 +22,16 @@ var (
 	serviceRe = regexp.MustCompile(`^server-api/modules/([^/]+)/internal/service/`)
 )
 
+// loadDeps 的 import 图经包级 sync.Once 一次加载、多守护复用：
+// 同包多条守护各自调用本函数时只执行一次 go list（包级加载开销从 O(守护数) 收敛到 O(1)），
+// 加载失败随 depsErr 缓存、后续每次调用同样 Fatal（守护不因缓存而放过失败）。
+// 返回 map 为共享缓存，调用方不得修改（含就地 sort/append）。
+var (
+	depsOnce  sync.Once
+	depsCache map[string][]string
+	depsErr   error
+)
+
 // loadDeps 一次 go list 取全模块直接 import 图：pkg → 直接依赖（仅本仓包，不含测试文件）。
 // 规则作用于直接 import（白名单本意）：经 facade 根包的合法引用，其传递闭包
 // 必然包含对方模块的内部包（Go 语义），不构成违规。
@@ -28,37 +39,46 @@ var (
 func loadDeps(t *testing.T) map[string][]string {
 	t.Helper()
 
-	root, err := testhelper.FindProjectRoot()
-	if err != nil {
-		t.Fatalf("find project root failed: %v", err)
-	}
-
-	cmd := exec.Command("go", "list", "-f",
-		`{{.ImportPath}}{{"\t"}}{{join .Imports " "}}`, "./...")
-	cmd.Dir = root
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list failed: %v", err)
-	}
-
-	deps := make(map[string][]string)
-	for _, line := range strings.Split(string(out), "\n") {
-		if line == "" {
-			continue
+	depsOnce.Do(func() {
+		root, err := testhelper.FindProjectRoot()
+		if err != nil {
+			depsErr = fmt.Errorf("find project root failed: %w", err)
+			return
 		}
-		parts := strings.SplitN(line, "\t", 2)
-		pkg := parts[0]
-		var ds []string
-		if len(parts) == 2 {
-			for _, d := range strings.Fields(parts[1]) {
-				if strings.HasPrefix(d, "server-api/") {
-					ds = append(ds, d)
+
+		cmd := exec.Command("go", "list", "-f",
+			`{{.ImportPath}}{{"\t"}}{{join .Imports " "}}`, "./...")
+		cmd.Dir = root
+		out, err := cmd.Output()
+		if err != nil {
+			depsErr = err
+			return
+		}
+
+		deps := make(map[string][]string)
+		for _, line := range strings.Split(string(out), "\n") {
+			if line == "" {
+				continue
+			}
+			parts := strings.SplitN(line, "\t", 2)
+			pkg := parts[0]
+			var ds []string
+			if len(parts) == 2 {
+				for _, d := range strings.Fields(parts[1]) {
+					if strings.HasPrefix(d, "server-api/") {
+						ds = append(ds, d)
+					}
 				}
 			}
+			deps[pkg] = ds
 		}
-		deps[pkg] = ds
+		depsCache = deps
+	})
+
+	if depsErr != nil {
+		t.Fatalf("go list failed: %v", depsErr)
 	}
-	return deps
+	return depsCache
 }
 
 // faceOf 判断包是否为面（userapi/adminapi/openapi/consumer 的根包或子包；
@@ -335,9 +355,13 @@ func TestCheckFacesDoNotImportFacesSynthetic(t *testing.T) {
 // 手建目录漏 var Module 协议、清单外消费他模块 .Module、测试外换 .Facade 替身。
 
 // 模块协议三条判定正则（R6 别名无关：\w+ 匹配任意 import 别名；R8 的 [^=] 排除 == 比较）。
+// R7 的 [^[] 排除泛型函数调用形态 `pkg.Module[T](...)`——声明式模块配置的读侧
+// 平台 API（config.Module[T]，docs/configuration.md「声明式结构体」记载形态），
+// 限定符是平台包而非模块根包，不属跨模块单例引用；R7 守护的是 `模块根包.Module`
+// 单例（fwmod.IModule var）逃出清单。
 var (
 	moduleRootVarRe = regexp.MustCompile(`(?m)^var Module \w+\.IModule`)
-	moduleRefRe     = regexp.MustCompile(`\w+\.Module\b`)
+	moduleRefRe     = regexp.MustCompile(`\w+\.Module\b[^[]`)
 	facadeAssignRe  = regexp.MustCompile(`\.Facade\s*=[^=]`)
 )
 
@@ -405,7 +429,8 @@ func TestModuleRootProtocol(t *testing.T) {
 
 // checkModuleUsageOutsideManifest 实现 R7：
 // modules/modules.go 清单是 Module 唯一合法消费点——清单之外的 modules/ 源码出现
-// `包名.Module` 限定引用即违规；_test.go 不参与。返回违规描述列表。
+// `包名.Module` 限定引用即违规（泛型函数调用 `pkg.Module[T]` 除外——声明式模块
+// 配置读侧平台 API）；_test.go 不参与。返回违规描述列表。
 func checkModuleUsageOutsideManifest(root string) []string {
 	var violations []string
 	manifest := filepath.Join(root, "modules", "modules.go")
@@ -605,6 +630,13 @@ func TestCheckModuleUsageOutsideManifestSynthetic(t *testing.T) {
 			name: "_test.go 含同串豁免",
 			files: map[string]string{
 				"modules/example/example_test.go": "package example\n\nfunc TestBoot(t *testing.T) { example.Module.Register() }\n",
+			},
+			want: 0,
+		},
+		{
+			name: "config.Module[Config](...) 泛型调用不违规（声明式配置读侧平台 API，非单例引用）",
+			files: map[string]string{
+				"modules/example/internal/helper/cfg.go": "package helper\n\nfunc on() bool {\n\tcfg, ok := config.Module[Config](\"example\")\n\treturn ok && cfg.On\n}\n",
 			},
 			want: 0,
 		},
@@ -891,6 +923,106 @@ func TestCheckSharedNoModuleImportSynthetic(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if vs := checkSharedNoModuleImport(tc.deps); len(vs) != tc.want {
+				t.Fatalf("违规数 = %d, want = %d：%v", len(vs), tc.want, vs)
+			}
+		})
+	}
+}
+
+// —— R9 能力包禁直接依赖 gorm（源码文本扫描，同 R6-R8 机制）：——
+// service 层只见领域语义与编排，DB 操作全部落 DAO（复杂事务下沉 DAO 方法，
+// 规则见 .claude/rules/service-standard.md）；此前仅约定句、无守护。落位标记：
+// modules/*/internal/service/ 非测试 .go 含 `gorm.io/gorm` import 即违规——
+// *gorm.DB / global.Database() 链式用法必经该 import，import 即精确标记。
+// _test.go 不参与（测试夹具可建库）。
+
+// checkServiceNoGorm 实现 R9：返回违规描述列表。
+func checkServiceNoGorm(root string) []string {
+	var violations []string
+	modDir := filepath.Join(root, "modules")
+	walkErr := filepath.WalkDir(modDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, relErr := filepath.Rel(modDir, path)
+		if relErr != nil || !strings.Contains(filepath.ToSlash(rel), "/internal/service/") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			violations = append(violations, fmt.Sprintf("读 %s 失败: %v", rel, readErr))
+			return nil
+		}
+		if strings.Contains(string(data), "gorm.io/gorm") {
+			violations = append(violations, fmt.Sprintf("能力包源码直接依赖 gorm（分层契约：DB 操作落 DAO）: %s", rel))
+		}
+		return nil
+	})
+	if walkErr != nil {
+		violations = append(violations, fmt.Sprintf("扫描 service 树失败: %v", walkErr))
+	}
+	return violations
+}
+
+// TestServiceNoGorm 真实仓树 R9：service 树零 gorm 直接依赖。
+func TestServiceNoGorm(t *testing.T) {
+	root := projectRoot(t)
+	if vs := checkServiceNoGorm(root); len(vs) != 0 {
+		t.Fatalf("service 树存在 gorm 直接依赖：%v", vs)
+	}
+}
+
+func TestCheckServiceNoGormSynthetic(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{
+			name: "service 能力包 import gorm 违规",
+			files: map[string]string{
+				"modules/example/internal/service/admin/order/service.go": "package order\n\nimport \"gorm.io/gorm\"\n\nvar _ *gorm.DB\n",
+			},
+			want: 1,
+		},
+		{
+			name: "dao 层同串不违规（dao 本就是 gorm 消费层）",
+			files: map[string]string{
+				"modules/example/internal/dao/order.go": "package dao\n\nimport \"gorm.io/gorm\"\n\nvar _ *gorm.DB\n",
+			},
+			want: 0,
+		},
+		{
+			name: "测试文件豁免（夹具可建库）",
+			files: map[string]string{
+				"modules/example/internal/service/admin/order/service_test.go": "package order\n\nimport \"gorm.io/gorm\"\n\nvar _ *gorm.DB\n",
+			},
+			want: 0,
+		},
+		{
+			name: "面侧目录不含 internal/service 段不违规",
+			files: map[string]string{
+				"modules/example/adminapi/order/router.go": "package order\n\nimport \"gorm.io/gorm\"\n\nvar _ *gorm.DB\n",
+			},
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for path, content := range tc.files {
+				full := filepath.Join(root, path)
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					t.Fatalf("建目录失败: %v", err)
+				}
+				if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+					t.Fatalf("写文件失败: %v", err)
+				}
+			}
+			if vs := checkServiceNoGorm(root); len(vs) != tc.want {
 				t.Fatalf("违规数 = %d, want = %d：%v", len(vs), tc.want, vs)
 			}
 		})

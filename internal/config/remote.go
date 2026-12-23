@@ -152,7 +152,7 @@ func (r *Remote) Pull(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, xerror.Wrapf(err, "拉取远程配置失败（%s）", r.URL())
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	switch {
 	case resp.StatusCode == http.StatusNotModified:
@@ -245,7 +245,7 @@ func (r *Remote) fetchSignature(ctx context.Context, content []byte) error {
 	if err != nil {
 		return xerror.Wrapf(err, "拉取远程配置签名失败（%s）", sigDisplay)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		discardBody(resp)
 		return xerror.Errorf("拉取远程配置签名失败（%s）：HTTP %d——签名文件缺失或不可达，拒绝落盘未验签的配置", sigDisplay, resp.StatusCode)

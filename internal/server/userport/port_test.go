@@ -56,7 +56,7 @@ func TestUserPortServesRoutesAndFaceMiddleware(t *testing.T) {
 	// 不宜作可达断言）
 	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/ping", port))
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode, "端口探针 /ping 应可答（registry 路由挂载真链）")
 	assert.Positive(t, atomic.LoadInt32(&hit), "面级件应随端口装配消费（先于路由生效）")
 }

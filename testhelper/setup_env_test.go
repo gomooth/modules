@@ -58,6 +58,8 @@ name = "overlay"
 // <前缀>_APP_ENV 也不翻转测试档位。
 func TestSetupIgnoresDotenvNextToConfig(t *testing.T) {
 	t.Setenv("QST_ENV_PREFIX", "")
+	// 夹具无 platform 连接：PG 档下 applyInfraOverrides 找不到即报错；本用例只验 .env 隔离，与方言档无关
+	t.Setenv("PG_TEST_DSN", "")
 	tmp := t.TempDir()
 	base := `[app]
 name = "${DOTENV_LEAK}"

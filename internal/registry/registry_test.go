@@ -395,6 +395,31 @@ func TestSelfServiceRoutesRegisterAndReset(t *testing.T) {
 	assert.Empty(t, SelfServiceRoutes(PortAdmin), "复位后清空")
 }
 
+// TestRESTFulIgnoresRegisterAndReset RESTFul 内容协商豁免登记位：method/path
+// 空不入列、三元组重复忽略、按登记序只取本端口、返回副本不回写、Reset 后清空。
+func TestRESTFulIgnoresRegisterAndReset(t *testing.T) {
+	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
+	t.Cleanup(ResetForTest)
+	RegisterRESTFulIgnore(PortAdmin, "", "/x")  // method 空：不入列
+	RegisterRESTFulIgnore(PortAdmin, "GET", "") // path 空：不入列
+	RegisterRESTFulIgnore(PortAdmin, "GET", "/admin/build/builds/:id/log/stream")
+	RegisterRESTFulIgnore(PortAdmin, "GET", "/admin/build/builds/:id/log/stream") // 重复忽略
+	RegisterRESTFulIgnore(PortAdmin, "GET", "/admin/audit/domain-audits/export")
+	RegisterRESTFulIgnore(PortUser, "GET", "/user/build/builds/:id/log/stream")
+
+	got := RESTFulIgnores(PortAdmin)
+	assert.Equal(t, []RESTFulIgnore{
+		{Port: PortAdmin, Method: "GET", Path: "/admin/build/builds/:id/log/stream"},
+		{Port: PortAdmin, Method: "GET", Path: "/admin/audit/domain-audits/export"},
+	}, got, "按登记序、去重、只取本端口")
+	assert.Len(t, RESTFulIgnores(PortUser), 1, "按端口隔离")
+	got[0].Method = "PATCH"
+	assert.Equal(t, "GET", RESTFulIgnores(PortAdmin)[0].Method, "返回副本不回写")
+	ResetForTest()
+	assert.Empty(t, RESTFulIgnores(PortAdmin), "复位后清空")
+	assert.Empty(t, RESTFulIgnores(PortUser), "复位后清空")
+}
+
 // TestRegisterMigrationVersioned 具名版本化迁移登记位：空名/缺 Up 报错不
 // 登记、重名报 ErrDuplicateMigration 哨兵（errors.Is 可判）、返回副本改动
 // 不回写注册表。
@@ -419,7 +444,7 @@ func TestRegisterMigrationVersioned(t *testing.T) {
 // TestResetForTestClearsVersionedMigrations 复位连带清具名迁移登记表
 // （复跑 -count=2 不累积）。
 func TestResetForTestClearsVersionedMigrations(t *testing.T) {
-	RegisterMigrationVersioned(Migration{Name: "0001_a_baseline", Up: func(context.Context, *gorm.DB) error { return nil }})
+	require.NoError(t, RegisterMigrationVersioned(Migration{Name: "0001_a_baseline", Up: func(context.Context, *gorm.DB) error { return nil }}))
 	ResetForTest()
 	require.Empty(t, MigrationsVersioned())
 }

@@ -29,7 +29,7 @@ mooth new-module <name> --faces user,admin
 无必做手工步骤。验证：
 
 ```bash
-go test ./... -short   # 收尾 build 已内建，AI 只补 test
+make test-short       # 收尾 build 已内建，AI 只补 test
 ```
 
 ## 错误与注意

@@ -156,3 +156,25 @@ func loginAccount(c *gin.Context) string {
 	}
 	return in.Account
 }
+
+// IPOnlyRateLimit 仅 IP 级一级限流（无账号语义的公开端点挂载——OIDC 回调
+// 等无 body 账号可提取的认证入口）：复用登录限流同款机制（newLoginLimiter
+// store 双形态 + DynamicRateLimit + WithRateLimitFailOpen 软保护），enabled
+// 门控照 gateLoginRateLimit 每请求读（热更关停即直通）；限额取
+// ip_per_minute（未配置（0）取默认）。计数键空间独立（byIpOnly 前缀），与
+// 登录两级限流互不掺水；不碰既有 LoginRateLimit。
+func IPOnlyRateLimit(port string) gin.HandlerFunc {
+	ipLimit, _ := loginRateLimits(port)
+
+	client, err := global.RedisClient()
+	if err != nil {
+		slog.Warn("ip-only rate limiter: redis unavailable, per-instance counting",
+			"port", port, "err", err)
+		client = nil
+	}
+	ipLimiter := newLoginLimiter(client, "login:limiter:"+port+":byIpOnly", ipLimit)
+
+	return gateLoginRateLimit(port, middleware.DynamicRateLimit(func(c *gin.Context) string {
+		return "ip:" + c.ClientIP()
+	}, ipLimiter, middleware.WithRateLimitFailOpen()))
+}

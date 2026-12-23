@@ -99,15 +99,19 @@ func TestRedisTagSweeperDualModeNarrowing(t *testing.T) {
 	_, rdb, mr := newMiniRedisCache(t)
 	sweep := newRedisTagSweeper(rdb)
 
-	// 自有键族：精确键与子 tag 键各挂成员数据键
-	mr.SetAdd("gocache_tag_dbcache:openApp", "openApp:first:1")
-	mr.SetAdd("gocache_tag_dbcache:openApp:byAppID:app-1", "openApp:remember:byAppID:app-1")
-	mr.Set("openApp:first:1", "seed")
-	mr.Set("openApp:remember:byAppID:app-1", "seed")
+	// 自有键族：精确键与子 tag 键各挂成员数据键（SetAdd 的 cardinality 返回无断言价值，错误须查）
+	_, err := mr.SetAdd("gocache_tag_dbcache:openApp", "openApp:first:1")
+	require.NoError(t, err)
+	_, err = mr.SetAdd("gocache_tag_dbcache:openApp:byAppID:app-1", "openApp:remember:byAppID:app-1")
+	require.NoError(t, err)
+	require.NoError(t, mr.Set("openApp:first:1", "seed"))
+	require.NoError(t, mr.Set("openApp:remember:byAppID:app-1", "seed"))
 	// 保护对象：兄弟实例（名互为前缀）与通用 tag 键
-	mr.SetAdd("gocache_tag_dbcache:openApp2", "openApp2:first:2")
-	mr.Set("openApp2:first:2", "seed")
-	mr.SetAdd("gocache_tag_dbcache", "openApp:first:1")
+	_, err = mr.SetAdd("gocache_tag_dbcache:openApp2", "openApp2:first:2")
+	require.NoError(t, err)
+	require.NoError(t, mr.Set("openApp2:first:2", "seed"))
+	_, err = mr.SetAdd("gocache_tag_dbcache", "openApp:first:1")
+	require.NoError(t, err)
 
 	require.NoError(t, sweep(context.Background(), "dbcache:openApp"))
 

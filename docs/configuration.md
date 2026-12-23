@@ -45,6 +45,7 @@ URL 形态与切换检查单见 `docs/deployment.md`「端口隔离与 URL 约�
 - 双 store：Redis 启用 → 多实例共享精确计数（键前缀分端口隔离）（守护测试：`TestLoginRateLimitSharedAcrossInstances`、`TestLoginRateLimitRedisPortIsolation`）；未启用 → 内存令牌桶（ulule）单实例计数，clone 开箱零依赖。Redis 运行期故障 → 放行+告警（fail-open：限流为软保护，不连坐登录可用性，守护测试：`TestLoginRateLimitStoreErrFailOpen`）。
 - 超限响应 429：`{"error","retry_after"}` + `X-RateLimit-*` 头（守护测试：`TestLoginRateLimitDefaultLimits`）。
 - 限额为挂载期定值（limiter 随实例构造）——**改限额需重启**；仅 `enabled` 开关热更生效（未守护）。
+- OIDC 公开组（`/oidc/providers/public`、`/oidc/providers/:id/authorize`、`/oidc/callback`）仅挂 IP 级一级限流（`middleware.IPOnlyRateLimit`），与登录组共用 `enabled` / `ip_per_minute`、键空间独立（守护测试：`TestIPOnlyRateLimit`、`TestIPOnlyRateLimitDisabled`）。
 
 ## 请求体上限
 
@@ -167,19 +168,24 @@ Redis 未启用不挂载；运行期故障放行+告警
 模块定义私有配置结构体并在 `Register()` 相位登记，运行期读当前生效配置：
 
 ```go
-// 模块私有配置结构体（toml tag 标注键名）
-type Config struct {
-	Strict  bool `toml:"strict"`
-	Retries int  `toml:"retries"`
+// 模块私有配置结构体（toml tag 标注键名）——示范范本：account（modules/account/internal/helper/module_config.go）
+type ModuleConfig struct {
+	OIDC OIDCConfig `toml:"oidc"`
+}
+type OIDCConfig struct {
+	Enabled bool `toml:"enabled"` // OIDC 统一身份认证登录（缺省关）
 }
 
 // Register 相位登记（模块名 = 段名 = 包目录名）
-func (m *module) Register() {
-	config.RegisterModuleConfig[Config]("example")
+func registerModuleConfig() {
+	config.RegisterModuleConfig[helper.ModuleConfig]("account")
 }
 
 // 业务侧运行期读取
-cfg, ok := config.Module[Config]("example")
+func OIDCEnabled() bool {
+	cfg, ok := config.Module[ModuleConfig]("account")
+	return ok && cfg.OIDC.Enabled
+}
 ```
 
 - 段缺席或未配置返回零值与 `false`——未配置不是错误，模块自备缺省（守护测试：`TestModuleReadsDeclaredConfig`）。
@@ -188,14 +194,12 @@ cfg, ok := config.Module[Config]("example")
 - 段内未声明的键（拼错、退役键）解析时与平台段同一条告警点名（父键与叶子键都列）（守护测试：`TestModuleConfigDeclaredUndeclaredKeyWarns`）；类型写错启动报错并点名 `[modules.<名>]`（行号相对本段）（守护测试：`TestModuleConfigDeclaredTypeMismatchFails`）。
 - 段级解码取变量引用展开与覆盖层合并后的最终值：`${VAR}` 照常展开（守护测试：`TestModuleConfigDeclaredVariableExpansion`），覆盖层可覆盖模块段键（守护测试：`TestModuleConfigDeclaredOverlayMerged`），嵌套表与数组正常解码进结构体（守护测试：`TestModuleConfigDeclaredDecodesNestedAndArrays`）。
 - **整段不可热**：段变更拒绝整次重载、需重启（见「热重载边界」）。
-- 示范范本与脚手架模板随 rbac 迁移同步另立。
+- 示范范本：account `[modules.account.oidc]`（`modules/account/internal/helper/module_config.go`，OIDC 门控读侧即经此形态）。
 
 ### `Extras` 回退（未声明结构体的模块）
 
 ```toml
-[modules.account]
-db_connect = "platform"   # 模块使用的数据库连接名（默认 platform）
-[modules.audit]           # 审计模块同款（audit_logs 表可迁独立库）
+[modules.audit]           # audit_logs 表可迁独立库
 db_connect = "platform"
 ```
 
@@ -236,6 +240,23 @@ db_connect = "platform"
 - **已有加密数据后请勿更换密钥**：换密钥后已保存的凭证无法解密（GCM 认证失败）
 - 非法密钥（非 base64、解码后非 32 字节）启动即报错（守护测试：`TestInitRejectsInvalidKey`、`TestInitRejectsNon32ByteKey`）
 - 测试进程默认按配置注入（testhelper 步骤 2.1）；依赖「未配置」的用例用 `secrets.ResetForTest()` 显式复位
+
+## OIDC 统一身份认证
+
+account 内置可选登录域，`[modules.account].oidc` 段声明式结构体（缺省关；**改后需重启**——`[modules.*]` 整段不可热）：
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `enabled` | `false` | `true` 时管理端挂载 OIDC 15 条路由（身份源管理/账号绑定/授权回调）；`false` 路由不挂、回调豁免不登记，**两张表（`oidc_providers` / `oidc_account_binds`）仍随 `auto_migrate` 建立**（与 audit 关闭态不建表不同） |
+
+启用前置条件：
+
+- **`[app].encryption_key` 必须配置**：身份源 `client_secret` 经平台凭证加密密文落库，未配置时保存带密钥的身份源被拒（错误码 11023）；响应只出 `HasClientSecret` 布尔、密文不回显（守护测试：`TestProviderCreate`）
+- **`[data.redis]` 必须启用**：授权 state（一次性、5 分钟 TTL）与会话存储走主 Redis，不可用时报 11011 不降级（守护测试：`TestCallbackBindPurposeAndCSRF`）
+- **prod 的 `[server.admin].cors.origins`**：动态回调地址（`redirect_uri` 非固定）要求回调 origin 与前端同站或在 CORS 白名单内——白名单配置见「CORS 跨域白名单」；固定 `redirect_uri` 优先（后端直达形态免 CORS 依赖）
+- **`[server.admin].rate_limit`**：OIDC 公开组（身份源列表/发起授权/回调）挂仅 IP 级一级限流（`IPOnlyRateLimit`），与登录两级限流共用 `enabled` / `ip_per_minute`、键空间独立（守护测试：`TestIPOnlyRateLimit`）
+
+安全语义注记见 `docs/notes.md`「安全警告」OIDC 条。
 
 ## 链路追踪
 

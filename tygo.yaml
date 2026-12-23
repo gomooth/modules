@@ -49,3 +49,24 @@ packages:
   # 审计查询域契约（审计日志查询入参、列表响应行；无嵌入，素形态）
   - path: server-api/modules/audit/internal/service/admin/audit
     output_path: storage/.gen/api-types/audit-audits.ts
+  # 领域审计查询域契约（检索/导出入参、列表行与筛选项响应；无嵌入，素形态）
+  - path: server-api/modules/audit/internal/service/admin/domainaudit
+    output_path: storage/.gen/api-types/audit-domain-audits.ts
+  # account 模块 OIDC 身份源与绑定管理契约（身份源与绑定的实体/请求、发起与
+  # 回调的出入参；登录回调返回的会话结构复用会话链生成文件 account-auth.ts 的
+  # TokenEntity，经 frontmatter 引入不重复生成）
+  - path: server-api/modules/account/internal/service/admin/oidc
+    output_path: storage/.gen/api-types/account-oidc.ts
+    type_mappings:
+      authsvc.TokenEntity: TokenEntity
+      # 本包的通用搜索参数嵌入别名是 httmodel（其余包为默认包名 httpmodel，
+      # 走顶部全局映射），包级按源文件别名再映射一份
+      httmodel.SearchRequest: SearchRequest
+    frontmatter: |
+      import type { TokenEntity } from "./account-auth";
+
+      interface SearchRequest {
+        start?: number;
+        limit?: number;
+        sort?: string;
+      }

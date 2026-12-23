@@ -58,10 +58,26 @@ For tests that require local resources:
 ```go
 func TestRequiresLocalDB(t *testing.T) {
     testhelper.SkipIfCI(t) // Skips test in CI environment
-    
+
     // Test code that needs local database
 }
 ```
+
+### Platform Defect Registry
+
+与本仓测试冲突、但属于模板仓既有且不在本仓修的测试缺陷，经 `PlatformDefects`
+登记表逐条登记，CI 环境定向跳过、本地照常跑让缺陷始终可见：
+
+```go
+testhelper.SkipPlatformDefect(t, "PD-1") // 用例首行挂跳过；id 未登记直接 panic
+```
+
+登记表条目 `PlatformDefect` 三个字段：`ID`（`PD-n` 序号）、`Summary`（缺陷摘要）、
+`Ref`（模板侧锚：文档节名 / 模板提交 / 模板 issue，不写仓内自含描述）。三条约束：
+
+1. 只登记模板仓既有、不在本仓修的测试缺陷
+2. 方言专属用例的启用差异走 `SkipUnlessDialect` 门控，不走此表
+3. 模板修复后删除对应条目与用例首行
 
 ## Configuration File Discovery
 

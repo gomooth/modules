@@ -28,6 +28,14 @@ type IUser interface {
 	UpdatePassword(ctx context.Context, id uint, password string) error
 	SoftDelete(ctx context.Context, id uint) error
 	AccountExistsUnscoped(ctx context.Context, account string) (bool, error)
+	// UpdateEmailIfBlank 空邮箱定向补填（OIDC 绑定登录的资料回填路径）：
+	// 条件列更新（WHERE email=''）原子判空——读后写并发窗口里对手先补的
+	// 邮箱不会被覆盖（RowsAffected=0 即已有邮箱，调用方静默跳过）。
+	UpdateEmailIfBlank(ctx context.Context, userID uint, email string) (bool, error)
+	// SoftDeleteCascadeOIDC 软删用户并同事务级联软删其 OIDC 绑定行：
+	// users.account 唯一索引含软删行（账号名永久不可复用），绑定随用户
+	// 一起退场——同一外部身份后续重登可走自动建号而不被失效绑定阻断。
+	SoftDeleteCascadeOIDC(ctx context.Context, userID uint) error
 }
 
 // UserChanges 修改用户的按列变更集；Password 为空表示不改密；Email 为指针
@@ -50,7 +58,7 @@ func NewUser() IUser {
 // insertIgnore 按 dialector 返回「重复行静默忽略」插入子句
 // （mysql=INSERT IGNORE / sqlite=INSERT OR IGNORE / postgres=ON CONFLICT DO NOTHING）。
 func insertIgnore(db *gorm.DB) []clause.Expression {
-	switch db.Dialector.Name() {
+	switch db.Name() {
 	case "sqlite":
 		return []clause.Expression{clause.Insert{Modifier: "OR IGNORE"}}
 	case "postgres":
@@ -302,6 +310,42 @@ func (u *user) SoftDelete(ctx context.Context, id uint) error {
 		return xerror.WrapWithXCode(err, xcode.DBFailed)
 	}
 	return nil
+}
+
+// UpdateEmailIfBlank 空邮箱定向补填（OIDC 绑定登录的资料回填）：
+// 条件定向列更新（gorm .Update 单列写入——非全行 Save，消除读改写窗口的毫秒级
+// 丢更新；updated_at 随写照常顺延），且 WHERE 限定 email 为空串，保证只补空——
+// 并发里先落的其他来源邮箱原样保留。返回是否实际写入。
+func (u *user) UpdateEmailIfBlank(ctx context.Context, userID uint, email string) (bool, error) {
+	if userID == 0 || email == "" {
+		return false, xerror.NewXCode(xcode.DBRequestParamError)
+	}
+	res := u.db.WithContext(ctx).Model(&model.User{}).
+		Where("id = ? AND email = ?", userID, "").
+		Update("email", email)
+	if res.Error != nil {
+		return false, xerror.WrapWithXCode(res.Error, xcode.DBFailed)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// SoftDeleteCascadeOIDC 软删用户 + 同事务级联软删其 OIDC 绑定行：
+// 两表同事务保证不留「用户已删、绑定残留」的中间态（残留绑定会阻断同外部身份
+// 的自动建号）。
+func (u *user) SoftDeleteCascadeOIDC(ctx context.Context, userID uint) error {
+	if userID == 0 {
+		return xerror.NewXCode(xcode.DBRequestParamError)
+	}
+
+	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&model.User{}, userID).Error; err != nil {
+			return xerror.WrapWithXCode(err, xcode.DBFailed)
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&model.OIDCAccountBind{}).Error; err != nil {
+			return xerror.WrapWithXCode(err, xcode.DBFailed)
+		}
+		return nil
+	})
 }
 
 // AccountExistsUnscoped 账号是否已被占用（含软删行）：users.account 唯一索引

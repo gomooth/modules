@@ -111,7 +111,7 @@ func TestUserWritePathsEmitDomainAudit(t *testing.T) {
 	// Create → 1 事件：before 为 null、after.email 等于建号值
 	created, err := svc.Create(ctx, &CreateRequest{
 		Account: createAcc, Password: "audit-pass-123", Nickname: "审计建号",
-		Email: "audit-mail@t.com", Genres: []uint8{uint8(attr.RoleUser)},
+		Email: "audit-mail@t.com", Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	require.Len(t, capture.messages, 1, "建号应发出恰好一条领域审计事件")
@@ -129,7 +129,7 @@ func TestUserWritePathsEmitDomainAudit(t *testing.T) {
 	// Modify → action=modify、before.account 为原值、after 为新值
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: renamedAcc, Nickname: "审计改名", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	require.Len(t, capture.messages, 2, "修改应再发出恰好一条事件")
@@ -174,7 +174,7 @@ func TestUserAuditSkippedWhenDisabled(t *testing.T) {
 
 	_, err := new(Service).Create(ctx, &CreateRequest{
 		Account: "audit-disabled@t.com", Password: "audit-pass-123", Nickname: "审计关闭",
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Empty(t, capture.messages, "审计关闭时不得发出任何事件")

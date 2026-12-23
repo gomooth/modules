@@ -68,7 +68,8 @@ func TestControllerListParamErrors(t *testing.T) {
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 
-	// 合法形态先行回归（真实链路 200，防桩误配）
+	// 合法形态先行回归（真实链路 200，防桩误配）；缺 page（form 绑定零值 0）
+	// 缺省按第 1 页
 	resp, err := http.Get(srv.URL + facepath.Prefix("admin", "audit") + "/audits?page=1&page_size=1")
 	if err != nil {
 		t.Fatal(err)
@@ -76,9 +77,19 @@ func TestControllerListParamErrors(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
+	resp, err = http.Get(srv.URL + facepath.Prefix("admin", "audit") + "/audits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyDefault, err := io.ReadAll(resp.Body)
+	require.NoError(t, resp.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "缺 page 应缺省按第 1 页，而非 10001")
+	assert.NotContains(t, string(bodyDefault), "Internal Server Error")
+
 	for _, q := range []string{
 		"page=abc",        // 绑定错（非数字）→ 10001 而非裸 500
-		"page=0",          // 越界 → 10001 而非静默 200
+		"page=-1",         // 越界 → 10001（page=0 已改为缺省第 1 页）
 		"page=10001",      // 界限+1 → 10001
 		"page=2147483648", // 溢出字面量 → 10001（绑定或界限任一路径）
 	} {
@@ -87,7 +98,7 @@ func TestControllerListParamErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {

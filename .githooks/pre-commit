@@ -1,6 +1,8 @@
 #!/bin/sh
-# pre-commit 本地闸（spec 2026-11-29 CI 门禁）：与 CI gate job 同构三步。
-# 跳过本次检查：git commit --no-verify
+# pre-commit 本地闸（与 CI gate job 同构三步）：staged 文件 goimports → golangci-lint（含 govet，
+# 顶替原 go vet 步；版本在 Makefile 单点）→ 单测档。跳过本次检查：git commit --no-verify
+# lint 与测试步看的是工作区而非 index：staged 好、工作区坏会误拦；staged 坏、工作区好本地放过、
+# 由 CI gate 兜底——与原 vet/测试步同性质，只有 goimports 步从 index 取内容。
 # --no-renames：纯 rename（内容零修改）在默认 rename 检测下状态为 R、
 # 被 ACM 过滤逃逸闸（rename 拆为 A+D 后新路径命中；只看内容闸不管删路径）
 staged=$(git diff --cached --name-only --no-renames --diff-filter=ACM | grep '\.go$')
@@ -23,5 +25,11 @@ for f in $staged; do
 done
 [ "$fail" -ne 0 ] && exit 1
 
-go vet ./... || exit 1
-go test -short ./... -count=1 || exit 1
+# lint 含 govet，顶替原 go vet 步；版本在 Makefile 单点（首次运行需下载并编译 golangci-lint，分钟级，之后约 10 秒）
+echo "pre-commit: golangci-lint（首次运行需编译，分钟级；之后约 10 秒）" >&2
+make --no-print-directory lint || exit 1
+# 测试步经资源协调器启动（CI 态自动只透传）；测试步同时享受测试二进制缓存（重跑秒级）；
+# -count=1 必留——读 git 索引的守护
+# 测试（如 TestOnlyExampleConfigTracked）索引状态不在测试缓存键内，去掉即缓存
+# 回放旧结果、闸门失明
+go run ./testhelper/testrun -- go test -short ./... -count=1 || exit 1

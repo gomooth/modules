@@ -57,7 +57,7 @@ func (u User) Genres() []int8 {
 
 // Roles 用户持有的角色与其名称（顺序同 Genres）。
 func (u User) Roles() ([]httpcontext.IRole, []string, error) {
-	if u.UserRoles == nil || len(u.UserRoles) == 0 {
+	if len(u.UserRoles) == 0 {
 		return nil, nil, xerror.New("user roles is empty")
 	}
 

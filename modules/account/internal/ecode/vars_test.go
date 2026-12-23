@@ -33,6 +33,22 @@ func TestHTTPStatusMapping(t *testing.T) {
 		{"11017 UserDeleteSuperDenied", UserDeleteSuperDenied, http.StatusForbidden, 11017},
 		{"11018 UserAccountArchived", UserAccountArchived, http.StatusBadRequest, 11018},
 		{"11019 UserModifySuperDenied", UserModifySuperDenied, http.StatusForbidden, 11019},
+		{"11020 OIDCProviderNameExists", OIDCProviderNameExists, http.StatusBadRequest, 11020},
+		{"11021 OIDCProviderNotFound", OIDCProviderNotFound, http.StatusNotFound, 11021},
+		{"11022 OIDCProviderDisabled", OIDCProviderDisabled, http.StatusBadRequest, 11022},
+		{"11023 OIDCSecretKeyNotConfigured", OIDCSecretKeyNotConfigured, http.StatusInternalServerError, 11023},
+		{"11024 OIDCProviderHasBindings", OIDCProviderHasBindings, http.StatusBadRequest, 11024},
+		{"11025 OIDCAlreadyBound", OIDCAlreadyBound, http.StatusConflict, 11025},
+		{"11026 OIDCUserNotBound", OIDCUserNotBound, http.StatusForbidden, 11026},
+		{"11027 OIDCUserDisabled", OIDCUserDisabled, http.StatusForbidden, 11027},
+		{"11028 OIDCNoLoginRole", OIDCNoLoginRole, http.StatusForbidden, 11028},
+		{"11029 OIDCUnbindLastAuth", OIDCUnbindLastAuth, http.StatusBadRequest, 11029},
+		{"11030 OIDCAutoBindSuperDenied", OIDCAutoBindSuperDenied, http.StatusForbidden, 11030},
+		{"11031 OIDCNoLocalPassword", OIDCNoLocalPassword, http.StatusBadRequest, 11031},
+		{"11032 OIDCStateInvalid", OIDCStateInvalid, http.StatusBadRequest, 11032},
+		{"11033 OIDCExchangeFailed", OIDCExchangeFailed, http.StatusBadGateway, 11033},
+		{"11034 OIDCDefaultRoleInvalid", OIDCDefaultRoleInvalid, http.StatusBadRequest, 11034},
+		{"11035 OIDCStateUserMismatch", OIDCStateUserMismatch, http.StatusForbidden, 11035},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

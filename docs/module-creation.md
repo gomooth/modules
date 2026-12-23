@@ -40,8 +40,8 @@ mooth init ─→ doctor ─→ new-module ─→ gen-repo ─→ gen-api ─→
    粒度追加，`--engine kafka` 等非 redis 引擎自动连带接线（go get + 注册块 + tidy +
    配置段四落点），接线归属登记在 `.mooth/engines.toml`（随项目入库；模块退役时
    该引擎已无其他使用方，接线一并拆除）。
-7. **验证**：`go build ./... && go test ./... -short`——生成命令收尾已自动跑过 build 与
-   vet，这里补 test（范本测试随模块生成）。
+7. **验证**：`make test-short`——生成命令收尾已自动跑过 build 与 vet，这里补
+   test（范本测试随模块生成）。
 8. **退役**：`mooth remove-module <name>`——先 `--dry-run` 预演（AST 依赖扫描列出调用
    方），确认后删除整树并重生成清单，ecode 号段自动释放。
 
@@ -71,7 +71,7 @@ mooth gen-repo -m order -d platform -s schema.sql -t products     # 数据先行
 mooth gen-api -c user -m order -d product -e all      # 出 API（默认受保护组）
 mooth add-job order --name order.cleanup --spec "*/10 * * * *"
 mooth add-consumer order --topic order.created --engine kafka
-go build ./... && go test ./... -short
+make test-short
 mooth remove-module order --dry-run                   # 退役预演（确认后去 --dry-run）
 ```
 

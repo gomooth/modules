@@ -16,7 +16,10 @@ make build:linux              # 构建Linux版本（UPX压缩）
 make build:linux version=v1.0 # 指定版本号
 make clean                    # 清理构建产物
 make fmt                      # 格式化（goimports，pre-commit/CI gate 同款）
-make vet                      # 静态检查（pre-commit/CI gate 同款）
+make lint                     # golangci-lint（pre-commit/CI gate 同款，含 govet；首次运行需编译）
+make vet                      # go vet（CI gate:windows 交叉编译门同款）
+make test-dev                 # 开发态测试（未改包命中结果缓存，迭代快）
+make test-short               # 轻档全量测试（-short 跳过重档；mooth 收尾同款）
 make hooks                    # 启用 pre-commit 本地闸（可选，一次性）
 make gen:types                # 生成前端 TS 契约类型（tygo；可选）
 
@@ -62,17 +65,20 @@ cmd/server/        → 唯一入口（-mode 选运行形态）；装配经 modul
 modules/           → 领域模块（职责分工一级轴）
   account/         → 用户·角色·权限（平台自带）
     userapi/ adminapi/ openapi/   → 面（public，薄：面壳 main.go + 域子包 router+controller）
+    adminapi/oidc/                → OIDC 统一身份认证登录域（身份源/绑定/回调，15 路由；[modules.account.oidc].enabled 门控缺省关、关闭态不挂路由不登记豁免）
     internal/{service,core?,model,dao,cache,attr,filter,ecode} → 模块私有
+    internal/oidc/                → OIDC 协议客户端纯库包（Discovery/PKCE 授权地址/换票验签 + FakeClient 测试缝）
+    internal/service/auth/session_admin.go → 管理面会话差异件单点（AdminSession/AdminLoginAllowed；面段消费方经此处取，面段互不 import）
     internal/middleware/          → 模块中间件（openapi/ 面专属：签名/鉴权；受保护路由缓存挂鉴权守卫链尾，用户端/管理端公开路由匿名缓存经 registry 面级件挂载；开放面面级件两件：限流归端口 openapiport 装配，幂等键经 registry 由 account 登记）
     facade.go      → IFacade 接口 + var Facade 单例 + 私有实现（跨模块唯一契约：只读查询 + 鉴权组合件工厂）
-  audit/           → 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载，身份契约在 shared/audit；领域审计事件消费者落库 domain_audit_logs）
-    adminapi/                       → 查询面（GET /admin/audit/audits，启动态门控）
+  audit/           → 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载，身份契约在 shared/audit；领域审计事件消费者落库 domain_audit_logs；领域审计查询/导出面（adminapi/domainaudit））
+    adminapi/                       → 查询面（GET /admin/audit/audits 与 /domain-audits{,/facets,/export}，启动态门控）
     internal/{middleware,model,dao,filter,service} → 采集+异步落库/DDL 权威/查询
   system/          → 系统域（时间/版本等开放面与管理端系统能力；无表纯查询，无码零词条）
   example/         → 示例模块（脚手架范本）
   modules.go       → fwmod.IModule（framework/module 包）切片循环装配，Register + Release 双向闭环（mooth 独占维护，无人手工编辑）
 internal/          → 平台层（零模块 import，守护测试强制；otel SDK 只进 internal/telemetry）
-  bootstrap/ config/ database/ httpserver/ logger/ registry/ mqhelper/ secrets/ archtest/
+  bootstrap/ config/ database/ httpserver/ logger/ registry/(RESTFul 豁免登记) mqhelper/ secrets/ archtest/
   store/           → 平台持久化 store 子树（failedstore/langstore，gorm 不出平台）
   server/          → 端口与运行器子树（包独立：边界完整 + 管理聚合）
     userport/ adminport/ openapiport/ crontab/ queuer/

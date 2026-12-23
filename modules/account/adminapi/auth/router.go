@@ -4,9 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gomooth/pkg/http/middleware"
 
-	"server-api/internal/global"
 	"server-api/internal/registry"
 	"server-api/modules/account/internal/helper"
 	accountmw "server-api/modules/account/internal/middleware"
@@ -28,7 +26,7 @@ func Register(router gin.IRouter) {
 	// 公开：登录（两级限流防爆破：IP 级 + IP+账号级；enabled 缺省=开）
 	ra := router.Group(
 		facepath.Prefix("admin", "account")+"/auth",
-		middleware.RESTFul(global.ApiVersionLatest),
+		helper.RestfulGuard(registry.PortAdmin),
 	)
 	ra.Use(accountmw.LoginRateLimit("admin")...)
 	{

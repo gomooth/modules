@@ -25,6 +25,7 @@ func TestSensitiveMaskTable(t *testing.T) {
 		{"accessKey", true}, {"authorization", true}, {"Authorization", true},
 		{"credential", true}, {"credentials", true},
 		{"privateKey", true}, {"private_key", true},
+		{"kubeconfig", true},
 		{"key", true},
 		// 过掩安全侧（词族子串命中，注释声明）
 		{"passport", true},

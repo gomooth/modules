@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	gormsqlite "github.com/gomooth/framework/dbutil/sqlite"
 	pkgtelemetry "github.com/gomooth/framework/telemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,6 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
-	gormsqlite "gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
 	"server-api/internal/config"

@@ -32,7 +32,7 @@ func TestTimesGuarded(t *testing.T) {
 
 	resp, err := http.Get(srv.URL + "/system/times/current")
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	assert.Less(t, resp.StatusCode, 500, "guard 拒绝应为 4xx，非服务端 500")
 	assert.GreaterOrEqual(t, resp.StatusCode, 400, "无凭证请求应被 guard 链拒绝（4xx）")
 }

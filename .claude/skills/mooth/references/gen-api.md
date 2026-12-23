@@ -46,7 +46,7 @@ modules/order/internal/service/user/product/{service,request,response}.go
 
 openapi 面新域：完整签名鉴权已随 protected 组默认生效；凭证类端点（仅 AppID）域内经 `account.Facade.OpenapiAuthWithoutSign()` 显式组合（「认证域例外」的 openapi 对应物）。
 
-验证：`go test ./... -short`（收尾 build 与 vet 已由 mooth 命令内建；archtest 含在测试套内）
+验证：`make test-short`（收尾 build 与 vet 已由 mooth 命令内建；archtest 含在测试套内）
 
 ## 重跑与覆盖保护
 

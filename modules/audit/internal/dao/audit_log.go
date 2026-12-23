@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"server-api/internal/database"
 	"server-api/internal/global"
 	"server-api/modules/audit/internal/filter"
 	"server-api/modules/audit/internal/model"
@@ -52,7 +53,9 @@ func (a *auditLog) Save(ctx context.Context, entries []model.AuditLog) error {
 	return db.WithContext(ctx).Create(&entries).Error
 }
 
-// List 分页查询（UserID/Route 精确过滤 + created_at 闭区间）。
+// List 分页查询（UserID/Route 精确过滤 + created_at 时间区间；EndExclusive 时
+// 上界开边界——date-only end 的次日零点形态，亚秒行也命中）。时间参数经
+// database.TimeArg 做方言适配（sqlite 形态按本地偏移文本同构比较）。
 func (a *auditLog) List(ctx context.Context, f filter.AuditLog, offset, limit int) ([]model.AuditLog, int64, error) {
 	db, err := a.conn()
 	if err != nil {
@@ -68,10 +71,14 @@ func (a *auditLog) List(ctx context.Context, f filter.AuditLog, offset, limit in
 			q = q.Where("route = ?", f.Route)
 		}
 		if f.Start != nil {
-			q = q.Where("created_at >= ?", *f.Start)
+			q = q.Where("created_at >= ?", database.TimeArg(q, *f.Start))
 		}
 		if f.End != nil {
-			q = q.Where("created_at <= ?", *f.End)
+			if f.EndExclusive {
+				q = q.Where("created_at < ?", database.TimeArg(q, *f.End))
+			} else {
+				q = q.Where("created_at <= ?", database.TimeArg(q, *f.End))
+			}
 		}
 		return q
 	}

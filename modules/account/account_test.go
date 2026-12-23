@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"server-api/internal/config"
+	"server-api/internal/global"
 	"server-api/modules/account/internal/attr"
 	"server-api/modules/account/internal/dao"
 	"server-api/modules/account/internal/model"
@@ -63,4 +64,44 @@ func TestUserBriefCarriesAccountAndEmail(t *testing.T) {
 	require.Len(t, briefs, 1)
 	assert.Equal(t, "brief_acc", briefs[0].Account, "UserBrief 应携带账号")
 	assert.Equal(t, "brief@x.com", briefs[0].Email, "UserBrief 应携带邮箱")
+}
+
+// TestUserBriefCarriesState UserBrief 跨模块契约携带账号状态原值：
+// 消费方按它过滤停用账号（1 有效，其余取值语义见 model.User.StateText）。
+func TestUserBriefCarriesState(t *testing.T) {
+	ctx := context.Background()
+	require.NoError(t, migrate(ctx))
+	account := "brief_state_acc"
+	require.NoError(t, dao.RemoveUserByAccountForTest(account))
+	t.Cleanup(func() { require.NoError(t, dao.RemoveUserByAccountForTest(account)) })
+
+	pwdHash, err := userutil.Sum("brief-state-pass")
+	require.NoError(t, err)
+	record := &model.User{
+		Account:      account,
+		Nickname:     "状态简要",
+		Email:        "brief-state@x.com",
+		Password:     pwdHash,
+		State:        1,
+		CheckedGenre: uint8(RoleUser),
+	}
+	require.NoError(t, dao.NewUser().Create(ctx, []int8{int8(RoleUser)}, record,
+		&model.UserStat{FromPlatformID: attr.UserFromPlatformAccount}))
+
+	briefs, err := Facade.UserBriefs(ctx, int64(record.ID))
+	require.NoError(t, err)
+	require.Len(t, briefs, 1)
+	assert.Equal(t, int8(1), briefs[0].State, "UserBrief 应携带有效状态原值")
+
+	// 停用后再查，状态原值随库同步
+	db, err := global.Database().Get("platform")
+	require.NoError(t, err)
+	require.NoError(t, db.WithContext(ctx).Model(&model.User{}).
+		Where("id = ?", record.ID).
+		Updates(map[string]any{"state": -1}).Error)
+
+	briefs, err = Facade.UserBriefs(ctx, int64(record.ID))
+	require.NoError(t, err)
+	require.Len(t, briefs, 1)
+	assert.Equal(t, int8(-1), briefs[0].State, "UserBrief 应携带停用状态原值")
 }

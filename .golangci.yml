@@ -1,0 +1,14 @@
+# golangci-lint 配置——本地 make lint / pre-commit / CI gate 同源；工具版本见 Makefile GOLANGCI_VERSION
+version: "2"
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+issues:
+  # 门禁不截断：一次看全
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -102,7 +102,7 @@ func dbConnectField(typ reflect.Type) (string, bool) {
 				continue
 			}
 			ft := f.Type
-			if ft.Name() == "" && ft.Kind() == reflect.Ptr {
+			if ft.Name() == "" && ft.Kind() == reflect.Pointer {
 				ft = ft.Elem() // 匿名指针嵌入：解析器同样解引用后展平
 			}
 			if !tagged && f.Anonymous && ft.Kind() == reflect.Struct {

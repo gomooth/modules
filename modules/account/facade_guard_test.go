@@ -133,7 +133,7 @@ func TestAdminGuardComposesRoleChecks(t *testing.T) {
 		req.Header.Set(jwt.AuthorizationHeaderKey, jwt.AuthorizationValue(token))
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
 

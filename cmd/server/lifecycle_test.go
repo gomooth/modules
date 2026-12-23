@@ -54,7 +54,7 @@ func TestServerLifecycleGracefulShutdown(t *testing.T) {
 	}
 	k := bytes.Index(data, []byte(`msg="mq producer shutdown"`))
 	r := bytes.Index(data, []byte("platform resources released"))
-	if j < 0 || k < 0 || r < 0 || !(j < k && k < r) {
+	if j < 0 || k < 0 || r < 0 || j >= k || k >= r {
 		t.Fatalf("关闭链日志顺序断言失败（应为 Server exiting → mq producer shutdown → platform resources released）——日志尾部:\n%s", srv.LogTail(t))
 	}
 	if srv.LogContains(t, "mq producer shutdown failed") {
@@ -76,7 +76,7 @@ func TestServerLifecycleStartFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("占位监听失败: %v", err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 
 	conf := testhelper.RenderMinimalConfig(t, port)
 	srv := testhelper.SpawnServer(t, conf, "-mode=user")
@@ -135,7 +135,7 @@ func TestServerLifecycleConfigWarningsInAppLog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("带 Origin 的探针请求失败: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("环境标识拼错应按生产形态处理（名单外 origin 不回写 ACAO），实际 ACAO=%q", got)
 	}

@@ -34,7 +34,7 @@ func TestRegisterProbes(t *testing.T) {
 	// 存活探针：进程存活即 200
 	respLive, err := http.Get(srv.URL + "/healthz")
 	require.NoError(t, err)
-	defer respLive.Body.Close()
+	defer func() { _ = respLive.Body.Close() }()
 	assert.Equal(t, http.StatusOK, respLive.StatusCode, "GET /healthz 应 200（存活探针）")
 	var live health.LivenessResponse
 	require.NoError(t, json.NewDecoder(respLive.Body).Decode(&live))
@@ -43,7 +43,7 @@ func TestRegisterProbes(t *testing.T) {
 	// 就绪探针：DB/Redis/系统聚合通过（未启用组件 skip 不算 fail），失败才 503
 	respReady, err := http.Get(srv.URL + "/readyz")
 	require.NoError(t, err)
-	defer respReady.Body.Close()
+	defer func() { _ = respReady.Body.Close() }()
 	assert.Equal(t, http.StatusOK, respReady.StatusCode, "GET /readyz 应 200（就绪聚合通过，非 503）")
 	var ready health.ReadinessResponse
 	require.NoError(t, json.NewDecoder(respReady.Body).Decode(&ready))
@@ -52,12 +52,12 @@ func TestRegisterProbes(t *testing.T) {
 	// 兼容 ping 与数据接收端点
 	respPing, err := http.Get(srv.URL + "/ping")
 	require.NoError(t, err)
-	defer respPing.Body.Close()
+	defer func() { _ = respPing.Body.Close() }()
 	assert.Equal(t, http.StatusOK, respPing.StatusCode, "GET /ping 应 200")
 
 	respEP, err := http.Get(srv.URL + "/endpoint")
 	require.NoError(t, err)
-	defer respEP.Body.Close()
+	defer func() { _ = respEP.Body.Close() }()
 	assert.Equal(t, http.StatusOK, respEP.StatusCode, "GET /endpoint 应 200")
 
 	// 探针子集不挂静态资源路由（Register 才带 /storage）

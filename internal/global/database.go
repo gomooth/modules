@@ -344,6 +344,9 @@ func initLocker() error {
 // 配置解析之后）；应用记录恒写 platform。目标连接与 platform 不同库、或目标
 // 为 MySQL（DDL 隐式提交）的迁移，其记录与执行不能同事务——Up 在目标库先行
 // 提交，应用记录随后提交（失败语义见 Migrator.Run）。
+//
+// 迁移产生 DDL；PostgreSQL 下同库其他运行中实例的已缓存语句会失配（SQLSTATE
+// 0A000）直到重启——见 docs/deployment.md「数据库方言」。
 func MigrateData() error {
 	// 分布式迁移所有权：各模块/平台 store 经 registry 登记自己的 AutoMigrate
 	if !config.Current().Data.Persistent.Enabled || !config.Current().Data.Persistent.AutoMigrate {

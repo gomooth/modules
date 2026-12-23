@@ -97,7 +97,7 @@ func TestPublicCacheFaceMiddlewareRegistered(t *testing.T) {
 			doGet := func() (int, string) {
 				resp, err := http.Get(srv.URL + port.path)
 				require.NoError(t, err)
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				body, err := io.ReadAll(resp.Body)
 				require.NoError(t, err)
 				return resp.StatusCode, string(body)

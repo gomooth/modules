@@ -189,6 +189,12 @@ encryption_key = "${ENCRYPTION_KEY:-}"
 # [modules.audit]
 # db_connect = "platform"
 
+# OIDC 统一身份认证登录（account 内置域；缺省关：管理端不挂 /oidc 路由，表仍随 auto_migrate 建立；改后需重启）
+[modules.account]
+    # 保存带 client_secret 的身份源依赖凭证加密（[app].encryption_key 未配置时拒绝保存）
+    [modules.account.oidc]
+    enabled = false
+
 [data]
     # 持久存储
     [data.persistent]

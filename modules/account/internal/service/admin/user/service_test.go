@@ -182,7 +182,7 @@ func TestRoleUserCrudLifecycle(t *testing.T) {
 		Account:  account,
 		Nickname: "角色零值测试",
 		Password: "role-pass-123",
-		Genres:   []uint8{uint8(attr.RoleUser)},
+		Genres:   []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err, "genres=[0]（RoleUser）创建应成功")
 	require.NotZero(t, entity.ID)
@@ -216,7 +216,7 @@ func TestRoleUserCrudLifecycle(t *testing.T) {
 		Account:  account + "2",
 		Nickname: "双角色测试",
 		State:    1,
-		Genres:   []uint8{uint8(attr.RoleUser)},
+		Genres:   []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err, "Modify genres=[0] 应成功（改回纯 user 角色）")
 	var genres2 []int8
@@ -230,23 +230,23 @@ func TestModifyRequestWithoutGenres(t *testing.T) {
 	missing := &ModifyRequest{Account: "acc", Nickname: "n", State: 1}
 	assert.Error(t, missing.Validate(), "缺 genres 的修改请求应被拒绝")
 
-	pure := &ModifyRequest{Account: "acc", Nickname: "n", State: 1, Genres: []uint8{0}}
+	pure := &ModifyRequest{Account: "acc", Nickname: "n", State: 1, Genres: []int8{0}}
 	assert.NoError(t, pure.Validate(), "纯 RoleUser（genre 0）应放行")
 }
 
 // TestAdminPasswordMinLength 管理端建/改用户密码长度下限（对齐用户侧
 // ≥6：同密码资产两端校验口径一致，admin 通道不再可落 1 位密码）。
 func TestAdminPasswordMinLength(t *testing.T) {
-	create := &CreateRequest{Account: "acc", Nickname: "n", Password: "123", Genres: []uint8{0}}
+	create := &CreateRequest{Account: "acc", Nickname: "n", Password: "123", Genres: []int8{0}}
 	assert.Error(t, create.Validate(), "建用户短密码应被拒绝")
 
-	modify := &ModifyRequest{Account: "acc", Nickname: "n", State: 1, Genres: []uint8{0}, Password: "123"}
+	modify := &ModifyRequest{Account: "acc", Nickname: "n", State: 1, Genres: []int8{0}, Password: "123"}
 	assert.Error(t, modify.Validate(), "改用户短密码应被拒绝（密码非空时同口径）")
 
-	modifySkip := &ModifyRequest{Account: "acc", Nickname: "n", State: 1, Genres: []uint8{0}}
+	modifySkip := &ModifyRequest{Account: "acc", Nickname: "n", State: 1, Genres: []int8{0}}
 	assert.NoError(t, modifySkip.Validate(), "改用户不带密码（不修改）应放行")
 
-	ok := &CreateRequest{Account: "acc", Nickname: "n", Password: "123456", Genres: []uint8{0}}
+	ok := &CreateRequest{Account: "acc", Nickname: "n", Password: "123456", Genres: []int8{0}}
 	assert.NoError(t, ok.Validate(), "六位密码应放行")
 }
 
@@ -265,7 +265,7 @@ func TestCreateResponseReflectsStoredGenres(t *testing.T) {
 	t.Cleanup(func() { removeUserByAccount(t, "resp-create-1") })
 
 	got, err := new(Service).Create(superActorCtx(), &CreateRequest{
-		Account: "resp-create-1", Password: "123456", Nickname: "n", Genres: []uint8{uint8(attr.RoleSuper)},
+		Account: "resp-create-1", Password: "123456", Nickname: "n", Genres: []int8{int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []int8{int8(attr.RoleUser), int8(attr.RoleSuper)}, got.Genres)
@@ -280,12 +280,12 @@ func TestModifyResponseReflectsStoredGenres(t *testing.T) {
 	ctx := superActorCtx()
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
-		Account: "resp-modify-1", Password: "123456", Nickname: "n", Genres: []uint8{uint8(attr.RoleSuper)},
+		Account: "resp-modify-1", Password: "123456", Nickname: "n", Genres: []int8{int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 
 	got, err := svc.Modify(ctx, created.ID, &ModifyRequest{
-		Account: "resp-modify-1", Nickname: "n", State: 1, Genres: []uint8{uint8(attr.RoleUser)},
+		Account: "resp-modify-1", Nickname: "n", State: 1, Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []int8{int8(attr.RoleUser)}, got.Genres)
@@ -300,13 +300,13 @@ func TestModifyAcceptsDuplicateGenres(t *testing.T) {
 	ctx := superActorCtx()
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
-		Account: "resp-dup-1", Password: "123456", Nickname: "n", Genres: []uint8{uint8(attr.RoleSuper)},
+		Account: "resp-dup-1", Password: "123456", Nickname: "n", Genres: []int8{int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: "resp-dup-1", Nickname: "n", State: 1,
-		Genres: []uint8{uint8(attr.RoleSuper), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleSuper), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 
@@ -327,21 +327,21 @@ func TestModifyRecalculatesCheckedGenre(t *testing.T) {
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
 		Account: "checked-genre-1", Password: "123456", Nickname: "n",
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	require.Equal(t, uint8(attr.RoleSuper), created.CheckedGenre) // 建用户取最大值
 
 	got, err := svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: "checked-genre-1", Nickname: "n", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, uint8(attr.RoleSuper), got.CheckedGenre, "现值仍在新角色集内应保持") // Modify Genres=[0,1]
 
 	got, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: "checked-genre-1", Nickname: "n", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, uint8(attr.RoleUser), got.CheckedGenre, "现值不在新角色集内应取新角色集最大值") // Modify Genres=[0]
@@ -352,7 +352,7 @@ func TestModifyRecalculatesCheckedGenre(t *testing.T) {
 
 	got, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: "checked-genre-1", Nickname: "n", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, uint8(attr.RoleUser), got.CheckedGenre, "现值（普通用户）仍在新角色集内应保持，不被抬为超管") // 再 Modify Genres=[0,1]
@@ -373,7 +373,7 @@ func TestCreateModifyEmailEndToEnd(t *testing.T) {
 	// 创建带 email → 响应回显
 	got, err := svc.Create(ctx, &CreateRequest{
 		Account: "email-e2e-1", Password: "123456", Nickname: "n",
-		Email: "a@b.com", Genres: []uint8{uint8(attr.RoleUser)},
+		Email: "a@b.com", Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "a@b.com", got.Email, "创建响应应回显邮箱")
@@ -381,7 +381,7 @@ func TestCreateModifyEmailEndToEnd(t *testing.T) {
 	// Modify 不带 email（nil）→ 仍为原值
 	got, err = svc.Modify(ctx, got.ID, &ModifyRequest{
 		Account: "email-e2e-1", Nickname: "n2", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "a@b.com", got.Email, "修改不带 email 不得改动既有邮箱")
@@ -390,7 +390,7 @@ func TestCreateModifyEmailEndToEnd(t *testing.T) {
 	empty := ""
 	got, err = svc.Modify(ctx, got.ID, &ModifyRequest{
 		Account: "email-e2e-1", Nickname: "n3", State: 1,
-		Email: &empty, Genres: []uint8{uint8(attr.RoleUser)},
+		Email: &empty, Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Empty(t, got.Email, "email 传空串应清空邮箱")
@@ -399,7 +399,7 @@ func TestCreateModifyEmailEndToEnd(t *testing.T) {
 	cover := "x@y"
 	got, err = svc.Modify(ctx, got.ID, &ModifyRequest{
 		Account: "email-e2e-1", Nickname: "n4", State: 1,
-		Email: &cover, Genres: []uint8{uint8(attr.RoleUser)},
+		Email: &cover, Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "x@y", got.Email, "email 传非空值应覆盖")
@@ -416,14 +416,14 @@ func TestModifyEmailTriState(t *testing.T) {
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
 		Account: "email-tri-1", Password: "123456", Nickname: "n",
-		Email: "keep@me.com", Genres: []uint8{uint8(attr.RoleUser)},
+		Email: "keep@me.com", Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 
 	// 请求不含 email 字段：Email 保持 nil
 	got, err := svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: "email-tri-1", Nickname: "改昵称", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "keep@me.com", got.Email, "请求不含 email 字段时邮箱不得被改动")
@@ -447,9 +447,9 @@ func TestPaginateKeywordLiteralWildcard(t *testing.T) {
 	ctx := context.Background()
 	svc := new(Service)
 	seed := []*CreateRequest{
-		{Account: "kw-alpha", Password: "123456", Nickname: "阿尔法", Email: "alpha@x.com", Genres: []uint8{uint8(attr.RoleUser)}},
-		{Account: "kw-boss", Password: "123456", Nickname: "100%boss", Email: "boss@x.com", Genres: []uint8{uint8(attr.RoleUser)}},
-		{Account: "kw-score", Password: "123456", Nickname: "分数老板", Email: "under_score@x.com", Genres: []uint8{uint8(attr.RoleUser)}},
+		{Account: "kw-alpha", Password: "123456", Nickname: "阿尔法", Email: "alpha@x.com", Genres: []int8{int8(attr.RoleUser)}},
+		{Account: "kw-boss", Password: "123456", Nickname: "100%boss", Email: "boss@x.com", Genres: []int8{int8(attr.RoleUser)}},
+		{Account: "kw-score", Password: "123456", Nickname: "分数老板", Email: "under_score@x.com", Genres: []int8{int8(attr.RoleUser)}},
 	}
 	for _, in := range seed {
 		_, err := svc.Create(ctx, in)
@@ -502,7 +502,7 @@ func TestModifyTriggersKickOnDisableAndDowngrade(t *testing.T) {
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
 		Account: account, Password: "123456", Nickname: "踢下线触发",
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	require.NotZero(t, created.ID)
@@ -511,7 +511,7 @@ func TestModifyTriggersKickOnDisableAndDowngrade(t *testing.T) {
 	// Modify(state=1, genres 含 super)：无变化不打标
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "踢下线触发", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.False(t, helper.IsAdminUserBlocked(ctx, created.ID), "state 与角色均未变化的修改不应打封禁标记")
@@ -519,7 +519,7 @@ func TestModifyTriggersKickOnDisableAndDowngrade(t *testing.T) {
 	// Modify(state=0)：禁用触发打标
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "踢下线触发", State: 0,
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.True(t, helper.IsAdminUserBlocked(ctx, created.ID), "禁用应打短期封禁标记")
@@ -527,7 +527,7 @@ func TestModifyTriggersKickOnDisableAndDowngrade(t *testing.T) {
 	// Modify(state=1)：重新启用撤标
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "踢下线触发", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.False(t, helper.IsAdminUserBlocked(ctx, created.ID), "重新启用应撤销封禁标记")
@@ -535,7 +535,7 @@ func TestModifyTriggersKickOnDisableAndDowngrade(t *testing.T) {
 	// Modify(state=1, genres 不含 super)：降权触发打标
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "踢下线触发", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.True(t, helper.IsAdminUserBlocked(ctx, created.ID), "移除 super 角色应打短期封禁标记（降权即时失效）")
@@ -558,14 +558,14 @@ func TestModifyReenableWithDowngradeKeepsBlock(t *testing.T) {
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
 		Account: account, Password: "123456", Nickname: "重启用合并降权",
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 
 	// 前置：先禁用（打标）
 	_, err = svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "重启用合并降权", State: 0,
-		Genres: []uint8{uint8(attr.RoleUser), uint8(attr.RoleSuper)},
+		Genres: []int8{int8(attr.RoleUser), int8(attr.RoleSuper)},
 	})
 	require.NoError(t, err)
 	assert.True(t, helper.IsAdminUserBlocked(ctx, created.ID), "前置：禁用应已打封禁标记")
@@ -573,7 +573,7 @@ func TestModifyReenableWithDowngradeKeepsBlock(t *testing.T) {
 	// 单次 Modify 同时重启用并降权：标记必须保留
 	got, err := svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "重启用合并降权", State: 1,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 	assert.True(t, helper.IsAdminUserBlocked(ctx, created.ID), "重启用合并降权应保留封禁标记（踢下线优先）")
@@ -601,13 +601,13 @@ func TestKickAdminSessionsDegradesWithoutRedis(t *testing.T) {
 	svc := new(Service)
 	created, err := svc.Create(ctx, &CreateRequest{
 		Account: account, Password: "123456", Nickname: "无 Redis 降级",
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err)
 
 	got, err := svc.Modify(ctx, created.ID, &ModifyRequest{
 		Account: account, Nickname: "无 Redis 降级", State: 0,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.NoError(t, err, "Redis 未装配时禁用修改应成功返回（静默降级）")
 	require.NotNil(t, got)
@@ -841,8 +841,8 @@ func TestModifyGuards(t *testing.T) {
 	asActor := func(userID uint) context.Context {
 		return sharedaudit.WithActor(ctx, sharedaudit.Actor{UserID: userID, Account: "actor"})
 	}
-	userGenre, superGenre := uint8(attr.RoleUser), uint8(attr.RoleSuper)
-	modify := func(c context.Context, id uint, account string, state int8, genres ...uint8) (*Entity, error) {
+	userGenre, superGenre := int8(attr.RoleUser), int8(attr.RoleSuper)
+	modify := func(c context.Context, id uint, account string, state int8, genres ...int8) (*Entity, error) {
 		return svc.Modify(c, id, &ModifyRequest{Account: account, Nickname: "防线测试", State: state, Genres: genres})
 	}
 
@@ -885,7 +885,7 @@ func TestModifyGuards(t *testing.T) {
 	stored, err := dao.NewVWUser().First(ctx, superID, "UserRoles")
 	require.NoError(t, err)
 	assert.Equal(t, "软删测试", stored.Nickname, "被拒的修改不得改动昵称")
-	assert.True(t, stored.HasRole(superGenre), "被拒的降权不得移除 super 角色行")
+	assert.True(t, stored.HasRole(uint8(superGenre)), "被拒的降权不得移除 super 角色行")
 
 	// 用例 D 非超管授 super：普通操作者给普通目标加 super → 11019；自我提权同样
 	// 拒；建号带 super 同样 11019（缺操作者身份亦拒）；不涉 super 的建号放行
@@ -895,11 +895,11 @@ func TestModifyGuards(t *testing.T) {
 	_, err = modify(asActor(plainActorID), plainActorID, "mod-actor-plain@t.com", 1, userGenre, superGenre)
 	assert.True(t, xerror.IsXCode(err, moecode.UserModifySuperDenied), "自我提权应拒绝 11019，实际: %v", err)
 	_, err = svc.Create(asActor(plainActorID), &CreateRequest{
-		Account: "mod-create-super@t.com", Password: "123456", Nickname: "建超管", Genres: []uint8{superGenre},
+		Account: "mod-create-super@t.com", Password: "123456", Nickname: "建超管", Genres: []int8{superGenre},
 	})
 	assert.True(t, xerror.IsXCode(err, moecode.UserModifySuperDenied), "非超管建超管应拒绝 11019，实际: %v", err)
 	_, err = svc.Create(ctx, &CreateRequest{
-		Account: "mod-create-super@t.com", Password: "123456", Nickname: "建超管", Genres: []uint8{superGenre},
+		Account: "mod-create-super@t.com", Password: "123456", Nickname: "建超管", Genres: []int8{superGenre},
 	})
 	assert.True(t, xerror.IsXCode(err, moecode.UserModifySuperDenied), "缺操作者身份建超管应拒绝 11019，实际: %v", err)
 	exists, err := dao.NewUser().AccountExistsUnscoped(ctx, "mod-create-super@t.com")
@@ -908,12 +908,12 @@ func TestModifyGuards(t *testing.T) {
 	removeUserByAccount(t, "mod-create-plain@t.com")
 	t.Cleanup(func() { removeUserByAccount(t, "mod-create-plain@t.com") })
 	_, err = svc.Create(asActor(plainActorID), &CreateRequest{
-		Account: "mod-create-plain@t.com", Password: "123456", Nickname: "建普通", Genres: []uint8{userGenre},
+		Account: "mod-create-plain@t.com", Password: "123456", Nickname: "建普通", Genres: []int8{userGenre},
 	})
 	require.NoError(t, err, "非超管建普通用户应放行")
 	stored, err = dao.NewVWUser().First(ctx, plainID, "UserRoles")
 	require.NoError(t, err)
-	assert.False(t, stored.HasRole(superGenre), "被拒的授权不得落入 super 角色行")
+	assert.False(t, stored.HasRole(uint8(superGenre)), "被拒的授权不得落入 super 角色行")
 
 	// 用例 E 超管放行：超管操作者禁用超管目标 → 成功且即时踢下线；固定主键 1 的
 	// 操作者（仅持普通角色行）授 super → 成功
@@ -937,7 +937,7 @@ func TestModifyDisableWithoutActorDenied(t *testing.T) {
 
 	_, err := new(Service).Modify(ctx, id, &ModifyRequest{
 		Account: "mod-no-actor-disable@t.com", Nickname: "软删测试", State: 0,
-		Genres: []uint8{uint8(attr.RoleUser)},
+		Genres: []int8{int8(attr.RoleUser)},
 	})
 	require.Error(t, err)
 	assert.True(t, xerror.IsXCode(err, moecode.UserSelfOperationDenied), "无操作者身份的禁用应拒绝 11016，实际: %v", err)
@@ -955,7 +955,7 @@ func TestAccountArchivedOnRename(t *testing.T) {
 	ctx := context.Background()
 	svc := new(Service)
 	superCtx := sharedaudit.WithActor(ctx, sharedaudit.Actor{UserID: 1, Account: "super"})
-	userGenre := uint8(attr.RoleUser)
+	userGenre := int8(attr.RoleUser)
 
 	liveID := seedDeleteUser(t, "archived-live-a", int8(attr.RoleUser))
 	archivedID := seedDeleteUser(t, "archived_x", int8(attr.RoleUser))
@@ -966,7 +966,7 @@ func TestAccountArchivedOnRename(t *testing.T) {
 
 	// 改名撞已软删账号 → 11018，账号未改
 	_, err := svc.Modify(superCtx, liveID, &ModifyRequest{
-		Account: "archived_x", Nickname: "软删测试", State: 1, Genres: []uint8{userGenre},
+		Account: "archived_x", Nickname: "软删测试", State: 1, Genres: []int8{userGenre},
 	})
 	assert.True(t, xerror.IsXCode(err, moecode.UserAccountArchived), "改名撞已软删账号应拒绝 11018，实际: %v", err)
 	stored, err := dao.NewVWUser().First(ctx, liveID)
@@ -975,29 +975,29 @@ func TestAccountArchivedOnRename(t *testing.T) {
 
 	// 建号撞已软删账号 → 11018
 	_, err = svc.Create(superCtx, &CreateRequest{
-		Account: "archived_x", Password: "123456", Nickname: "n", Genres: []uint8{userGenre},
+		Account: "archived_x", Password: "123456", Nickname: "n", Genres: []int8{userGenre},
 	})
 	assert.True(t, xerror.IsXCode(err, moecode.UserAccountArchived), "建号撞已软删账号应拒绝 11018，实际: %v", err)
 
 	// 撞未软删账号：改名与建号仍走既有的「数据已存在」
 	_, err = svc.Modify(superCtx, liveID, &ModifyRequest{
-		Account: "archived-live-c", Nickname: "软删测试", State: 1, Genres: []uint8{userGenre},
+		Account: "archived-live-c", Nickname: "软删测试", State: 1, Genres: []int8{userGenre},
 	})
 	assert.True(t, xerror.IsXCode(err, ecode.ErrorRecordExist), "改名撞未软删账号应拒绝 ErrorRecordExist，实际: %v", err)
 	_, err = svc.Create(superCtx, &CreateRequest{
-		Account: "archived-live-c", Password: "123456", Nickname: "n", Genres: []uint8{userGenre},
+		Account: "archived-live-c", Password: "123456", Nickname: "n", Genres: []int8{userGenre},
 	})
 	assert.True(t, xerror.IsXCode(err, ecode.ErrorRecordExist), "建号撞未软删账号应拒绝 ErrorRecordExist，实际: %v", err)
 
 	// 账号不变的修改不判占用
 	_, err = svc.Modify(superCtx, liveID, &ModifyRequest{
-		Account: "archived-live-a", Nickname: "只改昵称", State: 1, Genres: []uint8{userGenre},
+		Account: "archived-live-a", Nickname: "只改昵称", State: 1, Genres: []int8{userGenre},
 	})
 	require.NoError(t, err, "账号不变不得判占用")
 
 	// 改为未占用的名字 → 成功
 	got, err := svc.Modify(superCtx, liveID, &ModifyRequest{
-		Account: "archived-renamed-a", Nickname: "只改昵称", State: 1, Genres: []uint8{userGenre},
+		Account: "archived-renamed-a", Nickname: "只改昵称", State: 1, Genres: []int8{userGenre},
 	})
 	require.NoError(t, err, "改为未占用的账号应成功")
 	assert.Equal(t, "archived-renamed-a", got.Account)
@@ -1017,11 +1017,11 @@ func TestSuperCheckFailureDirections(t *testing.T) {
 	asActor := func(userID uint) context.Context {
 		return sharedaudit.WithActor(ctx, sharedaudit.Actor{UserID: userID, Account: "actor"})
 	}
-	userGenre, superGenre := uint8(attr.RoleUser), uint8(attr.RoleSuper)
+	userGenre, superGenre := int8(attr.RoleUser), int8(attr.RoleSuper)
 	plainActorID := seedDeleteUser(t, "hook-actor-plain@t.com", int8(attr.RoleUser))
 	superActorID := seedDeleteUser(t, "hook-actor-super@t.com", int8(attr.RoleSuper))
 	targetID := seedDeleteUser(t, "hook-target@t.com", int8(attr.RoleUser))
-	modify := func(actorID uint, genres ...uint8) error {
+	modify := func(actorID uint, genres ...int8) error {
 		_, err := svc.Modify(asActor(actorID), targetID, &ModifyRequest{
 			Account: "hook-target@t.com", Nickname: "钩子方向", State: 1, Genres: genres,
 		})

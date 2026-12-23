@@ -24,30 +24,23 @@ import (
 
 type Service struct{}
 
-// genresFromRequest 请求角色集转 DAO 入参：genre 0（RoleUser）是合法
-// 角色直通；空列表由 request 校验与 DAO 双层拒绝（防误清角色）。
-func genresFromRequest(in []uint8) []int8 {
-	res := make([]int8, 0, len(in))
-	for _, genre := range in {
-		res = append(res, int8(genre))
-	}
-	return res
-}
-
 // checkedGenreFromRequest 请求角色集 → 当前选择角色（单值字段）：取提交角色
 // 中的最大值，保证落在提交角色内（超管优先于普通用户），与种子管理员的
 // 取值一致。空集返回 0——空集由请求校验与 DAO 入口拒绝，此处不裁决。
-func checkedGenreFromRequest(in []uint8) uint8 {
+// 请求角色集用 []int8（与响应实体/model.Genres/DAO 入参同形，直传无需
+// 转换；[]uint8 即 []byte，encoding/json 按 base64 字符串序列化）；
+// genre 0（RoleUser）是合法角色直通。
+func checkedGenreFromRequest(in []int8) uint8 {
 	if len(in) == 0 {
 		return 0
 	}
-	return slices.Max(in)
+	return uint8(slices.Max(in))
 }
 
 // checkedGenreOnModify 修改用户的当前选择角色：现值仍在新角色集内则保持，
 // 否则取新角色集的最大值（与建用户同口径）。
-func checkedGenreOnModify(current uint8, genres []uint8) uint8 {
-	if slices.Contains(genres, current) {
+func checkedGenreOnModify(current uint8, genres []int8) uint8 {
+	if slices.Contains(genres, int8(current)) {
 		return current
 	}
 	return checkedGenreFromRequest(genres)
@@ -79,7 +72,7 @@ func (s *Service) Paginate(ctx context.Context, in *PaginateRequest) ([]*Entity,
 // 账号按账号名占位拒绝（11018）。
 func (s *Service) Create(ctx context.Context, in *CreateRequest) (*Entity, error) {
 	actor, _ := sharedaudit.ActorFrom(ctx)
-	if !isSuperActor(ctx, actor) && slices.Contains(in.Genres, uint8(attr.RoleSuper)) {
+	if !isSuperActor(ctx, actor) && slices.Contains(in.Genres, int8(attr.RoleSuper)) {
 		return nil, xerror.NewXCode(moecode.UserModifySuperDenied)
 	}
 
@@ -116,7 +109,7 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*Entity, error
 		CheckedGenre: checkedGenreFromRequest(in.Genres),
 	}
 	stat := model.UserStat{}
-	if err := dao.NewUser().Create(ctx, genresFromRequest(in.Genres), &record, &stat); nil != err {
+	if err := dao.NewUser().Create(ctx, in.Genres, &record, &stat); nil != err {
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
 	}
 
@@ -157,14 +150,14 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*Enti
 		return nil, xerror.NewXCode(moecode.UserDeleteSuperDenied)
 	}
 	// 保留账号须始终持有 super 角色——超管基数 ≥1 的锚点
-	if id == 1 && !slices.Contains(in.Genres, uint8(attr.RoleSuper)) {
+	if id == 1 && !slices.Contains(in.Genres, int8(attr.RoleSuper)) {
 		return nil, xerror.NewXCode(moecode.UserDeleteSuperDenied)
 	}
 	actorSuper := isSuperActor(ctx, actor)
 	if isSuperUser(ctx, id, record) && !actorSuper {
 		return nil, xerror.NewXCode(moecode.UserModifySuperDenied)
 	}
-	if !actorSuper && slices.Contains(in.Genres, uint8(attr.RoleSuper)) {
+	if !actorSuper && slices.Contains(in.Genres, int8(attr.RoleSuper)) {
 		return nil, xerror.NewXCode(moecode.UserModifySuperDenied)
 	}
 
@@ -215,7 +208,7 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*Enti
 		changes.Password = pwd
 	}
 
-	if err := dao.NewUser().Update(ctx, id, changes, genresFromRequest(in.Genres)); nil != err {
+	if err := dao.NewUser().Update(ctx, id, changes, in.Genres); nil != err {
 		return nil, wrapUpdateErr(err)
 	}
 
@@ -223,7 +216,7 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*Enti
 	// 即时失效管理端会话；重新启用则撤封禁标记即时恢复。两分支互斥、踢下线
 	// 优先：「重启用并降权」合并在一次修改时只踢不解——否则解封会抵消刚打的
 	// 标记，禁用前签发的 access 在残余寿命内重新放行
-	if (in.State == 0 && wasActive) || (hadSuper && !slices.Contains(in.Genres, uint8(attr.RoleSuper))) {
+	if (in.State == 0 && wasActive) || (hadSuper && !slices.Contains(in.Genres, int8(attr.RoleSuper))) {
 		kickAdminSessions(ctx, id)
 	} else if in.State == 1 && !wasActive {
 		helper.UnblockAdminUser(ctx, id)
@@ -302,7 +295,9 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 	// 后移无读取障碍）
 	before := toEntity(record)
 
-	if err := dao.NewUser().SoftDelete(ctx, id); nil != err {
+	// 软删用户并同事务级联软删其 OIDC 绑定行（见 dao.SoftDeleteCascadeOIDC）：
+	// 不留「用户已删、绑定残留」——残留绑定会阻断同外部身份的自动建号
+	if err := dao.NewUser().SoftDeleteCascadeOIDC(ctx, id); nil != err {
 		return xerror.WrapWithXCode(err, ecode.ErrorSavedData)
 	}
 

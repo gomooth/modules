@@ -1,18 +1,45 @@
 stages: [gate, test, build]
 
 # gate：本地闸镜像（与 .githooks/pre-commit 三步同构）。
-# 单测档零设施（无需 redis service）；测试二进制含 mattn sqlite
-# 仍需 CGO+gcc（golang 镜像自带 gcc）
+# 单测档零设施；测试二进制纯 Go 无 CGO，链接只付 strip 后的成本
+# （go test -ldflags='-s -w'）。
+# golangci-lint 经 go run 以镜像的 Go 构建——官方 lint 镜像的 Go 版本低于本仓
+# go 指令，历史分诊期 job 只有 typecheck 噪音、从未产出真实结论；版本见 Makefile GOLANGCI_VERSION。
 gate:
   stage: gate
   image: golang:1.27
-  variables: { CGO_ENABLED: "1" }
+  variables:
+    CGO_ENABLED: "0"
+    # 构建与分析缓存落项目目录（GitLab cache 只收项目内路径）；.dist/ 已 gitignore、dockerignore、守护测试遍历已跳过
+    GOCACHE: "$CI_PROJECT_DIR/.dist/gocache"
+    GOMODCACHE: "$CI_PROJECT_DIR/.dist/gomodcache"
+    GOLANGCI_LINT_CACHE: "$CI_PROJECT_DIR/.dist/golangci-lint"
+  cache:
+    # go.sum 或 Makefile（GOLANGCI_VERSION）任一变化即换键；新键首跑重建（编译 golangci-lint 分钟级）
+    # 缓存超限（上传失败仅日志告警、job 仍绿）时的退路：把 .dist/gocache/ 与 .dist/golangci-lint/ 从 paths 去掉只留模块缓存
+    key:
+      files: [go.sum, Makefile]
+    paths:
+      - .dist/gocache/
+      - .dist/gomodcache/
+      - .dist/golangci-lint/
   script:
     - go install golang.org/x/tools/cmd/goimports@latest
-    - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-    - test -z "$(goimports -l -local server-api .)" || { goimports -l -local server-api .; exit 1; }
+    # 只扫入库文件：缓存目录落项目内后，-l . 会把 GOMODCACHE 里的依赖源码扫出来（两者都不跳过点目录）
+    - test -z "$(gofmt -l $(git ls-files -- '*.go'))" || { gofmt -l $(git ls-files -- '*.go'); exit 1; }
+    - test -z "$(goimports -l -local server-api $(git ls-files -- '*.go'))" || { goimports -l -local server-api $(git ls-files -- '*.go'); exit 1; }
+    - make lint
+    - go test -short ./... -count=1 -ldflags='-s -w'
+
+# gate:windows：交叉编译门（与 gate 并行）。GOOS=windows + CGO_ENABLED=0，
+# 覆盖 Windows 无 POSIX 信号面（syscall.Kill 等）；交叉编译时工具链本就
+# 缺省 CGO_ENABLED=0，显式声明防本地环境变量漂移
+gate:windows:
+  stage: gate
+  image: golang:1.27
+  variables: { CGO_ENABLED: "0", GOOS: "windows", GOARCH: "amd64" }
+  script:
     - go vet ./...
-    - go test -short ./... -count=1
 
 # test：全量（sqlite + redis 真设施，与本地 make test 同口径）。
 # redis service 经服务主机名可达——测试进程经 TEST_REDIS_ADDR 取地址、
@@ -23,7 +50,7 @@ test:
   services:
     - name: redis:7-alpine
       alias: redis
-  variables: { CGO_ENABLED: "1", TEST_REDIS_ADDR: "redis:6379" }
+  variables: { CGO_ENABLED: "0", TEST_REDIS_ADDR: "redis:6379" }
   script:
     - go build ./...
     - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
@@ -46,7 +73,7 @@ test:postgres:
     - name: postgres:18.7-alpine
       alias: postgres
   variables:
-    CGO_ENABLED: "1"
+    CGO_ENABLED: "0"
     TEST_REDIS_ADDR: "redis:6379"
     POSTGRES_PASSWORD: "ci-only"
     POSTGRES_DB: "platform"
@@ -54,15 +81,6 @@ test:postgres:
   script:
     - go build ./...
     - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
-
-# golangci-lint：分诊期报告不阻断（allow_failure）；镜像钉 v2.15.0 防漂移
-# （分诊期增量对比才有意义，升级时显式改 tag）。官方镜像 CGO/类型检查
-# 可能有噪音——分诊期容忍，只看报告增量）
-golangci:
-  stage: test
-  image: golangci/golangci-lint:v2.15.0
-  allow_failure: true
-  script: [golangci-lint run]
 
 build:
   stage: build

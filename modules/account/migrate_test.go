@@ -29,7 +29,7 @@ func TestAccountMigrationRegisteredAndRunnable(t *testing.T) {
 	db, err := global.Database().Get("platform")
 	require.NoError(t, err)
 
-	for _, table := range []string{"users", "user_roles", "user_stats", "open_apps"} {
+	for _, table := range []string{"users", "user_roles", "user_stats", "open_apps", "oidc_providers", "oidc_account_binds"} {
 		var cnt int64
 		require.NoError(t, db.Table(table).Count(&cnt).Error, "表 %s 应存在", table)
 		assert.GreaterOrEqual(t, cnt, int64(0))

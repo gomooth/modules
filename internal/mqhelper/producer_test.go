@@ -232,7 +232,7 @@ func TestRedisProduceSmoke(t *testing.T) {
 	require.NoError(t, p.Produce(context.Background(), "smoke-topic", []byte("hello")))
 
 	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	n, err := client.LLen(context.Background(), "queue:smoke-topic").Result()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n, "produce 应落 redis 队列（成环 produce 半边）")

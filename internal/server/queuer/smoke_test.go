@@ -44,7 +44,7 @@ func TestRedisPusherExample(t *testing.T) {
 		Addr: mr.Addr(),
 		DB:   config.Current().Producer.Redis.DB,
 	})
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	n, err := client.LLen(context.Background(), "queue:smoke-redis-topic").Result()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n, "produce 应落 redis 队列（queue: 前缀，成环 produce 半边）")

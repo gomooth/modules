@@ -99,6 +99,50 @@ func TestSaveAndListAudits(t *testing.T) {
 	assert.Zero(t, totalNone)
 }
 
+// TestListEndExclusiveBoundary EndExclusive 切上界算子：开边界（date-only end
+// 的次日零点形态）不含上界同刻行，闭区间含；下界恒 >= 不受其影响。取整秒
+// 边界值，各方言存储下 round-trip 均无损。
+func TestListEndExclusiveBoundary(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE 'audit-t-bnd%'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	dayStart := time.Date(2026, 12, 20, 0, 0, 0, 0, time.Local)
+	dayEnd := time.Date(2026, 12, 21, 0, 0, 0, 0, time.Local)
+	require.NoError(t, dao.NewAuditLog().Save(ctx, []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-bnd-in", CreatedAt: dayStart},
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-bnd-edge", CreatedAt: dayEnd},
+	}))
+
+	end := dayEnd
+	openTotal := func() int64 {
+		_, total, err := dao.NewAuditLog().List(ctx,
+			filter.AuditLog{UserID: auditTestUserID1, End: &end, EndExclusive: true}, 0, 10)
+		require.NoError(t, err)
+		return total
+	}
+	closedTotal := func() int64 {
+		_, total, err := dao.NewAuditLog().List(ctx,
+			filter.AuditLog{UserID: auditTestUserID1, End: &end, EndExclusive: false}, 0, 10)
+		require.NoError(t, err)
+		return total
+	}
+
+	assert.Equal(t, int64(1), openTotal(), "开边界 < 上界不含同刻行")
+	assert.Equal(t, int64(2), closedTotal(), "闭区间 <= 上界含同刻行")
+
+	// 下界恒闭边界：与开边界上界组合仍含当日首行
+	start := dayStart
+	_, totalSpan, err := dao.NewAuditLog().List(ctx,
+		filter.AuditLog{UserID: auditTestUserID1, Start: &start, End: &end, EndExclusive: true}, 0, 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), totalSpan, "下界 >= 不受 EndExclusive 影响")
+}
+
 // TestUnreachableDBSemantics 连接不可达语义分工：Save 静默 nil（异步 writer
 // 丢批路径依赖——运维证据由 writer.persist 的取连接预检日志承担）；List
 // 返回错误（查询面把连接故障包装为 ecode.ErrorHandleFailed 上报，不以 200 空列表掩盖）。

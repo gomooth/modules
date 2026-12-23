@@ -6,9 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gomooth/framework/dbutil/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+
+	"server-api/internal/global"
 )
 
 func TestDeriveMySQLDSN(t *testing.T) {
@@ -196,4 +200,51 @@ func TestIsolateSQLiteDSNMemoryNotTracked(t *testing.T) {
 	isolatedSQLiteDSNs = nil
 	require.Equal(t, "file::memory:?cache=shared", isolateSQLiteDSN("file::memory:?cache=shared", 1))
 	require.Empty(t, isolatedSQLiteDSNs)
+}
+
+// TestIsolationCoversMQRedis MQ 两端（consumer/producer）Redis 测试库随进程
+// 派生：isolate 后主连接/缓存/锁/消费者/生产者五处 db 同 slot 相等且落在
+// 5-15 派生窗口——两端缺派生时多包并行经 MQ 的用例共用配置 db，同 topic
+// 跨包串消息。
+func TestIsolationCoversMQRedis(t *testing.T) {
+	mr := miniredis.RunT(t)
+	t.Cleanup(global.ResetForTest)
+
+	cfgPath := writeInfraConfigFixture(t, "platform")
+	require.NoError(t, SetupTestWithOptions(infraSetupOptions(cfgPath)))
+
+	// 桩位：主连接指向 miniredis（取号 INCR 落内存实例）、sqlite 连接改内存
+	// 库（派生不入集合、不触文件系统），三处启用位置开镜像重档形态；两端
+	// 预置非派生 db 值，改写缺失即红
+	cfg := global.Config()
+	cfg.Data.Redis.Addr = mr.Addr()
+	cfg.Data.Redis.Enabled = true
+	cfg.Data.Cache.Enabled = true
+	cfg.Data.Locker.Enabled = true
+	matched := false
+	for i := range cfg.Data.Persistent.Connects {
+		// 按名定位夹具连接，不耦合下标（夹具形态变化时定位不漂）
+		if cfg.Data.Persistent.Connects[i].Name == "platform" {
+			cfg.Data.Persistent.Connects[i].Dsn = "file::memory:?cache=shared"
+			// PG 档下 applyInfraOverrides 已把 platform 连接切为 postgres，桩位换内存库
+			// 须连驱动一起改回——驱动与 DSN 成对置位，否则 isolateTestProcess 走错分支
+			cfg.Data.Persistent.Connects[i].Driver = "sqlite"
+			matched = true
+		}
+	}
+	require.True(t, matched, "夹具连接按名未命中 platform：writeInfraConfigFixture 形态变化时同步更新此查找名")
+	cfg.Consumer.Redis.DB = 3
+	cfg.Producer.Redis.DB = 3
+
+	require.NoError(t, isolateTestProcess())
+
+	cfg = global.Config()
+	db := cfg.Data.Redis.DB
+	assert.Equal(t, db, cfg.Data.Cache.Redis.DB, "缓存 db 应与主连接同 slot")
+	assert.Equal(t, db, cfg.Data.Locker.Redis.DB, "锁 db 应与主连接同 slot")
+	assert.Equal(t, db, cfg.Consumer.Redis.DB, "消费者 db 应与主连接同 slot（缺派生即跨包串消息）")
+	assert.Equal(t, db, cfg.Producer.Redis.DB, "生产者 db 应与主连接同 slot（缺派生即跨包串消息）")
+	// 派生改写已由上两条相等断言加窗口判定蕴含（预置值 3 不在 5-15 窗口内）
+	require.GreaterOrEqual(t, db, derivedRedisBase, "派生 db 应落在 5-15 窗口内")
+	require.LessOrEqual(t, db, derivedRedisBase+10, "派生 db 应落在 5-15 窗口内")
 }

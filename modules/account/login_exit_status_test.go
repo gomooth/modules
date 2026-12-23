@@ -85,7 +85,7 @@ func TestLoginAuthErrorExitStatus(t *testing.T) {
 	resp2, err := http.Post(srv.URL+"/user/account/auth/tokens", "application/json",
 		strings.NewReader(`{"account":"`+loginAccount+`","password":"exit-wrong-pass"}`))
 	require.NoError(t, err)
-	defer resp2.Body.Close()
+	defer func() { _ = resp2.Body.Close() }()
 	assert.Equal(t, http.StatusUnauthorized, resp2.StatusCode,
 		"认证失败（10100）应出口 401 而非 500")
 	assert.Equal(t, "10100", resp2.Header.Get(restful.ErrorCodeHeaderKey),

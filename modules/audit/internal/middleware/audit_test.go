@@ -281,7 +281,7 @@ func TestAuditMiddlewareOversizedBodyNotTruncated(t *testing.T) {
 	t.Run("Content-Length 已知且超 1MB 上限", func(t *testing.T) {
 		resp, err := http.Post(srv.URL+"/audit-mw-big", "application/json", strings.NewReader(big))
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		respBody, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, resp.StatusCode,
@@ -294,7 +294,7 @@ func TestAuditMiddlewareOversizedBodyNotTruncated(t *testing.T) {
 		resp, err := http.Post(srv.URL+"/audit-mw-big", "application/json",
 			struct{ io.Reader }{strings.NewReader(big)})
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		respBody, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, resp.StatusCode,

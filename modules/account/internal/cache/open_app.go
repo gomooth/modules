@@ -112,8 +112,8 @@ func newRedisTagSweeper(rdb *goredis.Client) func(ctx context.Context, tagPrefix
 	return func(ctx context.Context, tagPrefix string) error {
 		tagKeys := []string{fmt.Sprintf(redisstore.RedisTagPattern, tagPrefix)}
 		iter := rdb.Scan(ctx, 0, fmt.Sprintf(redisstore.RedisTagPattern, tagPrefix+":*"), 100).Iterator()
-		for iter.Next(ctx) {
-			tagKeys = append(tagKeys, iter.Val())
+		for key := range iter.Vals(ctx) {
+			tagKeys = append(tagKeys, key)
 		}
 		if err := iter.Err(); err != nil {
 			return err

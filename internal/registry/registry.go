@@ -74,6 +74,8 @@ var (
 	adminRoleHook *AdminRoleHook
 	// selfServiceRoutes 本人自助路由登记表（追加去重；授权模块据此放行）。
 	selfServiceRoutes []SelfServiceRoute
+	// restfulIgnores RESTFul 内容协商豁免登记表（追加去重；守卫链请求期读取放行）。
+	restfulIgnores []RESTFulIgnore
 )
 
 // ResetForTest 清空全部注册表（测试专用：进程内复跑重置——
@@ -95,6 +97,7 @@ func ResetForTest() {
 	adminLoginGates = nil
 	adminRoleHook = nil
 	selfServiceRoutes = nil
+	restfulIgnores = nil
 }
 
 // RegisterAdminRoleCheck 登记管理端守卫的角色校验段实现（模块 Register 相位

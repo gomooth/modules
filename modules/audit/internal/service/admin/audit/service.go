@@ -1,21 +1,22 @@
 // Package audit 审计查询服务（管理端 admin 面 audit 域的能力包）：分页查询
-// 审计日志（深翻页防护 + date-only 时间区间语义）。
+// 审计日志（深翻页防护 + date-only 时间区间语义，解析与边界口径下沉
+// shared/timerange）。
 package audit
 
 import (
 	"context"
-	"time"
 
 	"github.com/gomooth/xerror"
 
 	"server-api/modules/audit/internal/dao"
 	"server-api/modules/audit/internal/filter"
 	"server-api/shared/ecode"
+	"server-api/shared/timerange"
 )
 
-// 分页缺省与上限：page_size 越界收敛；page 必填 1-based，缺省（form
-// 绑定零值 0）与越界一律报 10001（深翻页防护——offset=(page-1)×page_size，
-// 界限内 10000×100<2^31 乘法自然安全，越界形态含溢出字面量均被界限拦截）。
+// 分页缺省与上限：page_size 越界收敛；page 缺省（form 绑定零值 0）按 1、
+// 负值与越界报 10001（深翻页防护——offset=(page-1)×page_size，界限内
+// 10000×100<2^31 乘法自然安全，越界形态含溢出字面量均被界限拦截）。
 const (
 	auditListDefaultPageSize = 20
 	auditListMaxPageSize     = 100
@@ -29,22 +30,29 @@ type Service struct{}
 func (s *Service) List(ctx context.Context, in *ListRequest) (*ListResponse, error) {
 	f := filter.AuditLog{UserID: in.UserID, Route: in.Route}
 	if in.Start != "" {
-		t, err := parseAuditTime(in.Start, false)
+		t, err := timerange.ParseStart(in.Start)
 		if err != nil {
-			return nil, xerror.NewXCode(ecode.ErrorBadRequest)
+			return nil, err // timerange 错误已带 10001，直接透传
 		}
 		f.Start = &t
 	}
 	if in.End != "" {
-		t, err := parseAuditTime(in.End, true)
+		t, exclusive, err := timerange.ParseEnd(in.End)
 		if err != nil {
-			return nil, xerror.NewXCode(ecode.ErrorBadRequest)
+			return nil, err
 		}
 		f.End = &t
+		f.EndExclusive = exclusive
+	}
+	if err := timerange.CheckOrder(f.Start, f.End, f.EndExclusive); err != nil {
+		return nil, err
 	}
 
 	page, pageSize := in.Page, in.PageSize
-	if page < 1 || page > auditListMaxPage {
+	if page == 0 {
+		page = 1
+	}
+	if page < 0 || page > auditListMaxPage {
 		return nil, xerror.NewXCode(ecode.ErrorBadRequest)
 	}
 	if pageSize < 1 {
@@ -79,19 +87,4 @@ func (s *Service) List(ctx context.Context, in *ListRequest) (*ListResponse, err
 		})
 	}
 	return res, nil
-}
-
-var auditTimeLayouts = []string{"2006-01-02 15:04:05", "2006-01-02", time.RFC3339}
-
-// parseAuditTime 解析时间参数（本地时区）；upperBound（end）的 date-only 取当日末。
-func parseAuditTime(s string, upperBound bool) (time.Time, error) {
-	for _, layout := range auditTimeLayouts {
-		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
-			if layout == "2006-01-02" && upperBound {
-				return t.Add(24*time.Hour - time.Second), nil
-			}
-			return t, nil
-		}
-	}
-	return time.Time{}, xerror.New("invalid time param")
 }

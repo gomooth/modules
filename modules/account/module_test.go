@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -22,6 +24,7 @@ import (
 	"server-api/modules"
 	"server-api/modules/account"
 	"server-api/modules/account/adminapi"
+	"server-api/modules/account/internal/helper"
 	accountmw "server-api/modules/account/internal/middleware"
 	"server-api/shared/facepath"
 )
@@ -115,4 +118,36 @@ func TestRegisterDeclaresAdminSelfServiceRoutes(t *testing.T) {
 		{Port: registry.PortAdmin, Method: http.MethodDelete, Path: facepath.Prefix("admin", "account") + "/auth/tokens"},
 		{Port: registry.PortAdmin, Method: http.MethodPut, Path: facepath.Prefix("admin", "account") + "/auth/passwords"},
 	}, registry.SelfServiceRoutes(registry.PortAdmin), "登出与本人改密登记为管理端自助路由")
+}
+
+// TestOIDCModuleConfigWiredViaRegister 门控接线守护（登记→解析→读取全环）：
+// Module.Register() 登记 account 私有段声明式结构体后，真实 config.Load 解析
+// [modules.account.oidc] 段能被 helper.OIDCEnabled() 读出。经 Module.Register()
+// 触发、不直调 registerModuleConfig()——直调则删 Register 内调用点用例不红，
+// 与守护目的相悖；直写内存态的用例（helper 读侧三态、routes_test 翻转夹具）
+// 只测读侧，本用例补「Register 确实登记」一环。config.Load 不替换当前生效
+// 配置，Swap 进 Swap 出还原。
+func TestOIDCModuleConfigWiredViaRegister(t *testing.T) {
+	t.Cleanup(registry.ResetForTest)
+
+	account.Module.Register()
+
+	dir := t.TempDir()
+	onFile := filepath.Join(dir, "cfg-on.toml")
+	require.NoError(t, os.WriteFile(onFile, []byte("[modules.account.oidc]\nenabled = true\n"), 0o600))
+	offFile := filepath.Join(dir, "cfg-off.toml")
+	require.NoError(t, os.WriteFile(offFile, []byte(""), 0o600))
+
+	prev := config.Current()
+	t.Cleanup(func() { config.Swap(prev) })
+
+	loaded, err := config.Load([]string{onFile}, config.LoadOptions{DisableDotenv: true})
+	require.NoError(t, err)
+	config.Swap(loaded.Config)
+	assert.True(t, helper.OIDCEnabled(), "Register 登记结构体后，[modules.account.oidc] enabled=true 应读出开启")
+
+	loaded, err = config.Load([]string{offFile}, config.LoadOptions{DisableDotenv: true})
+	require.NoError(t, err)
+	config.Swap(loaded.Config)
+	assert.False(t, helper.OIDCEnabled(), "无 [modules.account.oidc] 段应读出缺省关")
 }

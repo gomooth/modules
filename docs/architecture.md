@@ -15,12 +15,15 @@
 │   ├── account/             # 用户·角色·权限（模板自带）
 │   │   ├── userapi/         # 面（public，薄）：面壳 main.go + 域子包（router+controller）（生成基线，生长规则见 .claude/rules/api-standard.md「域生长规则」）
 │   │   ├── adminapi/        # 面向管理端（面壳组合 facepath 前缀受保护组喂业务域）
+│   │   │   └── oidc/        # OIDC 统一身份认证登录域（身份源/绑定/回调 15 路由；[modules.account.oidc].enabled 门控缺省关——关闭态路由不挂、豁免不登记）
 │   │   ├── openapi/         # 三方开放面（面壳 + signatures/ 域：OpenAPP 签名自检；端口探针归装配层注册）
 │   │   ├── internal/        # 模块私有（编译器强制对外不可见）
 │   │   │   ├── service/     # 能力包（嵌套 user/admin/openapi × 域，与 mooth 一致；
 │   │   │   │                #   request/response + 业务逻辑；互不依赖；
-│   │   │   │                #   与 <面>/<域>/ 镜像——域完整栈 = 面包 + 镜像能力包）
+│   │   │   │                #   与 <面>/<域>/ 镜像——域完整栈 = 面包 + 镜像能力包；
+│   │   │   │                #   auth/session_admin.go = 管理面会话差异件单点（两个面段消费方住面无关包——archtest R3 面段互不依赖））
 │   │   │   ├── model/ dao/ cache/ attr/ filter/ ecode/
+│   │   │   ├── oidc/        # OIDC 协议客户端纯库包（Discovery/id_token 验签/PKCE 授权地址；FakeClient 测试缝）
 │   │   │   └── helper/ middleware/（openapi/：面专属件——签名/鉴权；HTTP 缓存件：受保护路由挂守卫链尾、公开路由经 registry 面级件挂载）
 │   │   ├── facade.go        # IFacade 接口 + var Facade 单例 + 私有实现（跨模块唯一契约）
 │   │   ├── seed.go          # 管理员种子（经 registry.BootHook 挂载）
@@ -156,6 +159,14 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 `RegisterSelfServiceRoute` 本人自助路由登记（登出、改密等，按端口 + method + 路由模板
 精确登记，供授权模块的角色校验件精确放行）。
 
+守卫链的 RESTFul 段另有内容协商豁免：流式/下载/浏览器直连端点在路由挂载闭包期
+（面壳 Register 内，与路由注册同一表达式拼前缀——`facepath.Prefix` 依赖配置解析后
+的隔离模式）`registry.RegisterRESTFulIgnore` 登记（端口 + method + 路由模板），先例：
+audit 领域审计导出端点，account 守卫链的 `RestfulGuard` 请求期读表放行，未登记端点
+照常内容协商拦截。登记落点两态：面壳（audit 导出——域 router 收 `gin.IRouter` 拿不到
+前缀）与域 router 自身（OIDC 回调——`adminapi/oidc/router.go` 前缀一次求值在手，
+登记随 `[modules.account.oidc].enabled` 门控与路由同生灭，关闭态零登记）。
+
 ## 启动流程
 
 ```
@@ -196,6 +207,7 @@ cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.t
   新模块由 mooth 扫描自最低空段递增（当前下一空段 15）（守护测试：`TestEcodeSegmentSynthetic`、`TestModuleEcodeSegmentConsistency`、`TestScanCodeCountsDetectsDuplicate`、`TestSystemReadmeDeclaresEcodeSegment`）。
 - **会话隔离**：[server.user].session.db（默认 10）与 [server.admin].session.db（默认 11）——
   同一用户两端登录互不顶号、注销不连坐（守护测试：`TestSessionStorePortIsolation`、`TestServerPortSplit`）。
+- **account 内置可选域（OIDC）**：配置门控范本——`[modules.account.oidc].enabled` 启动态门控，路由与回调豁免随门控挂载、关闭态不登记，两张表仍随基线闭包建立（与 audit 整模块级 enabled 不建表不同）；`[modules.<name>]` 声明式结构体首例（守护测试：`TestAdminAPIRoutesOIDCGateOff`、`TestOIDCEnabledReadsDeclaredConfig`、`TestOIDCModuleConfigWiredViaRegister`）。
 
 ## 全局组件访问
 

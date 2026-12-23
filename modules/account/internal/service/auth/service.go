@@ -56,11 +56,6 @@ func WithUTMHeader(h http.Header) LoginOption {
 }
 
 func (s *Service) Login(ctx context.Context, sess *Session, in *CreateTokenRequest, opts ...LoginOption) (*TokenEntity, error) {
-	opt := &LoginOptions{}
-	for _, o := range opts {
-		o(opt)
-	}
-
 	user, err := dao.NewVWUser().FirstByAccount(ctx, in.Account, "UserRoles")
 	if err != nil {
 		// DB 故障与凭证错误对外同形（401 防枚举不破）；日志区分供排障
@@ -80,6 +75,19 @@ func (s *Service) Login(ctx context.Context, sess *Session, in *CreateTokenReque
 
 	if !userutil.Check(in.Password, user.Password) {
 		return nil, xerror.NewXCode(ecode.ErrorAuthParams)
+	}
+
+	// 密码登录与免密签发共用登录尾段：闸（State/LoginAllowed）通过后行为同源
+	return s.IssueForUser(ctx, sess, user, opts...)
+}
+
+// IssueForUser 免密认证签发入口（供第三方登录链复用）：调用方已完成
+// State==1 与 LoginAllowed 闸校验，本方法承接 Login 尾段——软单端 Clean
+// 旧 refresh 后签发并落登录副作用（last_login 更新、登录日志、Profile）。
+func (s *Service) IssueForUser(ctx context.Context, sess *Session, user *model.VWUser, opts ...LoginOption) (*TokenEntity, error) {
+	opt := &LoginOptions{}
+	for _, o := range opts {
+		o(opt)
 	}
 
 	// 软单端（KickOldRefresh 面）：签发前 Clean 旧 refresh——无状态 access
@@ -244,6 +252,12 @@ func (s *Service) ChangePwd(ctx context.Context, sess *Session, in *ChangePwdReq
 		return xerror.WrapWithXCode(err, ecode.ErrorRequestData)
 	}
 
+	// 无本地密码（OIDC 托管账号）拦截：本地改密无从校验旧密码，明确拒绝
+	// 引导走 IdP 改密，不落入 OldPasswordMismatch（11014）的误导语义
+	if !user.HasPassword() {
+		return xerror.NewXCode(moecode.OIDCNoLocalPassword)
+	}
+
 	if !userutil.Check(in.OldPassword, user.Password) {
 		return xerror.NewXCode(moecode.OldPasswordMismatch)
 	}
@@ -284,21 +298,26 @@ func (s *Service) RefreshToken(ctx context.Context, sess *Session, in *CreateTok
 	if err != nil {
 		return nil, err
 	}
-	if err := refreshStore.Check(ctx, user.ID, in.RefreshToken); err != nil {
-		// 已轮换或吊销——重放特征：族吊销
-		_ = refreshStore.Clean(ctx, user.ID)
-		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
-	}
 
-	// per-user 轮换互斥：Check 与 Save 的窗口内并发轮换（多槽面）会分叉
-	// 出并存凭证谱系（族吊销永不触发）——互斥后恰一胜出；败者 fail-secure
-	// 拒绝（不族吊销：胜者新凭证无辜，客户端重试即用胜者响应的新凭证）
+	// per-user 轮换互斥先于 Check：并发轮换（多槽面 Check 与 Save 的窗口
+	// 内会分叉出并存凭证谱系、族吊销永不触发）在互斥下恰一胜出；败者拿不
+	// 到锁即 fail-secure 拒绝——不族吊销（胜者新凭证无辜，客户端重试即用
+	// 胜者响应的新凭证）。锁必须在 Check 之前：锁若在 Check 之后，被调度
+	// 延迟的败者会在胜者删旧之后才 Check，误入「重放→族吊销」清掉胜者新
+	// 凭证。
 	if sess.RotateMutex != nil {
 		release, acquired := sess.RotateMutex(ctx, user.ID)
 		if !acquired {
 			return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
 		}
 		defer release()
+	}
+
+	if err := refreshStore.Check(ctx, user.ID, in.RefreshToken); err != nil {
+		// 已轮换或吊销——重放特征：族吊销（持锁被拒的败者到不了这里；
+		// 互斥放行后才抵达的迟到者按重放处置）
+		_ = refreshStore.Clean(ctx, user.ID)
+		return nil, xerror.NewXCode(moecode.RefreshTokenInvalid)
 	}
 
 	vw, err := dao.NewVWUser().First(ctx, user.ID, "UserRoles") // 刷新重签发需角色关联（与登录查询同款预载）
