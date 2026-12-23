@@ -90,7 +90,7 @@ func TestMigrateIdempotentWithData(t *testing.T) {
 }
 
 // platformConnectDriver 返回 dbName() 连接在当前内存态配置里的生效驱动
-//（PG 档注入改写后的值；未配置返回空串）。
+// （PG 档注入改写后的值；未配置返回空串）。
 func platformConnectDriver() string {
 	for i := range config.Current().Data.Persistent.Connects {
 		if config.Current().Data.Persistent.Connects[i].Name == dbName() {
