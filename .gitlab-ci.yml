@@ -1,9 +1,12 @@
-stages: [gate, test, build]
+stages: [gate, build]
 
-# gate：本地闸镜像（与 .githooks/pre-commit 三步同构）。
-# 单测档零设施；测试二进制纯 Go 无 CGO，链接只付 strip 后的成本
-# （go test -ldflags='-s -w'）。
-# golangci-lint 经 go run 以镜像的 Go 构建——官方 lint 镜像的 Go 版本低于本仓
+# gate：本地闸同款——口径全在 Makefile（fmt-check → lint → 单测档闸门态
+# -count=1，与 .githooks/pre-commit 同构），script 只装 goimports 再 make gate。
+# CI 只跑单测档、零 service；方言档（sqlite / PG）回归由本地 make test 覆盖。
+# 单测步经 testhelper/testrun 资源协调器启动，CI 态自动只透传；strip 由协调器
+# 在闸门态注入（test 二进制缓存同源）——原 gate job 手写 go test 时的
+# -ldflags='-s -w' 随 script 收进 make gate 一并退役。
+# golangci-lint 经 make lint 以 go run 用镜像的 Go 构建——官方 lint 镜像的 Go 版本低于本仓
 # go 指令，历史分诊期 job 只有 typecheck 噪音、从未产出真实结论；版本见 Makefile GOLANGCI_VERSION。
 gate:
   stage: gate
@@ -25,11 +28,7 @@ gate:
       - .dist/golangci-lint/
   script:
     - go install golang.org/x/tools/cmd/goimports@latest
-    # 只扫入库文件：缓存目录落项目内后，-l . 会把 GOMODCACHE 里的依赖源码扫出来（两者都不跳过点目录）
-    - test -z "$(gofmt -l $(git ls-files -- '*.go'))" || { gofmt -l $(git ls-files -- '*.go'); exit 1; }
-    - test -z "$(goimports -l -local server-api $(git ls-files -- '*.go'))" || { goimports -l -local server-api $(git ls-files -- '*.go'); exit 1; }
-    - make lint
-    - go test -short ./... -count=1 -ldflags='-s -w'
+    - make gate
 
 # gate:windows：交叉编译门（与 gate 并行）。GOOS=windows + CGO_ENABLED=0，
 # 覆盖 Windows 无 POSIX 信号面（syscall.Kill 等）；交叉编译时工具链本就
@@ -40,47 +39,6 @@ gate:windows:
   variables: { CGO_ENABLED: "0", GOOS: "windows", GOARCH: "amd64" }
   script:
     - go vet ./...
-
-# test：全量（sqlite + redis 真设施，与本地 make test 同口径）。
-# redis service 经服务主机名可达——测试进程经 TEST_REDIS_ADDR 取地址、
-# 三开由 testhelper 程序化置位，CI 不需要任何配置文件
-test:
-  stage: test
-  image: golang:1.27
-  services:
-    - name: redis:7-alpine
-      alias: redis
-  variables: { CGO_ENABLED: "0", TEST_REDIS_ADDR: "redis:6379" }
-  script:
-    - go build ./...
-    - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
-
-# test:postgres：方言矩阵的 PostgreSQL 一档——默认分支自动，其余分支/MR 手动触发
-# （rules 下 manual 缺省阻断流水线，显式 allow_failure 保持「手动不阻断」）。
-# testhelper 见 PG_TEST_DSN 即切 platform 连接；
-# 口令是该作业一次性服务容器的约定值，经变量同时注入服务与连接串
-test:postgres:
-  stage: test
-  image: golang:1.27
-  rules:
-    # 定时流水线不自动跑（按需手动）——默认分支 push/MR 合入即自动
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"'
-    - when: manual
-      allow_failure: true
-  services:
-    - name: redis:7-alpine
-      alias: redis
-    - name: postgres:18.7-alpine
-      alias: postgres
-  variables:
-    CGO_ENABLED: "0"
-    TEST_REDIS_ADDR: "redis:6379"
-    POSTGRES_PASSWORD: "ci-only"
-    POSTGRES_DB: "platform"
-    PG_TEST_DSN: "host=postgres user=postgres password=ci-only dbname=platform port=5432 sslmode=disable TimeZone=Asia/Shanghai"
-  script:
-    - go build ./...
-    - make test   # 本地与 CI 共用口径（含 archtest 与全部重档用例）
 
 build:
   stage: build

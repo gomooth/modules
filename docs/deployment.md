@@ -263,19 +263,34 @@ CI 只依赖 Makefile 这一可移植命令层（任一平台 runner 直调）�
 
 | 用途 | 命令 | CGO 口径 |
 |------|------|----------|
-| 测试 | `make test` | `CGO_ENABLED=0`（纯 Go sqlite 方言） |
+| 门禁与单测档 | `make gate` | `CGO_ENABLED=0`（纯 Go 工具链，单测档不连库） |
 | 构建 | 本地 `make build`（CGO 随宿主）；CI build job 裸 `go build ./cmd/server`；镜像产物走 `make build:linux` | CI build 与 make build:linux 均 `CGO_ENABLED=0` |
 
 自 v0.5.9 起全链路无 CGO。
 
-模板自带 `.gitlab-ci.yml`（GitLab 克隆即用），五 job：gate（fmt/import 双空只扫入库文件 `git ls-files -- '*.go'` + `make lint`（golangci-lint 含 govet，经 `go run` 以镜像 Go 构建而非官方 lint 镜像——后者 Go 版本落后于本仓 toolchain，报告只有 typecheck 噪音；版本在 Makefile `GOLANGCI_VERSION` 单点）+ `go test -short` 单测档，零设施；`GOCACHE`/`GOMODCACHE` 落 `.dist/` 经 GitLab cache 复用（键取 `go.sum` + `Makefile`）；与 `.githooks/pre-commit` 本地闸逐一同款——本地闸测试步经 `testhelper/testrun` 资源协调器启动，CI 态自动只透传，两侧等效）→ gate:windows（与 gate 并行的交叉编译门：`GOOS=windows CGO_ENABLED=0 go vet ./...`，一次覆盖 Windows 无 POSIX 信号面与非 cgo 构建两个维度）→ test（redis service + `TEST_REDIS_ADDR=redis:6379` + `go build ./...` + `make test` 全量）→ test:postgres（默认分支自动、其余手动：在 test 基础上加 PostgreSQL service 与 `PG_TEST_DSN`，跑 `make test` 全量）→ build（裸 `go build ./cmd/server`，`CGO_ENABLED=0`——版本变量注入待接 CI 侧传参，`docker build --build-arg VERSION=vX.Y` 可带版本）。GitLab services 经服务主机名 `redis:6379` 可达（127.0.0.1 不通），两个测试 job 的变量经 job 级 `variables` 传入。其他平台（GitHub/CODING/Gitee/Gitea/Jenkins 等）照上表自建薄壳：同样只依赖 Makefile 与这两个环境变量，不需要配置文件。
+模板自带 `.gitlab-ci.yml`（GitLab 克隆即用），三 job：gate（`go install goimports` + `make gate`（fmt-check → lint → 单测档闸门态 `-count=1`，口径全在 Makefile）；`GOCACHE`/`GOMODCACHE` 落 `.dist/` 经 GitLab cache 复用（键取 `go.sum` + `Makefile`）；golangci-lint（含 govet）经 `make lint` 以 `go run` 用镜像 Go 构建而非官方 lint 镜像——后者 Go 版本落后于本仓 toolchain，报告只有 typecheck 噪音；版本在 Makefile `GOLANGCI_VERSION` 单点）→ gate:windows（与 gate 并行的交叉编译门：`GOOS=windows CGO_ENABLED=0 go vet ./...`，一次覆盖 Windows 无 POSIX 信号面与非 cgo 构建两个维度）→ build（裸 `go build ./cmd/server`，`CGO_ENABLED=0`——版本变量注入待接 CI 侧传参，`docker build --build-arg VERSION=vX.Y` 可带版本）。CI 的 test 范围 = 单测档 `go test -short`，不连任何 DB/Redis、零 service；方言档（sqlite / PG）回归由本地 `make test`（PG 档经 `PG_TEST_DSN`）覆盖。下游注意：照抄模板 CI 形态的项目，`test` / `test:postgres` 两 job 的退役是 CI 行为变更，自行同步。其他平台（GitHub/CODING/Gitee/Gitea/Jenkins 等）照上表自建薄壳：同样只依赖 Makefile，不需要配置文件。
 
-两个测试 job 都不复制、不改写任何配置文件（仓库只跟踪 example 配置，守护测试：`TestOnlyExampleConfigTracked`）：基础设施差异由 testhelper 在配置加载之后、数据库初始化之前程序化置位进内存态配置（`-short` 单测档不触发）——启用档位随 `SetupOptions` 写入，test job 按 `WithRedis/WithCache/WithLocker` 程序化开启 redis/cache/locker（守护测试：`TestSetupInfraOverridesEnableTriad`）；`TEST_REDIS_ADDR` 去首尾空白后写五处 redis 段地址（`[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`，守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时注入固定测试值、非空保持原值（取值公开、非生产秘密，守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）；`PG_TEST_DSN` 把名为 `platform` 的连接切到 PostgreSQL，配置没有该连接名则报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。配置文件发现：本地 `config.toml` 存在时用它（本地 `make test` 即此形态），fresh clone 尚无该文件时锚定 `config.example.toml`（sqlite 开箱配置）——CI 即跑 example 形态。需要知道 Redis 不可达时的失败形态：重档包整包跳过且退出码 0、流水线仍绿——流水线变量写错（`TEST_REDIS_ADDR` 缺失或拼错）不会以红灯暴露，重档用例静默缺席。通过包数对此无鉴别力（跳过的包同样打印 ok）；首次接入或调整流水线变量后，以 `make test 2>&1 | grep -c 'setup failed'` 为 0 核对。
+testhelper 的程序化置位机制（本地重档用——CI 已零 service，不再消费这些变量）保持不变：重档测试不复制、不改写任何配置文件（仓库只跟踪 example 配置，守护测试：`TestOnlyExampleConfigTracked`），基础设施差异由 testhelper 在配置加载之后、数据库初始化之前程序化置位进内存态配置（`-short` 单测档不触发）——启用档位随 `SetupOptions` 写入，按 `WithRedis/WithCache/WithLocker` 程序化开启 redis/cache/locker（守护测试：`TestSetupInfraOverridesEnableTriad`）；`TEST_REDIS_ADDR` 去首尾空白后写五处 redis 段地址（`[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`，守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时注入固定测试值、非空保持原值（取值公开、非生产秘密，守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）；`PG_TEST_DSN` 把名为 `platform` 的连接切到 PostgreSQL，配置没有该连接名则报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。配置文件发现：本地 `config.toml` 存在时用它（本地 `make test` 即此形态），fresh clone 尚无该文件时锚定 `config.example.toml`（sqlite 开箱配置）。需要知道 Redis 不可达时的失败形态：重档包整包跳过且退出码 0——环境变量写错（`TEST_REDIS_ADDR` 缺失或拼错）不会以失败暴露，重档用例静默缺席。通过包数对此无鉴别力（跳过的包同样打印 ok）；首次接入或调整环境变量后，以 `make test 2>&1 | grep -c 'setup failed'` 为 0 核对。
 
 ## 版本管理
 
+模板发版固定四步（在模板仓根执行；mooth 与模板版本配套性由命令前置对拍把关）：
+
+1. **变更记录转版本节**：`CHANGELOG.md` 顶部「未发布」节转成 `## vX.Y.Z（YYYY-MM-DD）`，
+   作为独立提交随功能合入 main 并推送（第 2 步的「与上游同步」校验要求本地领先为零——
+   分支未推即跑预演必红）。
+2. **预演**：`mooth release-template --version X.Y.Z --dry-run`——九步校验链
+   （模板仓形态 → 工作树干净 → 与上游同步 → 版本推导 → 变更记录对齐 → 目标 tag
+   本地远端均不存在 → 公开仓卫生 → 统一门 `make gate` → 确有变更）全过才放行；
+   预演零写盘（仅 `git fetch` 对拍上游）。
+3. **实发**：`mooth release-template --version X.Y.Z`——同一条链再跑一遍，通过后
+   打本地附注 tag（`vX.Y.Z`，首行 `Release vX.Y.Z`、正文取变更记录首节标题）。
+4. **推送 tag**：`git push origin vX.Y.Z`（分支已在第 1 步推送；pre-push 格式门随推送自动过）。
+
+mooth 不代推送；CHANGELOG 转版本节是合入前的独立提交，工具只核对结果。
+`--bump patch|minor|major` 可按变更分级自动推导目标版本（与 `--version` 互斥；
+首个版本必须显式 `--version`）。校验链细节见 mooth 仓 `docs/release-template.md`。
+
 ```bash
-git tag -a v1.0.0 -m "Release version 1.0.0"
-git push origin v1.0.0
 ./main -version               # 查看版本
 ```

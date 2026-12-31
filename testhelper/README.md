@@ -122,7 +122,7 @@ The package uses a smart, multi-strategy approach to find configuration files:
 1. **Use `TestMain` for package-level setup** - Avoid duplicate `init()` functions
 2. **Separate unit and integration tests** - Use `SetupTest()` for unit tests, `SetupTestWithDB()` for integration tests
 3. **Skip resource-intensive tests in CI** - Use `SkipIfCI(t)` for tests that need local resources
-4. **CI 不需要配置文件** - 用 `TEST_REDIS_ADDR`/`PG_TEST_DSN` 传基础设施差异
+4. **重档不需要入库配置文件** - 本地重档（或自建重档 CI）用 `TEST_REDIS_ADDR`/`PG_TEST_DSN` 传基础设施差异
 
 ## Migration from Old Pattern
 

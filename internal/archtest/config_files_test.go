@@ -14,9 +14,9 @@ import (
 )
 
 // TestOnlyExampleConfigTracked storage/config 下被 git 跟踪的文件恰为
-// config.example.toml 一份：测试流水线经 TEST_REDIS_ADDR/PG_TEST_DSN
-// 程序化置位基础设施差异，不需要任何专用配置档——重新入库的配置文件
-// （含 CI 专用档）都属零配置约定的破坏。
+// config.example.toml 一份：本地重档（或自建重档 CI）经 TEST_REDIS_ADDR/
+// PG_TEST_DSN 程序化置位基础设施差异，不需要任何专用配置档——重新入库的
+// 配置文件（含 CI 专用档）都属零配置约定的破坏。
 //
 // 白名单（storage/.gitignore 的 !config/*.example.*）本身放行任意多份
 // example 文件入库，本守护收紧为恰一份：新增第二份 example（如

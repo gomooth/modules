@@ -2,6 +2,31 @@
 
 本文件记录模板仓对外可见的变更，发版（tag）必附条目，破坏性变更显式标注。本文件不随 `mooth init` 进入你的项目；`mooth upgrade-template` 在升级报告里展示两版之间的增量，破坏性变更单列。
 
+## v0.6.0（2026-12-23）
+
+发版路径闭合与 CI 单测化版：模板质量门收敛为一条链——`make fmt-check` 格式检查单点、`make gate` 统一门（格式 → 静态检查 → 单测档，与 CI gate job 及 pre-commit 同构三步）、`.githooks/pre-push` 秒级格式门（push 是 tag 的必经前置），配套 mooth v0.13.0 `release-template` 在模板仓根跑发版前九步校验链、只打本地附注 tag；CI 流水线同步收敛为只跑单测档、零 service。无 API 破坏性变更；**CI 行为变更单列见下**。
+
+### 变更
+
+- **CI 流水线只跑单测档（下游注意）**：依赖设施的 `test` / `test:postgres` 两 job 退役——`stages` 收敛为 `[gate, build]`，流水线零 service（redis 与 PostgreSQL 容器不再进 CI）；全量与方言档（sqlite / PostgreSQL）回归由本地 `make test`（PG 档经 `PG_TEST_DSN`）覆盖，口径不变。gate job 的 script 收敛为 `go install goimports` + `make gate`——fmt/import 检查与单测命令不再手写于 CI，口径全部收进 Makefile（fmt-check → lint → 单测档闸门态 `-count=1`），与 `.githooks/pre-commit` 同构三步。**存量迁移：照抄模板 `.gitlab-ci.yml` 形态的项目自行同步**——直接沿用自带文件的升级即得，无需动作（守护测试：`TestCIGateCallsMakeGate`）
+
+### 新增
+
+- **`make fmt-check` 格式检查门**：goimports 只检查零写盘，文件集与 `make fmt` 同源（`git ls-files -co --exclude-standard -- '*.go'`——忽略路径不进，依赖缓存落项目内不被误扫）；输出即不合规范的文件清单、非空即失败。格式门单点：CI gate、pre-push、`make gate` 三方共用这一个口径
+- **`make gate` 统一门**：三步（`fmt-check` → `lint` → 单测档闸门态 `-count=1`）与 CI gate job 同构，发版前必跑；单测步带 `-count=1` 禁用结果缓存——读 git 索引的守护测试（如 `TestOnlyExampleConfigTracked`）索引状态不在测试缓存键内，放行缓存即回放旧结果；开发态带缓存的 `test-short` 不作门禁（守护测试：`TestMakefileGateContract`）
+- **`.githooks/pre-push` 秒级格式门**：push 是打 tag 的必经前置——发版路径的最后一道；只跑 `fmt-check`（lint 与单测档由 pre-commit / `make gate` 覆盖），未装 goimports 时报错并给安装命令，`git push --no-verify` 可跳过；`make hooks` 一次性同时启用 pre-commit 三步与 pre-push（守护测试：`TestPrePushHookChecksFormat`）
+- **`make build` 未启用本地闸提示**：`core.hooksPath` 未设时构建打一行提示（一次性启用：`make hooks`）——本地闸是 opt-in，不启用不影响构建
+- **配套 mooth v0.13.0 `release-template`**：在模板仓根执行的发版前校验链，九步全过才放行——模板仓形态 → 工作树干净 → 与上游同步 → 版本推导 → 变更记录对齐 → 目标 tag 本地远端均不存在 → 公开仓卫生 → 统一门 `make gate` → 确有变更；`--dry-run` 预演零写盘（仅 `git fetch` 对拍上游），实发通过后只打本地附注 tag（首行 `Release vX.Y.Z`、正文取变更记录首节标题）——不代推送、不写 CHANGELOG、不提交；`--bump patch|minor|major` 按变更分级自动推导目标版本（与 `--version` 互斥，首个版本必须显式 `--version`）。模板侧 mooth 技能与平台命令清单同步；四步发版流程见 `docs/deployment.md`「版本管理」
+
+### 修复
+
+- **v0.5.10 随行测试文件的 doc comment 不合 gofmt**：v0.5.10 变更随行的迁移幂等守护用例（`modules/account/migrate_idempotent_test.go`）有一处 doc comment 续行写成 `//（`——双斜杠后缺空格、`make fmt-check` 报出；已规范化，升级即得修正
+
+### 文档
+
+- **sqlite 时间参数的升级迁移提示**：`docs/notes.md`「sqlite 时间过滤参数须过方言适配」条目补升级句——升级到 v0.5.9+ 后，曾自写 sqlite 时间参数格式化（如 DAO 包内私有时间布局常量）的统一改走 `database.TimeArg`；排查时注意被其他失败盖住的漏迁点（先例：下游 release DAO 两处被视图错误盖住、修视图后才暴露）
+- **发版流程四步**：`docs/deployment.md`「版本管理」由手打 tag 两行改写为固定四步——① CHANGELOG「未发布」节转版本节、作为独立提交随功能合入 main ② `mooth release-template --version X.Y.Z --dry-run` 预演九步校验链 ③ 实发同链再跑一遍、通过后打本地附注 tag ④ `git push origin main && git push origin vX.Y.Z`（分支与 tag 两笔）；mooth 不代推送
+
 ## v0.5.10（2026-12-23）
 
 两项修复源自下游项目升级 v0.5.9 后的实测回报：模板自带测试基建的两用例在 PostgreSQL 档必红，以及 sqlite 方言二次迁移重建表撞依赖视图。无 API 破坏性变更；framework 连带升级。

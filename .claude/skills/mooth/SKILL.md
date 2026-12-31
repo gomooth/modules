@@ -1,6 +1,6 @@
 ---
 name: mooth
-description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd、具名版本化迁移（add-migration，序号自动续），--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、加迁移、版本化迁移、具名迁移、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错。
+description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd、具名版本化迁移（add-migration，序号自动续），--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）、模板发版前校验（release-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、加迁移、版本化迁移、具名迁移、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、发版、打 tag、发布模板、release、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错。
 ---
 
 # mooth 脚手架使用
@@ -42,6 +42,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 | 升级已装市场模块 | `mooth upgrade-module <name>`（缺省升到最新发布版；树干净才动；脏树出路 `--merge`/`--force`；破坏性变更拒绝；详见 docs/module-market.md） |
 | 删掉模块（试错重来/退役） | `mooth remove-module <m>`（先跑 `--dry-run` 看预演更稳） |
 | 清单损坏/漂移，修复 modules/modules.go | `mooth regen-manifest`（幂等，可安全重跑） |
+| 维护者在模板仓根发版 | `mooth release-template --version X.Y.Z`（先 `--dry-run` 九步全过再实发；Claude 只跑 `--dry-run`，push 由维护者执行；详见 docs/deployment.md「版本管理」） |
 | 改既有业务逻辑 | **不用 mooth**——直接编辑模块代码 |
 
 ## 模块退役与清单修复

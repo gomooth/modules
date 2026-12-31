@@ -107,12 +107,14 @@ if testhelper.IsCI() {
 测试入口统一走 make 三档（内部经 `testhelper/testrun` 资源协调器启动，CI 态自动只透传）：
 
 ```bash
-make test          # 闸门态：-count=1 禁缓存——提交前、收口、终审、CI test job
+make gate          # 统一门（CI gate 同款）：fmt-check → lint → 单测档闸门态 -count=1
+make test          # 闸门态：-count=1 禁缓存——提交前 / 发版前共用
 make test-dev      # 开发态：迭代用，未改包回放 (cached)
 make test-short    # 轻档全量：-short 跳过重档（分档判据见「测试分档」节）
 ```
 
 - 收尾验证口径：mooth 命令收尾与技能文档的验证类建议走轻档 `make test-short`，出红收尾走闸门态 `make test`（提交前收口仍走闸门态，见下条）
+- CI 只跑轻档（`-short`，经 `make gate`）；重档由本地 `make test` 覆盖，CI 不依赖任何 service
 - 代理口径：**迭代用开发态且优先只跑受影响包**（`go test ./<pkg>/...` 可直跑），
   **收口一律 `make test`**——禁缓存防守护测试回放旧结果
 - 调试配方：定位单用例直跑 `go test -run 'TestXxx' -v ./<pkg>/`，

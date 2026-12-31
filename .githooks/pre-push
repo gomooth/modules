@@ -1,0 +1,6 @@
+#!/bin/sh
+# pre-push：秒级格式门——push 是 tag 的必经前置，发版路径的最后一道。
+# lint 与单测档不在此跑（pre-commit / make gate 覆盖），保持零负担。
+# 跳过本次检查：git push --no-verify
+command -v goimports >/dev/null 2>&1 || { echo "pre-push: 未安装 goimports——go install golang.org/x/tools/cmd/goimports@latest"; exit 1; }
+make --no-print-directory fmt-check || { echo "pre-push: 格式不合规范（修复：make fmt 后重新提交）"; exit 1; }
