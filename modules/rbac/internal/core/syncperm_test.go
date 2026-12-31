@@ -368,3 +368,115 @@ func TestResetTitleResolvers(t *testing.T) {
 	require.False(t, HasTitleResolversForTest())
 	ResetTitleResolvers() // 幂等
 }
+
+// TestRouteFilterRegistration 路由过滤器登记位：nil 忽略、登记后任一命中即
+// 排除、复位清空（幂等）——宿主测试包逐用例重登记前调用的依据。
+func TestRouteFilterRegistration(t *testing.T) {
+	t.Cleanup(ResetRouteFilters) // 中途失败不得把用例过滤器泄漏进后续用例
+	require.False(t, HasRouteFiltersForTest(), "初始空态")
+	require.False(t, registeredRouteFilter("GET", "/x"))
+
+	AddRouteFilter(nil) // nil 忽略不计
+	require.False(t, HasRouteFiltersForTest(), "nil 登记不得入链")
+
+	AddRouteFilter(func(method, path string) bool { return path == "/noise" })
+	require.True(t, HasRouteFiltersForTest(), "登记后应有过滤器")
+	require.True(t, registeredRouteFilter("GET", "/noise"), "命中的路由应被排除")
+	require.False(t, registeredRouteFilter("GET", "/keep"), "未命中的路由不排除")
+
+	ResetRouteFilters()
+	require.False(t, HasRouteFiltersForTest())
+	require.False(t, registeredRouteFilter("GET", "/noise"), "复位后零命中")
+	ResetRouteFilters() // 幂等
+}
+
+// TestSyncPermissionsRouteFilter 路由过滤语义：被过滤路由不入权限点（跳过建行）；
+// 存量行退役（不分启停）——角色绑定与用户直授清掉、页面入口引用解引用置 0、
+// 行软删；重跑幂等零重复；选项覆盖优先于包级登记（登记被忽略后同一路由可
+// 再建行，下次走登记值同步再退役）。
+func TestSyncPermissionsRouteFilter(t *testing.T) {
+	ctx := context.Background()
+	db, _ := global.Database().Get(dao.DBName())
+	require.NoError(t, db.AutoMigrate(&model.Role{}, &model.Permission{}, &model.RolePermission{},
+		&model.RbacUserPermission{}, &model.Menu{}))
+
+	const keepPath = "/sync-rf/keep"
+	const noisePath = "/sync-rf/noise"
+	cleanup := func() {
+		db.Exec("DELETE FROM role_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE path LIKE '/sync-rf/%')")
+		db.Exec("DELETE FROM rbac_user_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE path LIKE '/sync-rf/%')")
+		db.Exec("DELETE FROM menus WHERE path LIKE '/sync-rf-menu%'")
+		db.Exec("DELETE FROM permissions WHERE path LIKE '/sync-rf/%'")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	t.Cleanup(ResetRouteFilters)
+
+	// 存量启用行 + 角色/用户绑定 + 页面入口引用（退役处置的完整输入）
+	noise := &model.Permission{Type: attr.PermissionTypeAPI, Title: "noise", Method: "GET", Path: noisePath, State: 1}
+	require.NoError(t, db.Create(noise).Error)
+	role := &model.Role{Title: "sync-rf-role", State: 1}
+	require.NoError(t, db.Create(role).Error)
+	require.NoError(t, db.Create(&model.RolePermission{RoleID: role.ID, PermissionID: noise.ID}).Error)
+	require.NoError(t, db.Create(&model.RbacUserPermission{UserID: 42, PermissionID: noise.ID}).Error)
+	entry := &model.Menu{ParentID: 0, Title: "sync-rf-entry", Type: attr.MenuTypePage, Path: "/sync-rf-menu",
+		PermissionID: noise.ID, Sort: 1, State: 1}
+	require.NoError(t, db.Create(entry).Error)
+
+	// 包级登记：noise 被过滤、keep 保留
+	AddRouteFilter(func(method, path string) bool { return path == noisePath })
+
+	mount := func(r *gin.Engine) {
+		r.GET(keepPath, func(c *gin.Context) {})
+		r.GET(noisePath, func(c *gin.Context) {})
+	}
+
+	// 首次同步：keep 建 1 行；noise 不建行且存量行退役（绑定清掉、入口解引用）
+	stats, err := SyncPermissions(ctx, mount)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Created, "仅未过滤路由建行")
+	assert.Equal(t, int64(1), stats.Retired, "存量启用行应退役")
+	assert.Equal(t, int64(2), stats.RetiredBindings, "角色绑定与用户直授应清掉")
+
+	var liveNoise int64
+	require.NoError(t, db.Model(&model.Permission{}).Where("path = ? AND deleted_at IS NULL", noisePath).Count(&liveNoise).Error)
+	assert.Equal(t, int64(0), liveNoise, "被过滤路由不得有活权限点行")
+
+	var roleBind, userBind int64
+	require.NoError(t, db.Model(&model.RolePermission{}).Where("role_id = ? AND deleted_at IS NULL", role.ID).Count(&roleBind).Error)
+	require.NoError(t, db.Model(&model.RbacUserPermission{}).Where("user_id = ? AND deleted_at IS NULL", 42).Count(&userBind).Error)
+	assert.Equal(t, int64(0), roleBind, "角色绑定应清掉（软删）")
+	assert.Equal(t, int64(0), userBind, "用户直授应清掉（软删）")
+
+	var gotEntry model.Menu
+	require.NoError(t, db.Where("path = ?", "/sync-rf-menu").First(&gotEntry).Error)
+	assert.Equal(t, uint(0), gotEntry.PermissionID, "页面入口引用应解引用置 0")
+
+	var keep model.Permission
+	require.NoError(t, db.Where("path = ?", keepPath).First(&keep).Error)
+	assert.False(t, keep.DeletedAt.Valid, "未过滤路由的既有行不受影响")
+
+	// 重跑幂等：零新建、零退役、零清绑
+	stats, err = SyncPermissions(ctx, mount)
+	require.NoError(t, err)
+	assert.Equal(t, 0, stats.Created)
+	assert.Equal(t, int64(0), stats.Retired, "已退役行不得重复退役")
+	assert.Equal(t, int64(0), stats.RetiredBindings)
+
+	// 选项覆盖优先于包级登记：选项过滤器不排除 noise → 登记值被忽略，
+	// 软删的 noise 行按「不存在」再建（此时它是普通路由）
+	stats, err = SyncPermissions(ctx, mount, WithRouteFilter(func(method, path string) bool {
+		return path == "/sync-rf/other"
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Created, "选项覆盖后 noise 应按未过滤路由再建行")
+	assert.Equal(t, int64(0), stats.Retired, "选项过滤器不命中 noise 不得退役")
+
+	// 未传选项：登记值重新生效——再建的 noise 行再次退役
+	stats, err = SyncPermissions(ctx, mount)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), stats.Retired, "登记值生效应再退役 noise")
+	assert.Equal(t, int64(0), stats.RetiredBindings, "上次退役已清绑定，本次无绑定可清")
+	require.NoError(t, db.Model(&model.Permission{}).Where("path = ? AND deleted_at IS NULL", noisePath).Count(&liveNoise).Error)
+	assert.Equal(t, int64(0), liveNoise, "noise 行应保持退役")
+}

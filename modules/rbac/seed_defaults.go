@@ -71,14 +71,16 @@ func RegisterDefaultSeed(s DefaultSeed) {
 	defaultSeeds = append(defaultSeeds, s)
 }
 
-// ResetDefaultDataForTest 清空宿主登记的默认数据三槽（种子切片、标题解析器
-// 链、菜单解析器；测试专用：宿主测试包逐用例重登记前调用，生产禁止调用）。
+// ResetDefaultDataForTest 清空宿主登记的默认数据槽（种子切片、标题解析器链、
+// 菜单解析器、路由过滤器；测试专用：宿主测试包逐用例重登记前调用，生产禁止
+// 调用）。
 func ResetDefaultDataForTest() {
 	defaultSeedsMu.Lock()
 	defaultSeeds = nil
 	defaultSeedsMu.Unlock()
 	core.SetMenuResolver(nil)
 	core.ResetTitleResolvers()
+	core.ResetRouteFilters()
 }
 
 // registeredDefaultSeeds 登记快照（切片副本）。

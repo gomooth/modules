@@ -6,8 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/gin-gonic/gin"
-
 	"server-api/modules/rbac/internal/dao"
 	"server-api/modules/rbac/internal/model"
 )
@@ -91,29 +89,22 @@ func resolveMenuID(idx menuIndex, r MenuResolver, apiPath string) *uint {
 }
 
 // ResolvePermissionMenus 启动补解析（管理端 BootHook 体，仅在宿主已登记解析器
-// 时运行）：挂载管理端全路由取 (method, path) 集，取归属未解析（menu_id IS
-// NULL）且路由仍存在的权限点行回填——页面入口点跳过（归属随页面，同编辑锁）、
-// 非空值绝不动；映射命中但菜单缺行告警并保持未解析。
+// 时运行）：取「归属未解析」的全部 API 权限点行按路径改写——候选两类：NULL
+// （未解析），或悬空（指向已软删/不存在的菜单——页面改造删旧页建新页后旧
+// 归属失效，授权树里照旧挂在已删菜单下，须重解析）。不路由驱动：路由已下线
+// 的存量行（端点被新接口取代后从路由表移除，权限点行保留）同样参与，否则
+// 这类行永远停在未归属。页面入口点归属随页面（同编辑锁）：NULL 是设计态
+// （建线前同步的入口点）不回填；悬空（指向已删菜单的旧入口）改指现行引用
+// 它的活菜单、不走前缀解析。其余行已钉 0 与指向活菜单的值绝不动；解析不到
+// （映射未命中或菜单缺行）保持原值不动——悬空行不改成 NULL，解析成功才改写。
 func ResolvePermissionMenus(ctx context.Context) error {
 	resolver := registeredMenuResolver()
 	if resolver == nil {
 		return nil
 	}
 
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
-	MountAdminRoutes(engine)
-
-	points := make([][2]string, 0, len(engine.Routes()))
-	for _, r := range engine.Routes() {
-		points = append(points, [2]string{r.Method, r.Path})
-	}
-	if len(points) == 0 {
-		return nil
-	}
-
 	permDAO := dao.NewPermission()
-	rows, err := permDAO.ListByAPIPoints(ctx, points)
+	rows, err := permDAO.ListUnresolvedAPIPoints(ctx)
 	if err != nil {
 		return err
 	}
@@ -121,22 +112,46 @@ func ResolvePermissionMenus(ctx context.Context) error {
 		return nil
 	}
 
-	// 全量菜单一次读出：path→id 索引 + 入口点集（页面入口归属随页面）
+	// 全量菜单一次读出：path→id 索引 + 入口点→引用菜单映射（入口归属随页面）
 	menus, err := dao.NewMenu().AllIncludeDisabled(ctx)
 	if err != nil {
 		return err
 	}
 	idx := buildMenuIndex(menus)
-	entry := make(map[uint]struct{})
+	entry := make(map[uint]uint)
 	for _, m := range menus {
 		if m.PermissionID > 0 {
-			entry[m.PermissionID] = struct{}{}
+			if prev, dup := entry[m.PermissionID]; dup {
+				// 异常种子态：同一入口权限点被多个活菜单引用——取最小 id
+				// （确定性，不随读取序漂移）并告警暴露，勿静默末者胜
+				if m.ID < prev {
+					entry[m.PermissionID] = m.ID
+				}
+				slog.WarnContext(ctx, "rbac: multiple live menus reference one permission entry",
+					"permission_id", m.PermissionID, "menu_id", m.ID, "kept_menu_id", entry[m.PermissionID])
+				continue
+			}
+			entry[m.PermissionID] = m.ID
 		}
 	}
 
 	var filled int
 	for _, row := range rows {
-		if _, locked := entry[row.ID]; locked {
+		if ownerID, isEntry := entry[row.ID]; isEntry {
+			// 入口点：归属随页面——现行引用它的活菜单即正确归属；仅悬空
+			// 旧指针在此修正（NULL 设计态与活归属都不动，同编辑锁语义）。
+			// NULL 设计态在内存跳过：守护式 UPDATE 对 NULL 恒不命中，
+			// 免每次启动按页面菜单数空转写
+			if row.MenuID == nil {
+				continue
+			}
+			updated, derr := permDAO.UpdateMenuIDIfDangling(ctx, row.ID, ownerID)
+			if derr != nil {
+				return derr
+			}
+			if updated {
+				filled++
+			}
 			continue
 		}
 		menuPath, ok := resolver(AdminAPIPath(row.Path))
@@ -149,7 +164,7 @@ func ResolvePermissionMenus(ctx context.Context) error {
 				"permission_id", row.ID, "api_path", row.Path, "menu_path", menuPath)
 			continue
 		}
-		updated, err := permDAO.UpdateMenuIDIfNull(ctx, row.ID, menuID)
+		updated, err := permDAO.UpdateMenuIDIfUnresolved(ctx, row.ID, menuID)
 		if err != nil {
 			return err
 		}

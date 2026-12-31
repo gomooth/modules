@@ -119,9 +119,9 @@ func (m *module) Register() {
 	registry.RegisterBootHookScoped(registry.ScopeAdmin, SeedDefaults)
 
 	// 权限点归属菜单补解析（管理端作用域启动钩子：宿主经 RegisterMenuResolver
-	// 登记了解析器才运行——路由驱动回填 NULL 归属；未登记零开销）。须登记在
-	// 默认数据种子之后：种子内嵌的同步先于菜单建线、归属无从解析，由本钩子在
-	// 同一轮启动内补齐——每轮启动只解析这一次
+	// 登记了解析器才运行——按路径回填 NULL 归属，路由已下线的存量行同样参与；
+	// 未登记零开销）。须登记在默认数据种子之后：种子内嵌的同步先于菜单建线、
+	// 归属无从解析，由本钩子在同一轮启动内补齐——每轮启动只解析这一次
 	registry.RegisterBootHookScoped(registry.ScopeAdmin, func(ctx context.Context) error {
 		if !core.HasMenuResolver() {
 			return nil
@@ -143,7 +143,8 @@ func (m *module) Register() {
 			}
 			slog.InfoContext(ctx, "rbac: permissions synced",
 				"created", stats.Created, "updated", stats.Updated, "exists", stats.Exists,
-				"merged", stats.Merged, "moved_bindings", stats.MovedBindings)
+				"merged", stats.Merged, "moved_bindings", stats.MovedBindings,
+				"retired", stats.Retired, "retired_bindings", stats.RetiredBindings)
 			return nil
 		},
 	})

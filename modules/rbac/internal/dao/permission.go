@@ -31,15 +31,31 @@ type IPermission interface {
 	UserIDsOfPermission(ctx context.Context, method, path string) ([]uint, error)
 	// ListByIDs 按 id 集批量查询。
 	ListByIDs(ctx context.Context, ids []uint) ([]model.Permission, error)
-	// ListByAPIPoints 按 (method, path) 集取归属未解析（menu_id IS NULL）的
-	// API 权限点行（启动补解析数据源；空集返回空）。
-	ListByAPIPoints(ctx context.Context, points [][2]string) ([]model.Permission, error)
+	// ListUnresolvedAPIPoints 取「归属未解析」的全部 API 权限点行（启动补解析
+	// 数据源——不再路由驱动，路由已下线的存量行同样参与）：menu_id IS NULL，
+	// 或悬空——指向已软删/不存在的菜单（改造删旧页建新页后旧归属失效，须
+	// 重解析）。已钉未归属（0）与指向活菜单的行不取（前者是编辑面钉值，
+	// 后者归属有效）。
+	ListUnresolvedAPIPoints(ctx context.Context) ([]model.Permission, error)
+	// ListAPIPoints 全量 API 权限点行（存量路由过滤退役的匹配数据源：宿主
+	// 按行 (method, path) 判定——含路由已消失的遗留行；仅取判定的最小列）。
+	ListAPIPoints(ctx context.Context) ([]model.Permission, error)
+	// RetireAPIPoints 退役指定 API 权限点行（宿主路由过滤的存量处置）：单事务
+	// 先清角色绑定与用户直授（软删）、解引用页面入口（menus.permission_id 置 0
+	// ——入口点随页面，指到被退役行即失去入口语义），再软删行。返回（软删行数,
+	// 清掉的绑定数）。不存在的 id 跳过（幂等）。
+	RetireAPIPoints(ctx context.Context, ids []uint) (int64, int64, error)
 	// Modify 名称/启停与归属菜单单事务写入（menuID 为 nil 不动归属；0=钉为
 	// 未归属；>0 归属——入口锁与菜单存在性由调用方判定）。
 	Modify(ctx context.Context, id uint, title string, state int8, menuID *uint) error
-	// UpdateMenuIDIfNull 仅当归属仍为 NULL 时回填（启动补解析——非空值绝不
+	// UpdateMenuIDIfUnresolved 仅当归属仍未解析（NULL）或悬空（指向已软删/
+	// 不存在的菜单）时改写（启动补解析——已钉未归属的 0 与指向活菜单的值绝不
 	// 动，并发补解析/编辑互不覆盖）。返回是否有行被更新。
-	UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (bool, error)
+	UpdateMenuIDIfUnresolved(ctx context.Context, id, menuID uint) (bool, error)
+	// UpdateMenuIDIfDangling 仅当归属悬空（menu_id 非 0 且指向已软删/不存在的
+	// 菜单）时改写（页面入口点的悬空修正专用——入口归属随页面，指向它的活菜单
+	// 即正确归属；NULL 是入口点的设计态不回填，指向活菜单绝不覆盖）。
+	UpdateMenuIDIfDangling(ctx context.Context, id, menuID uint) (bool, error)
 	// ConvergeDuplicateAPIPoints 存量重复权限点收敛（同 (method, path, type)
 	// 组内保留最小 id）：迁移角色绑定、用户直授与页面入口引用后软删多余行，
 	// 返回（收敛行数, 迁移绑定数——页面入口改指不计入）。
@@ -355,24 +371,15 @@ func (u *permission) ListByIDs(ctx context.Context, ids []uint) ([]model.Permiss
 	return perms, nil
 }
 
-// ListByAPIPoints 按 (method, path) 集取归属未解析的 API 权限点行：仅 API
-// 类型、menu_id IS NULL、点集内命中——路由已消失的行不取（补解析路由驱动）。
-// 点集为路由表字面量（包内生成，非外部输入），OR 展开匹配。
-func (u *permission) ListByAPIPoints(ctx context.Context, points [][2]string) ([]model.Permission, error) {
-	if len(points) == 0 {
-		return []model.Permission{}, nil
-	}
-	conds := make([]string, 0, len(points))
-	args := make([]interface{}, 0, len(points)*2)
-	for _, pt := range points {
-		conds = append(conds, "(method = ? AND path = ?)")
-		args = append(args, pt[0], pt[1])
-	}
+// ListUnresolvedAPIPoints 取「归属未解析」的全部 API 权限点行：仅 API 类型，
+// menu_id IS NULL 或悬空（指向已软删/不存在的菜单——NOT IN 活菜单 id 集；
+// 0 是编辑面「未归属」钉值不算悬空）。不再路由驱动，路由已下线的存量行同样
+// 参与补解析（下线端点的权限点仍留在授权树，按宿主归属表解析）。
+func (u *permission) ListUnresolvedAPIPoints(ctx context.Context) ([]model.Permission, error) {
 	var perms []model.Permission
 	err := u.db.WithContext(ctx).
 		Where("type = ?", attr.PermissionTypeAPI).
-		Where("menu_id IS NULL").
-		Where(strings.Join(conds, " OR "), args...).
+		Where("(menu_id IS NULL OR (menu_id <> 0 AND menu_id NOT IN (?)))", u.liveMenuIDs()).
 		Find(&perms).Error
 	if err != nil {
 		return nil, wrapDBErr(err)
@@ -380,11 +387,93 @@ func (u *permission) ListByAPIPoints(ctx context.Context, points [][2]string) ([
 	return perms, nil
 }
 
-// UpdateMenuIDIfNull 仅当归属仍为 NULL 时回填，返回是否有行被更新。
-func (u *permission) UpdateMenuIDIfNull(ctx context.Context, id, menuID uint) (bool, error) {
+// liveMenuIDs 活菜单 id 子查询（悬空判定底表；软删菜单经 gorm 作用域排除，
+// 空集时 NOT IN 空集恒真——悬空判定不因菜单全空而失明）。
+func (u *permission) liveMenuIDs() *gorm.DB {
+	return u.db.Model(&model.Menu{}).Select("id")
+}
+
+// ListAPIPoints 全量 API 权限点行（路由过滤退役的匹配数据源）：仅取匹配所需
+// 的最小列（id/method/path），软删行经 gorm 作用域排除——已退役行不重复处置。
+func (u *permission) ListAPIPoints(ctx context.Context) ([]model.Permission, error) {
+	var perms []model.Permission
+	err := u.db.WithContext(ctx).
+		Select("id", "method", "path").
+		Where("type = ?", attr.PermissionTypeAPI).
+		Find(&perms).Error
+	if err != nil {
+		return nil, wrapDBErr(err)
+	}
+	return perms, nil
+}
+
+// RetireAPIPoints 退役指定 API 权限点行（单事务）：角色绑定与用户直授清掉
+// （软删——与管理员解绑同形态，审计可查）、页面入口引用解引用置 0（仅未删
+// 菜单——软删菜单视同不存在，与存量收敛同口径），再软删行。迁移先于软删的
+// 收敛口径在退役形态下无保留行可迁，直接清绑：被退役路由不再是权限点，绑定
+// 它的角色与用户不得残留死绑定。
+func (u *permission) RetireAPIPoints(ctx context.Context, ids []uint) (int64, int64, error) {
+	if len(ids) == 0 {
+		return 0, 0, nil
+	}
+	now := time.Now()
+	var retired, cleared int64
+	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 角色绑定与用户直授清掉（软删）
+		for _, table := range []string{"role_permissions", "rbac_user_permissions"} {
+			res := tx.Exec(
+				"UPDATE "+table+" SET deleted_at = ? "+
+					"WHERE permission_id IN ? AND deleted_at IS NULL",
+				now, ids,
+			)
+			if res.Error != nil {
+				return res.Error
+			}
+			cleared += res.RowsAffected
+		}
+		// 页面入口引用解引用（先于行软删）：入口点随页面，指到被退役行即
+		// 失去入口语义——置 0 与编辑面「未归属」同形态
+		if err := tx.Exec(
+			"UPDATE menus SET permission_id = 0, updated_at = ? "+
+				"WHERE permission_id IN ? AND deleted_at IS NULL",
+			now, ids,
+		).Error; err != nil {
+			return err
+		}
+		// 行软删（幂等：重复 id 或已软删行经 IN 命中与否不影响结果）
+		res := tx.Delete(&model.Permission{}, ids)
+		if res.Error != nil {
+			return res.Error
+		}
+		retired = res.RowsAffected
+		return nil
+	})
+	if err != nil {
+		return 0, 0, wrapDBErr(err)
+	}
+	return retired, cleared, nil
+}
+
+// UpdateMenuIDIfUnresolved 仅当归属仍未解析（NULL）或悬空时改写，返回是否有
+// 行被更新（守卫条件与 ListUnresolvedAPIPoints 同一判定——指向活菜单的行与
+// 已钉 0 在并发下也不会被覆盖）。
+func (u *permission) UpdateMenuIDIfUnresolved(ctx context.Context, id, menuID uint) (bool, error) {
 	res := u.db.WithContext(ctx).
 		Model(&model.Permission{}).
-		Where("id = ? AND menu_id IS NULL", id).
+		Where("id = ? AND (menu_id IS NULL OR (menu_id <> 0 AND menu_id NOT IN (?)))", id, u.liveMenuIDs()).
+		Update("menu_id", menuID)
+	if res.Error != nil {
+		return false, wrapDBErr(res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// UpdateMenuIDIfDangling 仅当归属悬空时改写，返回是否有行被更新（守卫不含
+// NULL——页面入口点的 NULL 归属是设计态，不在此回填）。
+func (u *permission) UpdateMenuIDIfDangling(ctx context.Context, id, menuID uint) (bool, error) {
+	res := u.db.WithContext(ctx).
+		Model(&model.Permission{}).
+		Where("id = ? AND menu_id <> 0 AND menu_id NOT IN (?)", id, u.liveMenuIDs()).
 		Update("menu_id", menuID)
 	if res.Error != nil {
 		return false, wrapDBErr(res.Error)

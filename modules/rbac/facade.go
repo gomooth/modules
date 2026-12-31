@@ -101,3 +101,13 @@ func RegisterMenuResolver(r core.MenuResolver) {
 func RegisterTitleResolver(r core.TitleResolver) {
 	core.AddTitleResolver(r)
 }
+
+// RegisterRouteFilter 宿主登记权限点路由过滤器（可多个，任一命中即排除）：
+// 入参为（HTTP 方法, 注册形态 path——目录隔离形态含端口段），返回 true 表示
+// 该路由不是权限点。过滤表属宿主，市场不内置：框架探活（/healthz、/ping、
+// /ping 结尾的模块探活）、匿名/本人自助路由（登录/登出/改密、收件箱等）与
+// 静态资源根本不该进授权树。同步跳过建行，存量行退役（清角色绑定与用户直授、
+// 解引用页面入口、软删——统计 retired）。装配期登记，未登记零开销。
+func RegisterRouteFilter(r core.RouteFilter) {
+	core.AddRouteFilter(r)
+}
