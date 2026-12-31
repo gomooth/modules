@@ -4,9 +4,15 @@
 
 ## 未发布
 
+## 0.2.6（2026-12-31）
+
 ### 新增
 
-- 权限点同步支持宿主路由过滤：`rbac.RegisterRouteFilter(r)` 登记过滤器（形态 `func(method, path string) bool`，path 为注册形态路由、返回 true = 排除；可多个，任一命中即排除；单次同步可用 `core.WithRouteFilter` 覆盖）。被过滤的 (method, path) 不入权限点——同步跳过建行；存量行退役（不分启停）：按既有重复收敛的口径先清角色绑定与用户直授（软删）、解引用页面入口引用（`menus.permission_id` 置 0），再软删行，统计 `retired`/`retired_bindings` 进 `SyncStats` 与同步汇总日志；幂等重跑不重复。用途：框架探活（`/healthz`、`/ping`、模块 `/ping`）、匿名/本人自助路由（登录/登出/改密、收件箱等）与静态资源根本不该出现在授权树。未登记零开销（无全表读、无退役段）
+- 权限点同步支持宿主路由过滤：`rbac.RegisterRouteFilter(r)` 登记过滤器（形态 `func(method, path string) bool`，path 为注册形态路由、返回 true = 排除；可多个，任一命中即排除；单次同步可用 `core.WithRouteFilter` 覆盖）。被过滤的 (method, path) 不入权限点——同步跳过建行；存量行退役（不分启停）：按既有重复收敛的口径先清角色绑定与用户直授（软删）、解引用页面入口引用（`menus.permission_id` 置 0），再软删行，统计 `retired`/`retired_bindings` 进 `SyncStats` 与同步汇总日志；幂等重跑不重复。用途：业务专属的、根本不该出现在授权树的路由（平台探活、自助路由与 account 匿名面已由内置缺省过滤覆盖，见「变更」）。宿主层未登记时不做宿主匹配
+
+### 变更
+
+- 权限点同步加内置缺省过滤（恒生效、不可关闭；与宿主 `rbac.RegisterRouteFilter` 登记位叠加，宿主只需登记业务专属的排除）：① 平台探活与静态资源——`/endpoint`、`/healthz`、`/readyz`、`/storage/*filepath`、`/ping` 与各模块 `<module>/ping`；② 本人自助路由登记项——`registry.RegisterSelfServiceRoute` 的管理端登记（登出、改密、OIDC 我的绑定等，零配置，随登记自动生效）；③ account 匿名面——`/account/auth/*`、OIDC 回调 / 身份源摘要 / 发起授权，与本模块本人 profile（`/rbac/profile`）。判定按剥离端口段后的路径（目录 / 域名隔离两形态同义）。命中路由跳过建行并纳入存量退役候选，处置口径同宿主过滤（清角色绑定与用户直授、解引用页面入口、软删，幂等）。**升级影响**：0.2.5 → 0.2.6 首次同步会退役既有库里的探活 / 匿名 / 自助权限行——预期清理，重跑零重复；宿主过滤表中与内置重叠的条目可移除。已下线路由的存量行不受影响（「路由消失不删」语义不变）
 
 ### 修复
 
