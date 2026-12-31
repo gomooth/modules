@@ -81,12 +81,14 @@ ecode: 101xxx
   标题表属宿主；同步时出厂形态标题会被解析器刷新，手改过的标题不覆盖。
 - `rbac.RegisterRouteFilter(r)`：权限点路由过滤器，形态
   `func(method, path string) bool`（path 为注册形态路由，返回 true = 排除；
-  可多个，任一命中即排除；单次同步可用 `core.WithRouteFilter` 覆盖）。过滤表
-  属宿主：框架探活（`/healthz`、`/ping`、模块 `/ping`）、匿名/本人自助路由
-  （登录/登出/改密、收件箱等）与静态资源根本不该出现在授权树。被过滤路由
-  不入权限点（同步跳过建行）；存量行退役——清角色绑定与用户直授（软删）、
-  解引用页面入口（`menus.permission_id` 置 0）、软删行（统计 `retired`），
-  幂等重跑不重复。未登记零开销。
+  可多个，任一命中即排除；单次同步可用 `core.WithRouteFilter` 覆盖）。
+  内置缺省过滤已覆盖平台探活与静态资源（`/endpoint`、`/healthz`、`/readyz`、
+  `/storage/*filepath`、`/ping` 与各模块 `<module>/ping`）、本人自助路由登记项
+  （`registry.RegisterSelfServiceRoute` 的管理端登记）与 account 匿名面、本模块
+  profile——恒生效、不可关闭；宿主登记位留给业务专属的排除（如本人自助但不走
+  登记位的站内收件箱）。被排除路由不入权限点（同步跳过建行）；存量行退役——清
+  角色绑定与用户直授（软删）、解引用页面入口（`menus.permission_id` 置 0）、
+  软删行（统计 `retired`），幂等重跑不重复。
 - `rbac.RegisterMenuResolver(r)`：权限点归属菜单解析器，形态为
   「权限点路由 path → 菜单 path」：宿主收到权限点的 API path（剥离端口段），
   返回其归属菜单 path 与是否命中（最长前缀命中由注入方自行实现）；

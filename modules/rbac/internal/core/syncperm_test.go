@@ -111,6 +111,10 @@ func (s *stubPermDAO) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, in
 	return 0, 0, nil
 }
 
+func (s *stubPermDAO) ListAPIPoints(ctx context.Context) ([]model.Permission, error) {
+	return nil, nil
+}
+
 // TestSyncPermissionsReadErrorAborts 读错误中止：定位查询的非 NotFound 错误
 // 必须原样上抛并中止同步——吞错当「不存在」会把网络抖动放大成整表重复新建。
 func TestSyncPermissionsReadErrorAborts(t *testing.T) {
@@ -429,6 +433,7 @@ func TestSyncPermissionsRouteFilter(t *testing.T) {
 	mount := func(r *gin.Engine) {
 		r.GET(keepPath, func(c *gin.Context) {})
 		r.GET(noisePath, func(c *gin.Context) {})
+		r.GET("/sync-rf/ping", func(c *gin.Context) {}) // 命中内置模块探活形态
 	}
 
 	// 首次同步：keep 建 1 行；noise 不建行且存量行退役（绑定清掉、入口解引用）
@@ -471,6 +476,11 @@ func TestSyncPermissionsRouteFilter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Created, "选项覆盖后 noise 应按未过滤路由再建行")
 	assert.Equal(t, int64(0), stats.Retired, "选项过滤器不命中 noise 不得退役")
+
+	// 内置层不受宿主层覆盖影响：模块探活形态路由（宿主选项未登记）仍排除不建行
+	var echoPing int64
+	require.NoError(t, db.Model(&model.Permission{}).Where("path = ? AND deleted_at IS NULL", "/sync-rf/ping").Count(&echoPing).Error)
+	assert.Zero(t, echoPing, "宿主层被选项覆盖不影响内置层（模块探活形态仍排除）")
 
 	// 未传选项：登记值重新生效——再建的 noise 行再次退役
 	stats, err = SyncPermissions(ctx, mount)

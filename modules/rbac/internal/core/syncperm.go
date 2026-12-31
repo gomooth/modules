@@ -102,8 +102,8 @@ func registeredTitleResolver(method, path string) (string, bool) {
 
 // RouteFilter 权限点路由过滤器：入参为（HTTP 方法, 注册形态 path——目录隔离
 // 形态含端口段），返回 true 表示该路由不是权限点——同步跳过建行，存量行退役。
-// 过滤表属宿主（框架探活/匿名与本人自助路由等根本不该进授权树的路由），市场
-// 不内置；登记多个时任一命中即排除。
+// 内置缺省已覆盖平台探活与静态资源、自助路由登记项、account 匿名面与本模块
+// profile（恒生效）；宿主登记位留给业务专属的排除，登记多个时任一命中即排除。
 type RouteFilter func(method, path string) bool
 
 // 包级登记的路由过滤器（根包 RegisterRouteFilter 调用位；SyncPermissions 未传
@@ -138,8 +138,10 @@ func HasRouteFiltersForTest() bool {
 	return len(routeFilters) > 0
 }
 
-// hasRegisteredRouteFilters 是否登记过路由过滤器（同步零开销门控：未登记时
-// 不做全表读的退役匹配）。
+// hasRegisteredRouteFilters 是否登记过路由过滤器（宿主层门控：未登记时宿主
+// 层保持 nil、不做宿主匹配；内置缺省层不受此门控）。谓词与 HasRouteFiltersForTest
+// 相同但不委托——生产代码禁调 *ForTest 钩子（archtest 守护），重复是守护
+// 规定的形态。
 func hasRegisteredRouteFilters() bool {
 	routeFilterMu.RLock()
 	defer routeFilterMu.RUnlock()
@@ -173,8 +175,10 @@ func WithMenuResolver(r MenuResolver) SyncOption {
 	return func(o *syncOptions) { o.menuResolver = r }
 }
 
-// WithRouteFilter 覆盖路由过滤器（未传时取 AddRouteFilter 登记值——任一命中
-// 即排除；显式传 nil 不可能有此形态：nil 与未传不可区分，复位走 Reset）。
+// WithRouteFilter 覆盖路由过滤器宿主层（未传时取 AddRouteFilter 登记值——
+// 任一命中即排除；只覆盖宿主层，内置缺省层不受影响）。传 nil 与未传同义
+// （回退登记值）：单次同步临时停用宿主层请传恒不命中的函数，复位登记走
+// ResetRouteFilters。
 func WithRouteFilter(r RouteFilter) SyncOption {
 	return func(o *syncOptions) { o.routeFilter = r }
 }
@@ -209,15 +213,15 @@ func resolveTitle(r TitleResolver, method, path string) string {
 //   - 已存在 → 不动（含手工定制 title/启停）；仅当标题仍为出厂形态且标题
 //     解析器命中时回填（统计 Updated——手工定制绝不覆盖）
 //   - 路由消失 → 既有权限点保留（绑定侧自决清理）
-//   - 路由被过滤器排除（宿主登记了 RouteFilter）→ 不入权限点：跳过建行，
-//     且存量行退役（清绑定、解引用页面入口、软删——统计 Retired）
+//   - 路由被排除（内置缺省过滤或宿主登记的 RouteFilter）→ 不入权限点：
+//     跳过建行，且存量行退役（清绑定、解引用页面入口、软删——统计 Retired）
 //
 // 同步开始前对存量重复权限点做收敛（同 (method, path, type) 保留最小 id，
 // 角色绑定、用户直授与页面入口引用先迁移后软删，统计计入 Merged/MovedBindings
-// ——页面入口改指不计入 MovedBindings）；登记了路由过滤器时再做存量退役
-// （先于增量 upsert：被过滤路由的既有行软删后不再参与后续 upsert，幂等重跑
-// 零重复）；全程持同步互斥锁（locker 未启用降级进程内互斥并告警；锁被他持
-// 报 ErrSyncOccupied 退出）。尾部统一失效权限集缓存。
+// ——页面入口改指不计入 MovedBindings）；再做存量退役（内置层恒生效、此段
+// 恒运行；先于增量 upsert：被排除路由的既有行软删后不再参与后续 upsert，
+// 幂等重跑零重复）；全程持同步互斥锁（locker 未启用降级进程内互斥并告警；
+// 锁被他持报 ErrSyncOccupied 退出）。尾部统一失效权限集缓存。
 func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncOption) (*SyncStats, error) {
 	options := syncOptions{}
 	for _, opt := range opts {
@@ -231,11 +235,11 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncO
 	if titleResolver == nil {
 		titleResolver = registeredTitleResolver
 	}
-	// 路由过滤器：未传选项取登记值；全未登记保持 nil——建行跳过与存量退役
-	// 两处都按 nil 门控，市场缺省（宿主未登记）零额外查询
-	routeFilter := options.routeFilter
-	if routeFilter == nil && hasRegisteredRouteFilters() {
-		routeFilter = registeredRouteFilter
+	// 路由过滤器宿主层：未传选项取登记值；全未登记保持 nil——仅宿主匹配
+	// 按 nil 门控（内置缺省层不受此门控，恒生效）
+	hostFilter := options.routeFilter
+	if hostFilter == nil && hasRegisteredRouteFilters() {
+		hostFilter = registeredRouteFilter
 	}
 
 	release, err := acquireSyncLock(ctx)
@@ -248,6 +252,11 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncO
 	router := gin.New()
 	mount(router)
 
+	// 组合判定闭包：内置缺省层（恒生效）∪ 管理端自助路由登记项 ∪ 宿主层。
+	// 自助登记在挂载期注入，闭包必须在 mount 之后构建——命令形态下挂载前
+	// 登记表为空
+	excluded := syncRouteFilter(hostFilter)
+
 	stats := &SyncStats{}
 	permDAO := newPermDAO()
 
@@ -258,28 +267,26 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncO
 		return stats, err
 	}
 
-	// 存量被过滤点退役（先于增量 upsert：软删后不再参与后续 upsert）。全量
-	// 读活行在宿主侧匹配——过滤语义属宿主、按行判定比按路由表判定覆盖更全
-	// （含路由已消失的遗留行）
-	if routeFilter != nil {
-		rows, rerr := permDAO.ListAPIPoints(ctx)
+	// 存量被排除点退役（先于增量 upsert：软删后不再参与后续 upsert）。内置
+	// 缺省层恒生效，此段恒运行；按库行判定比按路由表判定覆盖更全（含路由
+	// 已消失的遗留行）
+	rows, rerr := permDAO.ListAPIPoints(ctx)
+	if rerr != nil {
+		return stats, rerr
+	}
+	retireIDs := make([]uint, 0, len(rows))
+	for _, row := range rows {
+		if excluded(row.Method, row.Path) {
+			retireIDs = append(retireIDs, row.ID)
+		}
+	}
+	if len(retireIDs) > 0 {
+		retired, cleared, rerr := permDAO.RetireAPIPoints(ctx, retireIDs)
 		if rerr != nil {
 			return stats, rerr
 		}
-		retireIDs := make([]uint, 0, len(rows))
-		for _, row := range rows {
-			if routeFilter(row.Method, row.Path) {
-				retireIDs = append(retireIDs, row.ID)
-			}
-		}
-		if len(retireIDs) > 0 {
-			retired, cleared, rerr := permDAO.RetireAPIPoints(ctx, retireIDs)
-			if rerr != nil {
-				return stats, rerr
-			}
-			stats.Retired = retired
-			stats.RetiredBindings = cleared
-		}
+		stats.Retired = retired
+		stats.RetiredBindings = cleared
 	}
 
 	// 归属索引仅在注入解析器时加载（市场缺省不解析归属，零额外查询）
@@ -294,9 +301,9 @@ func SyncPermissions(ctx context.Context, mount func(*gin.Engine), opts ...SyncO
 	}
 
 	for _, r := range router.Routes() {
-		// 被过滤路由不入权限点：跳过建行（存量行已在上面的退役段软删，
+		// 被排除路由不入权限点：跳过建行（存量行已在上面的退役段软删，
 		// 软删行经 gorm 作用域不再被 FirstByAPIPoint 命中，不会复活）
-		if routeFilter != nil && routeFilter(r.Method, r.Path) {
+		if excluded(r.Method, r.Path) {
 			continue
 		}
 		existing, err := permDAO.FirstByAPIPoint(ctx, r.Method, r.Path)
