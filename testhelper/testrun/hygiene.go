@@ -101,32 +101,47 @@ func newestModTime(root string, fallback time.Time) time.Time {
 	return newest
 }
 
-// cleanResidue 清理编译临时目录（go-build*）里超龄的残留，返回清理数。
-// 目录自身近期有动静的不进入内部核查，避免误删正在使用的编译现场。
-func cleanResidue(root string, maxAge time.Duration, now time.Time) int {
-	if maxAge <= 0 {
-		return 0
-	}
+// listGoBuildDirs root 下名为 go-build* 的目录；root 读不到返回 nil
+func listGoBuildDirs(root string) []string {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return 0
+		return nil
 	}
-	removed := 0
+	var dirs []string
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "go-build") {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil {
+		dirs = append(dirs, filepath.Join(root, entry.Name()))
+	}
+	return dirs
+}
+
+// residueCandidates 窗口内可判为残留的 go-build* 目录：目录自身 mtime 超龄才进入内部复核
+// （近期有动静的可能正在使用，不进入），内部最新文件 mtime 仍超龄才算。maxAge<=0 关闭。
+func residueCandidates(root string, maxAge time.Duration, now time.Time) []string {
+	if maxAge <= 0 {
+		return nil
+	}
+	var out []string
+	for _, path := range listGoBuildDirs(root) {
+		info, err := os.Stat(path)
+		if err != nil || !residueNeedsWalk(info.ModTime(), now, maxAge) {
 			continue
 		}
-		if !residueNeedsWalk(info.ModTime(), now, maxAge) {
-			continue
-		}
-		path := filepath.Join(root, entry.Name())
 		if !isResidue(info.ModTime(), newestModTime(path, info.ModTime()), now, maxAge) {
 			continue
 		}
+		out = append(out, path)
+	}
+	return out
+}
+
+// cleanResidue 清理编译临时目录（go-build*）里超龄的残留，返回清理数。
+// 目录自身近期有动静的不进入内部核查，避免误删正在使用的编译现场。
+func cleanResidue(root string, maxAge time.Duration, now time.Time) int {
+	removed := 0
+	for _, path := range residueCandidates(root, maxAge, now) {
 		if err := os.RemoveAll(path); err != nil {
 			continue
 		}
@@ -134,6 +149,47 @@ func cleanResidue(root string, maxAge time.Duration, now time.Time) int {
 		fmt.Fprintf(os.Stderr, "testrun: 清理编译残留 %s\n", path)
 	}
 	return removed
+}
+
+// cleanResidueAll --clean 的残留清扫：不受常规超龄线约束，但近 idleResidueAge 内有动静的目录
+// 仍保留——本进程经 go run 启动，父 go 进程的 $WORK 正在使用（进程名是祖先、守卫不报忙，
+// 只能靠目录动静甄别），刚起手的并发编译同理。返回清理数
+func cleanResidueAll(root string, now time.Time) int {
+	return cleanResidue(root, idleResidueAge, now)
+}
+
+// residueStats 窗口内可清的残留个数与体积（供 --check 打印）
+func residueStats(root string, maxAge time.Duration, now time.Time) (int, int64) {
+	count, bytes := 0, int64(0)
+	for _, path := range residueCandidates(root, maxAge, now) {
+		size, err := dirSize(path)
+		if err != nil {
+			continue
+		}
+		count++
+		bytes += size
+	}
+	return count, bytes
+}
+
+// dirSize 递归统计 root 内普通文件总字节；root 不可达报错
+func dirSize(root string) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	return total, err
 }
 
 // diskReport 双盘体检结果

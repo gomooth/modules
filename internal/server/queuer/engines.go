@@ -28,6 +28,7 @@ func init() {
 	})
 
 	// NOTE: 新消费引擎注册块加在此处之前
+
 }
 
 // 生产侧注册（[producer].engine 显式必填——mqhelper 守门；构造面归各驱动仓，
@@ -51,4 +52,5 @@ func init() {
 	})
 
 	// NOTE: 新生产引擎注册块加在此处之前
+
 }

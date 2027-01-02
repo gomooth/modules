@@ -15,7 +15,8 @@ import (
 	"server-api/testhelper"
 )
 
-// —— 四处新守护（深扫补位）——
+// SECTION: 四处新守护（深扫补位）
+
 // 1) isolation 登记表单一权威三向对拍 2) 面级件 order 权重序
 // 3) engines.go 唯一 MQ 驱动 import 点 4) modules 禁 import internal/server
 

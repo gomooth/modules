@@ -63,6 +63,18 @@ func TestConfigReloadHotFieldsNoWarn(t *testing.T) {
 // nilPtrBool 造 *bool（零值 false 的指针形态）。
 func nilPtrBool(v bool) *bool { return &v }
 
+// TestDiffUnhotReloadable_LogShipChange ship 段随 app.log 整段不可热：整段
+// DeepEqual 比较，三级子段（ship 开关等）改动同样被拒——logger 直写件构造期
+// 定型，重载无人重建，须告警需重启。
+func TestDiffUnhotReloadable_LogShipChange(t *testing.T) {
+	old := &ProjectConfig{}
+
+	cur := *old
+	cur.App.Log.Ship.Enabled = true
+	assert.Contains(t, DiffUnhotReloadable(old, &cur), "app.log",
+		"ship 变更随 app.log 整段可检出（需重启）")
+}
+
 // TestConfigReloadModuleSectionChangeRejected 模块私有配置段整段不可热：
 // Extras 变更与声明结构体值变更（模块按构造期快照消费，重载无人重建）
 // 都须可检出；两份配置 Modules 均为 nil 时不应误报。

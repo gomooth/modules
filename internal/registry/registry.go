@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -74,8 +75,12 @@ var (
 	adminRoleHook *AdminRoleHook
 	// selfServiceRoutes 本人自助路由登记表（追加去重；授权模块据此放行）。
 	selfServiceRoutes []SelfServiceRoute
+	// selfServiceView 登记表的无锁读视图：登记 / 复位时在锁内重建，读侧原子加载零分配。
+	selfServiceView atomic.Pointer[map[Port][]SelfServiceRoute]
 	// restfulIgnores RESTFul 内容协商豁免登记表（追加去重；守卫链请求期读取放行）。
 	restfulIgnores []RESTFulIgnore
+	// restfulIgnoreView 登记表的无锁读视图：登记 / 复位时在锁内重建，读侧原子加载零分配。
+	restfulIgnoreView atomic.Pointer[map[Port][]RESTFulIgnore]
 )
 
 // ResetForTest 清空全部注册表（测试专用：进程内复跑重置——
@@ -97,7 +102,9 @@ func ResetForTest() {
 	adminLoginGates = nil
 	adminRoleHook = nil
 	selfServiceRoutes = nil
+	selfServiceView.Store(nil)
 	restfulIgnores = nil
+	restfulIgnoreView.Store(nil)
 }
 
 // RegisterAdminRoleCheck 登记管理端守卫的角色校验段实现（模块 Register 相位
@@ -214,21 +221,27 @@ func RegisterSelfServiceRoute(port Port, method, fullPath string) {
 		}
 	}
 	selfServiceRoutes = append(selfServiceRoutes, r)
+	rebuildSelfServiceView()
 }
 
-// SelfServiceRoutes 取某端口的本人自助路由（登记序；返回副本，改动不回写
-// 注册表）。未登记返回空。须在请求期调用读取，不得在守卫构造期快照——登记
+// rebuildSelfServiceView 按 selfServiceRoutes 重建无锁读视图（每端口独立
+// 切片、保持登记序）。调用方须已持 mu。
+func rebuildSelfServiceView() {
+	m := make(map[Port][]SelfServiceRoute, 3)
+	for _, r := range selfServiceRoutes {
+		m[r.Port] = append(m[r.Port], r)
+	}
+	selfServiceView.Store(&m)
+}
+
+// SelfServiceRoutes 取某端口的本人自助路由：返回登记表的不可变快照（调用方
+// 不得改写）；未登记返回 nil。须在请求期调用、不得在守卫构造期快照——登记
 // 可能晚于守卫构造（宿主模块挂载序不定）。
 func SelfServiceRoutes(port Port) []SelfServiceRoute {
-	mu.Lock()
-	defer mu.Unlock()
-	var out []SelfServiceRoute
-	for _, r := range selfServiceRoutes {
-		if r.Port == port {
-			out = append(out, r)
-		}
+	if v := selfServiceView.Load(); v != nil {
+		return (*v)[port]
 	}
-	return out
+	return nil
 }
 
 // RegisterBootHook 登记启动钩子：在基础设施初始化与迁移完成后执行

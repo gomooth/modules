@@ -212,6 +212,37 @@ dsn = "${DB_DSN}"
 	assert.Equal(t, "mysql://x", connects(t, fromEnv)[1]["dsn"])
 }
 
+// TestExpandTree_ShipHeadersMandatoryEvenWhenDisabled 展开与开关无关：加载期
+// 展开整棵配置树、不看 enabled——ship 关着时 headers 里的 `${VAR:?}` 必选
+// 变量同样必填。故 ship 段密钥须用 `${VAR}` / `${VAR:-}`，勿用 `${VAR:?}`
+// （文档与示例配置的 headers 行保持注释态均守此口径）。
+func TestExpandTree_ShipHeadersMandatoryEvenWhenDisabled(t *testing.T) {
+	newTree := func() (map[string]interface{}, map[string]interface{}) {
+		headers := map[string]interface{}{"Authorization": "${SHIP_AUTH:?}", "topic_id": "t"}
+		tree := map[string]interface{}{
+			"app": map[string]interface{}{
+				"log": map[string]interface{}{
+					"ship": map[string]interface{}{"enabled": false, "headers": headers},
+				},
+			},
+		}
+		return tree, headers
+	}
+
+	// 未设置：即便 ship 关着也报错，错误带键路径与变量名
+	tree, _ := newTree()
+	err := ExpandTree(tree, MapVars(nil))
+	require.Error(t, err, "ship 关着必选变量同样报错——展开与 enabled 无关")
+	assert.Contains(t, err.Error(), "app.log.ship.headers.Authorization")
+	assert.Contains(t, err.Error(), "SHIP_AUTH")
+
+	// 设值后照常展开（原位写回，headers 即树内同一 map）
+	tree, headers := newTree()
+	require.NoError(t, ExpandTree(tree, MapVars(map[string]string{"SHIP_AUTH": "Basic x"})))
+	assert.Equal(t, "Basic x", headers["Authorization"])
+	assert.Equal(t, "t", headers["topic_id"], "普通值不受必选变量影响")
+}
+
 // TestChainedVars_PrimaryWins 组合来源：primary 命中即用（含空串），未命中
 // 才回退 fallback。
 func TestChainedVars_PrimaryWins(t *testing.T) {

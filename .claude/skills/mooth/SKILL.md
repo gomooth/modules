@@ -1,6 +1,6 @@
 ---
 name: mooth
-description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd、具名版本化迁移（add-migration，序号自动续），--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）、模板发版前校验（release-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、加迁移、版本化迁移、具名迁移、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、发版、打 tag、发布模板、release、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错。
+description: 何时使用：要用 mooth 脚手架在本仓生成代码——新建领域模块（new-module）、给既有模块补面（add-face）、面内生成业务域 API（gen-api）、从 SQL 生成数据层五件套（gen-repo）、模块内追加消费者/生产者/定时任务/一次性命令（add-consumer/add-producer/add-job/add-cmd、具名版本化迁移（add-migration，序号自动续），--engine 非 redis 连带启用引擎接线）、模块退役删除（remove-module）、装配清单重生成（regen-manifest）、市场成品模块安装与升级（add-module/upgrade-module）、模板平台升级（upgrade-template）、模板发版前校验（release-template）；或要从零初始化一个基于本模板的新项目（init，仓外命令——在模板仓之外执行）。触发词：脚手架、代码生成、新模块、加面/补面、生成 API、生成 dao/model、加消费者、加生产者、加任务、加命令、加迁移、版本化迁移、具名迁移、删模块、删掉重来、模块退役、修清单、清单损坏、装模块、升级模块、升级模板、发版、打 tag、发布模板、release、市场模块、初始化项目、起新项目、从模板建项目、mooth、体检、doctor、版本漂移、mooth 报错、许可证、license-check、依赖授权。
 ---
 
 # mooth 脚手架使用
@@ -16,7 +16,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 - **`mooth init` 是唯一的仓外命令**：在模板仓之外执行（无前置对拍、无必填参——
   空目录形态即 `mooth init`，不须 `--no-interactive`）；目标目录须为空，编译自检
   已内置、无生成后收尾。
-- **上手与排障第一步 `mooth doctor`**（模板仓根执行，只读零写入；`--json` 输出
+- **上手与排障第一步 `mooth doctor`**（模板仓根执行，只读零写入；依赖许可证检查在列；`--json` 输出
   稳定 schema 供机器消费）：版本配套 / config 完整性 / 引擎接线 / 编译一次看清，
   fail 时退出码 1。
 - **版本配套权威源 = 仓根 `.mooth/layout`**（`TEMPLATE_LAYOUT_V6`）：mooth 每条
@@ -43,6 +43,7 @@ mooth 是本模板配套的代码生成 CLI（独立仓 gomooth/mooth，与模�
 | 删掉模块（试错重来/退役） | `mooth remove-module <m>`（先跑 `--dry-run` 看预演更稳） |
 | 清单损坏/漂移，修复 modules/modules.go | `mooth regen-manifest`（幂等，可安全重跑） |
 | 维护者在模板仓根发版 | `mooth release-template --version X.Y.Z`（先 `--dry-run` 九步全过再实发；Claude 只跑 `--dry-run`，push 由维护者执行；详见 docs/deployment.md「版本管理」） |
+| 依赖授权检查 / 体检许可证项 | `mooth license-check [--json]`（Go 模块根执行；扫构建图模块根 LICENSE，白名单内置默认集、追加/显式登记在 `.mooth/license-allowlist`；拒绝退出 1——详见 `mooth/docs/license-check.md`） |
 | 改既有业务逻辑 | **不用 mooth**——直接编辑模块代码 |
 
 ## 模块退役与清单修复
@@ -100,7 +101,7 @@ make test-short
 - archtest 含在测试套内，仍是两仓版本漂移红线——生成物过不了，先 `mooth doctor`
   对拍（漂移在命令第一秒已被硬报错，走到这里多为手工改动冲突）
 - ecode 号段报错 → 补 `modules/<m>/README.md` 的 `ecode: Nxxx` 声明，或显式 `--ecode-start` 空段
-- `--engine` 非 redis 的追加（连带启用引擎接线）后建议全量 `make test`（闸门态）：
+- `--engine` 非 redis 的追加（连带启用引擎接线）后建议全量 `make test-full`（闸门态）：
   默认形态锚测试（queuer `TestNonRedisEnginesNotWiredByDefault`、
   example `TestRedisConsumerOnly`）会红——预期信号，见 `references/module-additions.md`
 

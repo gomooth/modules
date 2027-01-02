@@ -43,8 +43,11 @@ func (m *module) Register() {
 	registry.RegisterRoutes(registry.PortAdmin, AdminAPIRegister)
 
 	// NOTE: 新面登记加在此处之前
+
 	// NOTE: 新任务登记加在此处之前
+
 	// NOTE: 新命令登记加在此处之前
+
 	// 消费者：领域审计事件落库（各模块 service 经 shared/audit.Emit 发出；登记
 	// 声明 redis 引擎，运行期由 [consumer].engine 过滤接线，业务处理在面 consumer/）
 	registry.RegisterConsumer(registry.Consumer{

@@ -6,6 +6,7 @@ package audit
 import (
 	"context"
 
+	"github.com/gomooth/framework/pager"
 	"github.com/gomooth/xerror"
 
 	"server-api/modules/audit/internal/dao"
@@ -14,13 +15,13 @@ import (
 	"server-api/shared/timerange"
 )
 
-// 分页缺省与上限：page_size 越界收敛；page 缺省（form 绑定零值 0）按 1、
-// 负值与越界报 10001（深翻页防护——offset=(page-1)×page_size，界限内
-// 10000×100<2^31 乘法自然安全，越界形态含溢出字面量均被界限拦截）。
+// 分页换算上限：page_size 收敛到 100；page 缺省（form 绑定零值 0）按 1、每页
+// 缺省 20 与收敛口径由 pager.ParsePage 统一承载，page 负值与越界报 10001
+// （深翻页防护——offset=(page-1)×limit，界限内 10000×100<2^31 乘法自然安全，
+// 越界形态含溢出字面量均被界限拦截）。
 const (
-	auditListDefaultPageSize = 20
-	auditListMaxPageSize     = 100
-	auditListMaxPage         = 10000
+	auditListMaxPageSize = 100
+	auditListMaxPage     = 10000
 )
 
 // Service 审计查询服务（薄封装 dao.List；连接名经 dao.DBName()）。
@@ -48,21 +49,12 @@ func (s *Service) List(ctx context.Context, in *ListRequest) (*ListResponse, err
 		return nil, err
 	}
 
-	page, pageSize := in.Page, in.PageSize
-	if page == 0 {
-		page = 1
-	}
-	if page < 0 || page > auditListMaxPage {
-		return nil, xerror.NewXCode(ecode.ErrorBadRequest)
-	}
-	if pageSize < 1 {
-		pageSize = auditListDefaultPageSize
-	}
-	if pageSize > auditListMaxPageSize {
-		pageSize = auditListMaxPageSize
+	offset, limit, err := pager.ParsePage(in.Page, in.PageSize, auditListMaxPage, auditListMaxPageSize)
+	if err != nil {
+		return nil, xerror.NewXCode(ecode.ErrorBadRequest) // 越界哨兵只映射语义码，分页库文案不透传
 	}
 
-	entries, total, err := dao.NewAuditLog().List(ctx, f, (page-1)*pageSize, pageSize)
+	entries, total, err := dao.NewAuditLog().List(ctx, f, offset, limit)
 	if err != nil {
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorHandleFailed)
 	}

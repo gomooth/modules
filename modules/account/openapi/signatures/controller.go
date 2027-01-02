@@ -7,8 +7,10 @@ import (
 	svc "server-api/modules/account/internal/service/openapi/signatures"
 )
 
+// Controller 开放面签名域控制器。
 type Controller struct{}
 
+// Sign 按请求头计算三方请求签名（联调核对签名用）。
 func (c *Controller) Sign(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 

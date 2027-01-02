@@ -47,3 +47,17 @@ func TestExampleJobTimeoutAnchorsDefault(t *testing.T) {
 	require.NotNil(t, cnf.Job.Timeout, "样例配置应显式写出 [job].timeout")
 	assert.Equal(t, config.DefaultJobTimeout, time.Duration(*cnf.Job.Timeout)*time.Second)
 }
+
+// TestExampleStdoutOnlyDefaultsFalse 样例配置 [app.log].stdout_only 出厂锚：
+// 解析后为 false（缺省落盘文件形态不变），漂移在此先红。
+func TestExampleStdoutOnlyDefaultsFalse(t *testing.T) {
+	root, err := testhelper.FindProjectRoot()
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(filepath.Join(root, "storage", "config", "config.example.toml"))
+	require.NoError(t, err)
+
+	cnf, _, err := config.ParseConfig(raw)
+	require.NoError(t, err)
+	assert.False(t, cnf.App.Log.StdoutOnly, "样例配置 stdout_only 应出厂为 false（缺省落盘形态不变）")
+}

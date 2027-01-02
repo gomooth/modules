@@ -20,16 +20,32 @@ import (
 type IFacade interface {
 	fwmod.IFacade // 家族封印基座
 
-	// —— 鉴权组合件工厂（跨模块受保护路由开箱即用）——
-	UserGuard() []gin.HandlerFunc                           // 用户端链：受保护标记+RESTFul+JWT(单端,DB10)+RoleUser+审计身份+HTTP缓存(按配置)
-	AdminGuard() []gin.HandlerFunc                          // 管理端链：受保护标记+RESTFul+JWT(多地,DB11)+角色段(默认 RoleSuper，可经 registry 注入反转)+审计身份+HTTP缓存(按配置)
-	OpenapiAuth() []gin.HandlerFunc                         // 开放面完整链：受保护标记+SignDebug+AppID+时间窗+状态+签名+HTTP缓存(按配置)
-	OpenapiAuthWithoutSign() []gin.HandlerFunc              // 开放面轻链：受保护标记+SignDebug+AppID+状态（凭证类端点）
-	ParseOpenAPP(ctx context.Context) (OpenAPPBrief, error) // 上下文解析三方应用（剥密钥）
+	// SECTION: 鉴权组合件工厂（跨模块受保护路由开箱即用）
+
+	// UserGuard 用户端链：受保护标记+RESTFul+JWT(单端,DB10)+RoleUser+审计身份+HTTP缓存(按配置)
+	UserGuard() []gin.HandlerFunc
+
+	// AdminGuard 管理端链：受保护标记+RESTFul+JWT(多地,DB11)+角色段(默认 RoleSuper，可经 registry 注入反转)+审计身份+HTTP缓存(按配置)
+	AdminGuard() []gin.HandlerFunc
+
+	// OpenapiAuth 开放面完整链：受保护标记+SignDebug+AppID+时间窗+状态+签名+HTTP缓存(按配置)
+	OpenapiAuth() []gin.HandlerFunc
+
+	// OpenapiAuthWithoutSign 开放面轻链：受保护标记+SignDebug+AppID+状态（凭证类端点）
+	OpenapiAuthWithoutSign() []gin.HandlerFunc
+
+	// ParseOpenAPP 上下文解析三方应用（剥密钥）
+	ParseOpenAPP(ctx context.Context) (OpenAPPBrief, error)
 
 	// NOTE: 新增跨模块只读出口加在此处之前
+
+	// UserBriefs 按 ID 批量取用户简要信息。
 	UserBriefs(ctx context.Context, ids ...int64) ([]UserBrief, error)
+
+	// HasAnyRole 判断用户是否持有任一角色（角色名为 "user"/"super"）
 	HasAnyRole(ctx context.Context, userID int64, roles ...string) (bool, error)
+
+	// RoleName 角色字符串（"user"/"super"）
 	RoleName(genre uint8) string
 }
 
@@ -41,10 +57,7 @@ type facade struct{ fwmod.Facade }
 
 // dbName 模块使用的数据库连接名（[modules.account].db_connect，默认 platform）。
 func dbName() string {
-	if m, ok := config.Current().Modules["account"]; ok && m.DBConnect != "" {
-		return m.DBConnect
-	}
-	return "platform"
+	return config.Current().ModuleDBConnect("account")
 }
 
 // 角色常量与解析：权威定义在 internal/attr/role.go，此处为跨模块只读出口。

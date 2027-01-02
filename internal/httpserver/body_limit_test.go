@@ -41,7 +41,7 @@ func bodyLimitEngine(handler gin.HandlerFunc) *gin.Engine {
 	return r
 }
 
-// 已知长度超限：三种内容类型一律 413，处理器不被调用。
+// TestBodyLimitRejectsKnownLengthOverLimit 已知长度超限：三种内容类型一律 413，处理器不被调用。
 func TestBodyLimitRejectsKnownLengthOverLimit(t *testing.T) {
 	setBodyLimit(t, 16)
 	called := false
@@ -58,7 +58,7 @@ func TestBodyLimitRejectsKnownLengthOverLimit(t *testing.T) {
 	assert.False(t, called, "超限请求不得到达处理器")
 }
 
-// 未知长度（chunked）：读到上限即 413。
+// TestBodyLimitUnknownLengthOverLimit 未知长度（chunked）：读到上限即 413。
 func TestBodyLimitUnknownLengthOverLimit(t *testing.T) {
 	setBodyLimit(t, 16)
 	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -70,7 +70,7 @@ func TestBodyLimitUnknownLengthOverLimit(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
 }
 
-// 恰好等于上限：放行，处理器读到完整请求体。
+// TestBodyLimitAllowsExactLimit 恰好等于上限：放行，处理器读到完整请求体。
 func TestBodyLimitAllowsExactLimit(t *testing.T) {
 	setBodyLimit(t, 16)
 	var got int
@@ -92,8 +92,8 @@ func TestBodyLimitAllowsExactLimit(t *testing.T) {
 	assert.Equal(t, int64(len(payload)), gotLength, "处理器看到的 ContentLength 应为实际长度")
 }
 
-// 长度未知（chunked）且未超限：放行，处理器读到完整请求体，ContentLength
-// 置为实际长度。
+// TestBodyLimitUnknownLengthWithinLimit 长度未知（chunked）且未超限：放行，
+// 处理器读到完整请求体，ContentLength 置为实际长度。
 func TestBodyLimitUnknownLengthWithinLimit(t *testing.T) {
 	setBodyLimit(t, 16)
 	var got int
@@ -115,8 +115,9 @@ func TestBodyLimitUnknownLengthWithinLimit(t *testing.T) {
 	assert.Equal(t, int64(16), gotLength, "ContentLength 应置为实际长度")
 }
 
-// 无请求体的请求直接放行、不读取。真实服务端请求的 Body 恒非 nil（无体即
-// http.NoBody）；程序内直接构造的请求 Body 可能为 nil——读取会 panic。
+// TestBodyLimitSkipsBodylessRequests 无请求体的请求直接放行、不读取。
+// 真实服务端请求的 Body 恒非 nil（无体即 http.NoBody）；程序内直接构造的
+// 请求 Body 可能为 nil——读取会 panic。
 func TestBodyLimitSkipsBodylessRequests(t *testing.T) {
 	setBodyLimit(t, 1)
 	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -135,7 +136,7 @@ func TestBodyLimitSkipsBodylessRequests(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code, "Body 为 nil 的请求同样放行")
 }
 
-// 未配置（0）时回落缺省上限：10MiB 的体放行，多 1 字节 413。
+// TestBodyLimitFallsBackToDefaultWhenUnset 未配置（0）时回落缺省上限：10MiB 的体放行，多 1 字节 413。
 func TestBodyLimitFallsBackToDefaultWhenUnset(t *testing.T) {
 	setBodyLimit(t, 0)
 	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -149,7 +150,7 @@ func TestBodyLimitFallsBackToDefaultWhenUnset(t *testing.T) {
 	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "超出缺省上限 1 字节应 413")
 }
 
-// 读取中途出错（如连接中断）：400，处理器不被调用。
+// TestBodyLimitRejectsReadError 读取中途出错（如连接中断）：400，处理器不被调用。
 func TestBodyLimitRejectsReadError(t *testing.T) {
 	setBodyLimit(t, 16)
 	called := false
@@ -162,7 +163,7 @@ func TestBodyLimitRejectsReadError(t *testing.T) {
 	assert.False(t, called, "读取出错的请求不得到达处理器")
 }
 
-// 拒绝应答只带状态码、不带响应体（协议级应答，与 CORS 预检同级）。
+// TestBodyLimitRejectsWithBareStatus 拒绝应答只带状态码、不带响应体（协议级应答，与 CORS 预检同级）。
 func TestBodyLimitRejectsWithBareStatus(t *testing.T) {
 	setBodyLimit(t, 16)
 	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -174,8 +175,9 @@ func TestBodyLimitRejectsWithBareStatus(t *testing.T) {
 	assert.Empty(t, w.Body.String(), "413 应答不带响应体")
 }
 
-// 上限每次请求读取：热重载是整份配置原子替换（config.Swap 换指针），挂载后
-// 的引擎不缓存旧值——换上新配置后，下一个请求即按新上限判定。
+// TestBodyLimitReadsLimitPerRequest 上限每次请求读取：热重载是整份配置原子
+// 替换（config.Swap 换指针），挂载后的引擎不缓存旧值——换上新配置后，
+// 下一个请求即按新上限判定。
 func TestBodyLimitReadsLimitPerRequest(t *testing.T) {
 	setBodyLimit(t, 16)
 	r := bodyLimitEngine(func(c *gin.Context) { c.Status(http.StatusOK) })
@@ -216,8 +218,8 @@ func (b *countingBody) Read(p []byte) (int, error) {
 
 func (b *countingBody) Close() error { return nil }
 
-// 仅错误访问日志模式下，被上限件拒绝的 413（已知长度与未知长度）和读取出错的 400
-// 同样落访问日志，且包含拒绝原因。
+// TestBodyLimitRejectionLoggedByAccessLog 仅错误访问日志模式下，被上限件
+// 拒绝的 413（已知长度与未知长度）和读取出错的 400 同样落访问日志，且包含拒绝原因。
 func TestBodyLimitRejectionLoggedByAccessLog(t *testing.T) {
 	setBodyLimit(t, 16)
 
@@ -256,8 +258,9 @@ func TestBodyLimitRejectionLoggedByAccessLog(t *testing.T) {
 	assert.Contains(t, logs, "read request body failed", "访问日志应含读取出错的拒绝原因")
 }
 
-// 被上限件拒绝后清空请求体引用，访问日志在链解时读取请求体不会把超限体读回内存：
-// 已知长度超限底层零读取，长度未知超限只读上限加 1 字节。
+// TestBodyLimitRejectionBodyNotReread 被上限件拒绝后清空请求体引用，访问
+// 日志在链解时读取请求体不会把超限体读回内存：已知长度超限底层零读取，
+// 长度未知超限只读上限加 1 字节。
 func TestBodyLimitRejectionBodyNotReread(t *testing.T) {
 	setBodyLimit(t, 16)
 
@@ -296,7 +299,7 @@ func TestBodyLimitRejectionBodyNotReread(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(buf.String(), "[STATUS] 413"), "两条超限均应落访问日志")
 }
 
-// 拒绝时把原因记入 gin 错误链，且保持只带状态码、空响应体。
+// TestBodyLimitRejectionCarriesReason 拒绝时把原因记入 gin 错误链，且保持只带状态码、空响应体。
 func TestBodyLimitRejectionCarriesReason(t *testing.T) {
 	setBodyLimit(t, 16)
 

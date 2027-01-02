@@ -129,22 +129,27 @@ func (m *module) Register() {
 		return core.ResolvePermissionMenus(ctx)
 	})
 
-	// 权限点同步命令：-mode=cmd -cmd.name=rbac:sync-permissions（扫管理端
-	// 全路由增量入库；装后第一步）
+	// 存量库菜单补种命令：-mode=cmd -cmd.name=rbac:backfill-menus（菜单基线
+	// 一次性建线，存量库后续版本新增页面的菜单行不会自动长出——按种子菜单树
+	// 逐节点补种缺失行并补齐预置角色的菜单绑定；只加不删，管理员删除的菜单与
+	// 解绑的绑定不被回填；内嵌与 rbac:sync-permissions 同源的增量同步，装后
+	// 第三步，可重复执行；种子互斥锁被他持本轮跳过——与默认数据种子同款）
 	registry.RegisterCommand(registry.Command{
-		Name: "rbac:sync-permissions",
+		Name: "rbac:backfill-menus",
 		Run: func(ctx context.Context, args map[string]string) error {
-			stats, err := core.SyncPermissions(ctx, core.MountAdminRoutes)
+			res, err := BackfillMenus(ctx)
 			if err != nil {
 				if errors.Is(err, core.ErrSyncOccupied) {
 					return xerror.NewXCode(ecode.SyncOccupied)
 				}
 				return err
 			}
-			slog.InfoContext(ctx, "rbac: permissions synced",
-				"created", stats.Created, "updated", stats.Updated, "exists", stats.Exists,
-				"merged", stats.Merged, "moved_bindings", stats.MovedBindings,
-				"retired", stats.Retired, "retired_bindings", stats.RetiredBindings)
+			if len(res.CreatedMenus) > 0 {
+				slog.InfoContext(ctx, "rbac: menus backfilled", "created", strings.Join(res.CreatedMenus, ","))
+			}
+			for _, role := range sortedGrantRoles(res.GrantedMenus) {
+				slog.InfoContext(ctx, "rbac: preset menu bindings granted", "role", role, "added", res.GrantedMenus[role])
+			}
 			return nil
 		},
 	})
@@ -170,27 +175,22 @@ func (m *module) Register() {
 		},
 	})
 
-	// 存量库菜单补种命令：-mode=cmd -cmd.name=rbac:backfill-menus（菜单基线
-	// 一次性建线，存量库后续版本新增页面的菜单行不会自动长出——按种子菜单树
-	// 逐节点补种缺失行并补齐预置角色的菜单绑定；只加不删，管理员删除的菜单与
-	// 解绑的绑定不被回填；内嵌与 rbac:sync-permissions 同源的增量同步，装后
-	// 第三步，可重复执行；种子互斥锁被他持本轮跳过——与默认数据种子同款）
+	// 权限点同步命令：-mode=cmd -cmd.name=rbac:sync-permissions（扫管理端
+	// 全路由增量入库；装后第一步）
 	registry.RegisterCommand(registry.Command{
-		Name: "rbac:backfill-menus",
+		Name: "rbac:sync-permissions",
 		Run: func(ctx context.Context, args map[string]string) error {
-			res, err := BackfillMenus(ctx)
+			stats, err := core.SyncPermissions(ctx, core.MountAdminRoutes)
 			if err != nil {
 				if errors.Is(err, core.ErrSyncOccupied) {
 					return xerror.NewXCode(ecode.SyncOccupied)
 				}
 				return err
 			}
-			if len(res.CreatedMenus) > 0 {
-				slog.InfoContext(ctx, "rbac: menus backfilled", "created", strings.Join(res.CreatedMenus, ","))
-			}
-			for _, role := range sortedGrantRoles(res.GrantedMenus) {
-				slog.InfoContext(ctx, "rbac: preset menu bindings granted", "role", role, "added", res.GrantedMenus[role])
-			}
+			slog.InfoContext(ctx, "rbac: permissions synced",
+				"created", stats.Created, "updated", stats.Updated, "exists", stats.Exists,
+				"merged", stats.Merged, "moved_bindings", stats.MovedBindings,
+				"retired", stats.Retired, "retired_bindings", stats.RetiredBindings)
 			return nil
 		},
 	})

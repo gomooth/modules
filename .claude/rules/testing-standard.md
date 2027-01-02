@@ -104,26 +104,29 @@ if testhelper.IsCI() {
 
 ## 运行测试
 
-测试入口统一走 make 三档（内部经 `testhelper/testrun` 资源协调器启动，CI 态自动只透传）：
+测试入口统一走 make 四档（内部经 `testhelper/testrun` 资源协调器启动，CI 态自动只透传）：
 
 ```bash
-make gate          # 统一门（CI gate 同款）：fmt-check → lint → 单测档闸门态 -count=1
-make test          # 闸门态：-count=1 禁缓存——提交前 / 发版前共用
-make test-dev      # 开发态：迭代用，未改包回放 (cached)
+make test          # 缺省增量（迭代用）：未改包回放 (cached)，真正重跑的只有改动按依赖闭包波及到的包
+make test-full     # 全量闸门态：-count=1 禁缓存——提交前、收口、终审、CI test job
 make test-short    # 轻档全量：-short 跳过重档（分档判据见「测试分档」节）
+make gate          # 统一门（CI gate 同款）：fmt-check → lint-full → license-check → 单测档闸门态 -count=1
 ```
 
-- 收尾验证口径：mooth 命令收尾与技能文档的验证类建议走轻档 `make test-short`，出红收尾走闸门态 `make test`（提交前收口仍走闸门态，见下条）
-- CI 只跑轻档（`-short`，经 `make gate`）；重档由本地 `make test` 覆盖，CI 不依赖任何 service
-- 代理口径：**迭代用开发态且优先只跑受影响包**（`go test ./<pkg>/...` 可直跑），
-  **收口一律 `make test`**——禁缓存防守护测试回放旧结果
+- 收尾验证口径：mooth 命令收尾与技能文档的验证类建议走轻档 `make test-short`，出红收尾走闸门态 `make test-full`（提交前收口仍走闸门态，见下条）
+- CI 只跑轻档（`-short`，经 `make gate`）；重档由本地 `make test-full` 覆盖，CI 不依赖任何 service
+- 代理口径：**迭代用缺省增量 `make test` 且优先只跑受影响包**（`go test ./<pkg>/...` 可直跑），
+  **收口一律 `make test-full`**——禁缓存防守护测试回放旧结果
 - 调试配方：定位单用例直跑 `go test -run 'TestXxx' -v ./<pkg>/`，
   影响面更大时受影响包 `go test ./<pkg>/...`
 - `(cached)` 是正常缓存命中而非「没跑」，改动会自然使缓存失效
 - 勿把 `-count=1` 写进 `GOFLAGS`：写进 GOFLAGS 即全局永久生效、无分档余地（命令行旗标虽可逐次覆盖，未显式传旗标的开发态入口缓存即被永久禁用）
 - pre-commit 测试步保留 `-count=1`：读 git 索引的守护测试（如 `TestOnlyExampleConfigTracked`）
   索引状态不在测试缓存键内，放行缓存即闸门回放旧结果、守卫失明
-- 测试二进制缓存：make 三档经协调器给 `go test` 注入 `-o .dist/testbin/`——未改动的包跳过链接，
-  macOS 首执行评估也不再重付；`-ldflags "-s -w"` 同时注入。调试单个用例直跑 `go test`（规则既有），
-  或 `TESTRUN_STRIP=0`（带 DWARF 的链接更慢）。`TESTRUN_TESTBIN_DIR` 改目录、`TESTRUN_TESTBIN_DAYS` 调超龄清理；
-  两路同时跑时后到者裸跑（摘要 `testbin=busy`）；裸 `go test ./...` 不经协调器、不享受缓存
+- 测试二进制缓存：make 四档与 pre-commit 经协调器给 `go test` 注入 `-o` 与 `-trimpath`，产物落用户缓存目录
+  `go-testbin/<模块键>/`（macOS `~/Library/Caches`、Linux `~/.cache`）——同一仓的多棵 worktree 共享一套、未改动的包跳过链接；
+  两棵树并发时后到者落本树私有子目录（摘要 `testbin=shared|private`），私有目录也忙则裸跑（`testbin=off`）。
+  `-ldflags "-s -w"` 同时注入。调试单个用例直跑 `go test`（规则既有），或 `TESTRUN_STRIP=0`（带 DWARF 的链接更慢）。
+  `TESTRUN_TESTBIN_DIR` 指定固定目录（回到单目录语义）、`TESTRUN_TESTBIN_DAYS` 调超龄清理（缺省 5 天）、
+  `TESTRUN_GOCACHE_MAX_GB` 设 GOCACHE 体积预算（缺省 16，超预算按最久未用修剪）；`make clean`（内含 `testrun --clean`）
+  清本模块全部测试产物，机器上还有 go 进程时跳过编译残留清理并提示；裸 `go test ./...` 不经协调器、不享受缓存

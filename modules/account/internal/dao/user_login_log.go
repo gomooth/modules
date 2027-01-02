@@ -29,21 +29,27 @@ type userLoginLog struct {
 	searcher dbrepo.ISearcher[model.UserLoginLog, filter.UserLoginLog]
 }
 
+// NewUserLoginLog 构造登录日志 DAO（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewUserLoginLog() IUserLoginLog {
-	result := &userLoginLog{}
-
-	db, _ := global.Database().Get(DBName())
-	dao, _ := dbrepo.NewDAO[model.UserLoginLog](db)
-	searcher, _ := dbrepo.NewSearcher[model.UserLoginLog, filter.UserLoginLog](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &userLoginLog{}
+	}
+	result := &userLoginLog{db: db}
+	dao, err := dbrepo.NewDAO[model.UserLoginLog](db)
+	if err != nil {
+		return &userLoginLog{}
+	}
+	searcher, err := dbrepo.NewSearcher[model.UserLoginLog, filter.UserLoginLog](db,
 		dbrepo.WithFilterTransfer[model.UserLoginLog, filter.UserLoginLog](result.buildFilter),
 		dbrepo.WithSortMapping[model.UserLoginLog, filter.UserLoginLog](result.getSortMapping()),
 	)
-
-	return &userLoginLog{
-		db:       db,
-		dao:      dao,
-		searcher: searcher,
+	if err != nil {
+		return &userLoginLog{}
 	}
+	result.dao = dao
+	result.searcher = searcher
+	return result
 }
 
 func (u *userLoginLog) buildFilter(filter *filter.UserLoginLog, db *gorm.DB) *gorm.DB {
@@ -73,18 +79,30 @@ func (u *userLoginLog) getSortMapping() *dbquery.SortMapping {
 }
 
 func (u *userLoginLog) Create(ctx context.Context, record *model.UserLoginLog) error {
+	if u.dao == nil {
+		return xerror.New("account dao.userLoginLog: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Create(ctx, record)
 }
 
 func (u *userLoginLog) Save(ctx context.Context, record *model.UserLoginLog) error {
+	if u.dao == nil {
+		return xerror.New("account dao.userLoginLog: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Save(ctx, record)
 }
 
 func (u *userLoginLog) First(ctx context.Context, id uint) (*model.UserLoginLog, error) {
+	if u.dao == nil {
+		return nil, xerror.New("account dao.userLoginLog: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.First(ctx, id)
 }
 
 func (u *userLoginLog) FirstByUser(ctx context.Context, userID uint) (*model.UserLoginLog, error) {
+	if u.db == nil {
+		return nil, xerror.New("account dao.userLoginLog: database connection " + DBName() + " unavailable")
+	}
 	if userID == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -100,5 +118,8 @@ func (u *userLoginLog) FirstByUser(ctx context.Context, userID uint) (*model.Use
 }
 
 func (u *userLoginLog) Paginate(ctx context.Context, option dbquery.IQuery[filter.UserLoginLog]) ([]*model.UserLoginLog, uint, error) {
+	if u.searcher == nil {
+		return nil, 0, xerror.New("account dao.userLoginLog: database connection " + DBName() + " unavailable")
+	}
 	return u.searcher.Paginate(ctx, option)
 }

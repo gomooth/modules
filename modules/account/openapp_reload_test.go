@@ -57,7 +57,7 @@ func TestOpenAPPReloadCommandClearsCache(t *testing.T) {
 
 	// 缓存 TTL 语义（风险位断言）：首读回源后键带 1h TTL（键名含命名空间
 	// 与 byAppID 维度）
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisCache)
 	require.NoError(t, err)
 	ttl, err := client.TTL(ctx, "openApp:remember:byAppID:"+appID).Result()
 	require.NoError(t, err)

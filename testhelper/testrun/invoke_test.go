@@ -97,17 +97,18 @@ func shRoutes(slots int, labels ...string) []route {
 func TestBuildRouteArgv(t *testing.T) {
 	args, ok := splitTestArgs([]string{"-short", "./...", "-count=1", "--", "-test.v"})
 	require.True(t, ok)
-	got := buildRouteArgv(route{pkgs: []string{"server-api/a", "server-api/b"}, slots: 2}, "-s -w", "/r/.dist/testbin", args)
-	assert.Equal(t, []string{"go", "test", "-p", "2", "-ldflags", "-s -w", "-o", "/r/.dist/testbin/r0/",
+	got := buildRouteArgv(route{pkgs: []string{"server-api/a", "server-api/b"}, slots: 2}, "-s -w", "/r/.dist/testbin", true, args)
+	assert.Equal(t, []string{"go", "test", "-p", "2", "-ldflags", "-s -w", "-trimpath", "-o", "/r/.dist/testbin/r0/",
 		"server-api/a", "server-api/b", "-short", "-count=1", "--", "-test.v"}, got)
 
-	got = buildRouteArgv(route{pkgs: []string{"server-api/a"}, slots: 1}, "", "/r/.dist/testbin", args)
+	got = buildRouteArgv(route{pkgs: []string{"server-api/a"}, slots: 1}, "", "/r/.dist/testbin", false, args)
 	assert.NotContains(t, got, "-ldflags", "ldflags 为空省略整对")
+	assert.NotContains(t, got, "-trimpath", "trimInject 为假不注入")
 	assert.Equal(t, []string{"go", "test", "-p", "1", "-o", "/r/.dist/testbin/r0/",
 		"server-api/a", "-short", "-count=1", "--", "-test.v"}, got)
 
 	// 路序号进产物子目录：第 1 路写 r1/
-	got = buildRouteArgv(route{pkgs: []string{"server-api/a"}, slots: 1, index: 1}, "", "/r/.dist/testbin", args)
+	got = buildRouteArgv(route{pkgs: []string{"server-api/a"}, slots: 1, index: 1}, "", "/r/.dist/testbin", false, args)
 	assert.Equal(t, "/r/.dist/testbin/r1/", got[5], "-o 目录按路序号分子目录")
 }
 
@@ -135,7 +136,7 @@ func TestBuildRouteArgvSameKeyRoutesApart(t *testing.T) {
 	outs := map[string]bool{}
 	for i, r := range routes {
 		r.index = i
-		argv := buildRouteArgv(r, "-s -w", "/r/.dist/testbin", args)
+		argv := buildRouteArgv(r, "-s -w", "/r/.dist/testbin", true, args)
 		o := argv[indexOf(argv, "-o")+1]
 		assert.True(t, strings.HasPrefix(o, "/r/.dist/testbin/r"), "-o 应落在路子目录: %s", o)
 		outs[o] = true
@@ -341,47 +342,56 @@ func TestRunRoutesEdge(t *testing.T) {
 
 func TestPlanTestRun(t *testing.T) {
 	// go test 的用例进程 cwd 是包目录自身，相对模式用 "."；生产行为不变（coordinate 从仓根调用）
-	plan, ok := planTestRun([]string{"go", "test", "-short", ".", "-count=1"}, 4, envOf(nil))
+	plan, ok := planTestRun([]string{"go", "test", "-short", ".", "-count=1"}, 4, envOf(nil), trimAbsent)
 	require.True(t, ok)
 	require.Len(t, plan.routes, 1)
 	assert.True(t, strings.HasSuffix(plan.routes[0].pkgs[0], "testhelper/testrun"), plan.routes[0].pkgs[0])
 	assert.Equal(t, 4, plan.routes[0].slots)
 	assert.Equal(t, "-s -w", plan.ldflags)
 	assert.Equal(t, []string{"-short", "-count=1"}, plan.args.flags)
+	assert.True(t, plan.trimInject, "argv 与 GOFLAGS 均未给 -trimpath 时注入")
+
+	// 显式态不重复注入；显式关闭仍注入 -o（落私有目录，见落位任务）
+	plan, ok = planTestRun([]string{"go", "test", "."}, 4, envOf(nil), trimOn)
+	require.True(t, ok)
+	assert.False(t, plan.trimInject, "已显式生效不重复注入")
+	plan, ok = planTestRun([]string{"go", "test", "."}, 4, envOf(nil), trimOff)
+	require.True(t, ok)
+	assert.False(t, plan.trimInject, "显式关闭不注入")
 
 	// 文件列表形态不注入
-	_, ok = planTestRun([]string{"go", "test", "x_test.go"}, 4, envOf(nil))
+	_, ok = planTestRun([]string{"go", "test", "x_test.go"}, 4, envOf(nil), trimAbsent)
 	assert.False(t, ok)
 
 	// 显式给了 -p：槽位池不接管，回落裸跑（否则路命令重复 -p，总并发失守）
-	_, ok = planTestRun([]string{"go", "test", "-p", "2", "."}, 4, envOf(nil))
+	_, ok = planTestRun([]string{"go", "test", "-p", "2", "."}, 4, envOf(nil), trimAbsent)
 	assert.False(t, ok)
-	_, ok = planTestRun([]string{"go", "test", "-p=2", "."}, 4, envOf(nil))
+	_, ok = planTestRun([]string{"go", "test", "-p=2", "."}, 4, envOf(nil), trimAbsent)
 	assert.False(t, ok)
 
 	// 包模式匹配不到：go list 失败即不注入
-	_, ok = planTestRun([]string{"go", "test", "./no-such-dir/..."}, 4, envOf(nil))
+	_, ok = planTestRun([]string{"go", "test", "./no-such-dir/..."}, 4, envOf(nil), trimAbsent)
 	assert.False(t, ok)
 
 	// 命令行已有 -ldflags：路命令不再注入
-	plan, ok = planTestRun([]string{"go", "test", "-ldflags=-s", "."}, 4, envOf(nil))
+	plan, ok = planTestRun([]string{"go", "test", "-ldflags=-s", "."}, 4, envOf(nil), trimAbsent)
 	require.True(t, ok)
 	assert.Equal(t, "", plan.ldflags)
 }
 
 func TestFormatSummaryTestbin(t *testing.T) {
-	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=on parts=5",
-		formatSummary(1, 8, 0, fsSpace{}, false, 0, "on", 5))
-	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=busy",
-		formatSummary(1, 8, 0, fsSpace{}, false, 0, "busy", 0), "非 on 不带 parts")
+	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=shared parts=5",
+		formatSummary(1, 8, 0, fsSpace{}, false, 0, "shared", 5))
+	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=private parts=2",
+		formatSummary(1, 8, 0, fsSpace{}, false, 0, "private", 2), "private 注入态同样带 parts")
 	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=off",
 		formatSummary(1, 8, 0, fsSpace{}, false, 0, "off", 3), "off 即使给了 parts 也不带")
-	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=on",
-		formatSummary(1, 8, 0, fsSpace{}, false, 0, "on", 0), "体检模式只预判 on、无路数")
+	assert.Equal(t, "testrun: slots=1 -p=8 mem=? gocache_free=? residue=0 testbin=shared",
+		formatSummary(1, 8, 0, fsSpace{}, false, 0, "shared", 0), "体检模式只预判、无路数")
 }
 
 func TestCoordinateInjectedGoTest(t *testing.T) {
-	// 接线级验证：go test 经 coordinate 走注入路——摘要标 on、产物落在缓存目录、退出码透传、
+	// 接线级验证：go test 经 coordinate 走注入路——摘要标 shared、产物落在缓存目录、退出码透传、
 	// 锁释放。副作用全部圈进临时目录：槽位目录与缓存目录指向 TempDir，残留清理与磁盘回收关闭；
 	// 内层 go test 以 -run 只跑一个既有用例，防递归。
 	bin := t.TempDir()
@@ -389,18 +399,19 @@ func TestCoordinateInjectedGoTest(t *testing.T) {
 	t.Setenv("TESTRUN_SLOTS_DIR", t.TempDir())
 	t.Setenv("TESTRUN_RESIDUE_HOURS", "0")
 	t.Setenv("TESTRUN_MIN_FREE", "0")
+	t.Setenv("TESTRUN_GOCACHE_MAX_GB", "0") // 预算修剪关闭：接线级用例不得碰开发者真实 GOCACHE
 
 	var code int
 	stdout, stderr := captureStdio(t, func() {
 		code = coordinate([]string{"go", "test", "-short", "-run", "TestShouldSkip", "-count=1", "."}, false)
 	})
 	require.Equal(t, 0, code)
-	assert.Contains(t, stderr, "testbin=on parts=1")
+	assert.Contains(t, stderr, "testbin=shared parts=1")
 	assert.Contains(t, stdout, "ok  \tserver-api/testhelper/testrun")
 	assert.FileExists(t, filepath.Join(bin, "r0", "testrun.test"), "注入 -o 后产物应落在该路子目录")
 	assert.NoFileExists(t, filepath.Join(bin, ".lock"), "退出时应释放缓存锁")
 
-	// 坏包夹在中间：坏包所在路出 [build failed]、其余路 ok，退出码 1，摘要仍为 on
+	// 坏包夹在中间：坏包所在路出 [build failed]、其余路 ok，退出码 1，摘要仍为 shared
 	broken := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(broken, "go.mod"),
 		[]byte("module example.com/broken\n\ngo 1.24\n"), 0o600))
@@ -411,7 +422,7 @@ func TestCoordinateInjectedGoTest(t *testing.T) {
 		code = coordinate([]string{"go", "test", "-short", "-count=1", "."}, false)
 	})
 	assert.Equal(t, 1, code)
-	assert.Contains(t, stderr, "testbin=on parts=1")
+	assert.Contains(t, stderr, "testbin=shared parts=1")
 	assert.Contains(t, stdout, "[build failed]")
 	assert.NoFileExists(t, filepath.Join(bin, ".lock"))
 }
@@ -448,6 +459,7 @@ func TestCoordinateSameNamePackagesLandApart(t *testing.T) {
 	t.Setenv("TESTRUN_SLOTS_DIR", t.TempDir())
 	t.Setenv("TESTRUN_RESIDUE_HOURS", "0")
 	t.Setenv("TESTRUN_MIN_FREE", "0")
+	t.Setenv("TESTRUN_GOCACHE_MAX_GB", "0") // 预算修剪关闭：接线级用例不得碰开发者真实 GOCACHE
 	t.Chdir(root)
 
 	var code int
@@ -455,7 +467,7 @@ func TestCoordinateSameNamePackagesLandApart(t *testing.T) {
 		code = coordinate([]string{"go", "test", "-count=1", "./..."}, false)
 	})
 	require.Equal(t, 0, code, stdout+stderr)
-	assert.Contains(t, stderr, "testbin=on parts=2")
+	assert.Contains(t, stderr, "testbin=shared parts=2")
 	assert.Equal(t, 2, strings.Count(stdout, "ok  \texample.com/dup/"), stdout)
 
 	a, err := os.ReadFile(filepath.Join(bin, "r0", "svc.test"))
@@ -469,7 +481,7 @@ func TestCoordinateSameNamePackagesLandApart(t *testing.T) {
 
 func TestCoordinateReleasesLockWhenInjectionFails(t *testing.T) {
 	// 注入回落裸跑时须立即交还缓存锁，而不是持锁跑完裸跑——否则并发的第二路会把整个裸跑期间
-	// 误判成 busy。夹具让缓存子目录建不出来（r0 位置放一个普通文件）：装配走到 mkdirRouteDirs
+	// 误判成锁忙。夹具让缓存子目录建不出来（r0 位置放一个普通文件）：装配走到 mkdirRouteDirs
 	// 失败而回落，裸跑是本模块真实用例（跑满 1.5 s、跑完落 done 标记）。另一协程在本路持锁之后
 	// 起轮询 acquire，直到本路返回；只把「done 标记尚未出现时拿到锁」算作拿到——排除本路返回后
 	// 锁被 defer 释放、第二路才拿到的假阳性。splitTestArgs / listPackages 失败走同一条收尾。
@@ -485,6 +497,7 @@ func TestCoordinateReleasesLockWhenInjectionFails(t *testing.T) {
 	t.Setenv("TESTRUN_SLOTS_DIR", t.TempDir())
 	t.Setenv("TESTRUN_RESIDUE_HOURS", "0")
 	t.Setenv("TESTRUN_MIN_FREE", "0")
+	t.Setenv("TESTRUN_GOCACHE_MAX_GB", "0") // 预算修剪关闭：接线级用例不得碰开发者真实 GOCACHE
 	t.Chdir(root)
 	lock := filepath.Join(bin, ".lock")
 	done := filepath.Join(root, "done")
@@ -536,4 +549,82 @@ func TestCoordinateReleasesLockWhenInjectionFails(t *testing.T) {
 	assert.Contains(t, stderr, "testbin=off", "回落如实报 off")
 	assert.True(t, <-acquiredDuringRun, "裸跑仍在进行时第二路应能拿到缓存锁（本路回落即交还），而非 busy")
 	assert.NoFileExists(t, lock)
+}
+
+func TestCoordinateSharedBusyFallsToPrivate(t *testing.T) {
+	// 共享锁被他路持有（夹具：预先写本进程 pid 的活锁）→ 落本树私有子目录、仍注入 -o、写 .worktree 标记；
+	// HOME 指向临时目录把 os.UserCacheDir 圈进夹具。显式目录不设，走缺省落位。
+	home := t.TempDir()
+	// 改 HOME 会让 go env GOCACHE 指到空目录、内层 go test 冷编译：先钉住真实 GOCACHE
+	if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+		t.Setenv("GOCACHE", strings.TrimSpace(string(out)))
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TESTRUN_SLOTS_DIR", t.TempDir())
+	t.Setenv("TESTRUN_RESIDUE_HOURS", "0")
+	t.Setenv("TESTRUN_MIN_FREE", "0")
+	t.Setenv("TESTRUN_GOCACHE_MAX_GB", "0") // 预算修剪关闭：接线级用例不得碰开发者真实 GOCACHE
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"),
+		[]byte("module example.com/pv\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "x_test.go"),
+		[]byte("package pv\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n"), 0o600))
+	base, _, ok := testbinBase(envOf(nil), os.UserCacheDir, root, gitCommonDir)
+	require.True(t, ok)
+	require.NoError(t, os.MkdirAll(base, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(base, ".lock"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600))
+	t.Chdir(root)
+
+	var code int
+	_, stderr := captureStdio(t, func() {
+		code = coordinate([]string{"go", "test", "-count=1", "."}, false)
+	})
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stderr, "testbin=private parts=1")
+	priv := filepath.Join(base, worktreeKey(root))
+	assert.FileExists(t, filepath.Join(priv, "r0", "pv.test"), "产物应落私有子目录")
+	assert.FileExists(t, filepath.Join(priv, ".worktree"), "私有目录应写 worktree 标记")
+	assert.NoFileExists(t, filepath.Join(priv, ".lock"), "退出时释放私有锁")
+	assert.FileExists(t, filepath.Join(base, ".lock"), "共享锁是别人的，不碰")
+}
+
+func TestCoordinateSharedDiscardsOwnPrivate(t *testing.T) {
+	// 本树先落私有（当时共享锁忙）、后拿到共享锁：冗余的私有副本立即回收。
+	// 夹具的私有目录带一个空路目录——模块整理会先删它、刷新目录 mtime，回收判定必须赶在整理之前，
+	// 否则新鲜度检查会把刚被整理过的目录当成「取锁窗口内」永远跳过
+	home := t.TempDir()
+	if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+		t.Setenv("GOCACHE", strings.TrimSpace(string(out)))
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("TESTRUN_SLOTS_DIR", t.TempDir())
+	t.Setenv("TESTRUN_RESIDUE_HOURS", "0")
+	t.Setenv("TESTRUN_MIN_FREE", "0")
+	t.Setenv("TESTRUN_GOCACHE_MAX_GB", "0")
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"),
+		[]byte("module example.com/pd\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "x_test.go"),
+		[]byte("package pd\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n"), 0o600))
+	base, _, ok := testbinBase(envOf(nil), os.UserCacheDir, root, gitCommonDir)
+	require.True(t, ok)
+	priv := filepath.Join(base, worktreeKey(root))
+	require.NoError(t, os.MkdirAll(filepath.Join(priv, "r0"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(priv, "r1"), 0o700)) // 空路目录：整理会删它
+	require.NoError(t, os.WriteFile(filepath.Join(priv, "r0", "pd.test"), []byte("x"), 0o600))
+	require.NoError(t, writeWorktreeMarker(priv, root))
+	old := time.Now().Add(-3 * time.Hour)
+	require.NoError(t, os.Chtimes(priv, old, old))
+	t.Chdir(root)
+
+	var code int
+	_, stderr := captureStdio(t, func() {
+		code = coordinate([]string{"go", "test", "-count=1", "."}, false)
+	})
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stderr, "testbin=shared parts=1")
+	assert.NoDirExists(t, priv, "拿到共享锁后冗余的私有副本应被回收")
+	assert.FileExists(t, filepath.Join(base, ".module"), "共享锁下写模块身份标记")
 }

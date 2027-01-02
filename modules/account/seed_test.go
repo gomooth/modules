@@ -83,7 +83,7 @@ func replaceSuperRoleRowWithFixedID(t *testing.T) {
 	require.NoError(t, db.Create(&model.UserRole{ID: 4242, UserID: 1, Genre: uint8(RoleSuper)}).Error)
 }
 
-// 经 service 层修改种子账号后再次执行种子不报错，且角色行主键不变。
+// TestSeedAdminSurvivesModifyOfSeedAdmin 经 service 层修改种子账号后再次执行种子不报错，且角色行主键不变。
 func TestSeedAdminSurvivesModifyOfSeedAdmin(t *testing.T) {
 	clearSeedRows(t)
 	require.NoError(t, migrate(context.Background()))
@@ -100,10 +100,11 @@ func TestSeedAdminSurvivesModifyOfSeedAdmin(t *testing.T) {
 	require.NoError(t, SeedAdmin("seed-admin", "seed-pass-123"), "修改过种子账号后再次执行种子应成功")
 }
 
-// 种子账号的角色集被改成普通用户后再次执行种子：超管角色行补回，普通用户
-// 角色行恰 1 条。损伤经直改库模拟——修改通道防线已拒绝保留账号去 super
-// （admin user Modify 11017），service 层不再能产生该状态；种子自愈面向的
-// 是库外改动（存量库历史数据、直改库）。
+// TestSeedAdminRestoresSuperRoleAfterModify 种子账号的角色集被改成普通用户
+// 后再次执行种子：超管角色行补回，普通用户角色行恰 1 条。损伤经直改库
+// 模拟——修改通道防线已拒绝保留账号去 super（admin user Modify 11017），
+// service 层不再能产生该状态；种子自愈面向的是库外改动（存量库历史数据、
+// 直改库）。
 func TestSeedAdminRestoresSuperRoleAfterModify(t *testing.T) {
 	clearSeedRows(t)
 	require.NoError(t, migrate(context.Background()))
@@ -131,7 +132,7 @@ func TestSeedAdminRestoresSuperRoleAfterModify(t *testing.T) {
 	assert.EqualValues(t, 1, n, "普通用户角色行应恰 1 条")
 }
 
-// 超管角色行主键不是 1 时种子仍幂等：连续执行不报错，既有角色行原样保留。
+// TestSeedAdminIdempotentWhenRoleRowIDIsNotOne 超管角色行主键不是 1 时种子仍幂等：连续执行不报错，既有角色行原样保留。
 func TestSeedAdminIdempotentWhenRoleRowIDIsNotOne(t *testing.T) {
 	clearSeedRows(t)
 	require.NoError(t, migrate(context.Background()))
@@ -149,7 +150,7 @@ func TestSeedAdminIdempotentWhenRoleRowIDIsNotOne(t *testing.T) {
 	assert.EqualValues(t, 4242, rows[0].ID, "既有角色行应原样保留")
 }
 
-// 表不存在时的错误信息指路手工建表（不动共享测试库的表：对临时空库调自举本体）。
+// TestSeedAdminTableMissingPointsToMigration 表不存在时的错误信息指路手工建表（不动共享测试库的表：对临时空库调自举本体）。
 func TestSeedAdminTableMissingPointsToMigration(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "empty.db")), &gorm.Config{})
 	require.NoError(t, err)
@@ -159,8 +160,9 @@ func TestSeedAdminTableMissingPointsToMigration(t *testing.T) {
 	assert.Contains(t, err.Error(), "建表")
 }
 
-// 种子管理员以固定主键 1 落库后，后续不带主键创建的用户不应撞主键（PostgreSQL
-// 首次启动时迁移的序列对齐先于种子执行，种子落库后必须推进序列）。
+// TestSeedAdminKeepsAutoIncrementUsable 种子管理员以固定主键 1 落库后，后续
+// 不带主键创建的用户不应撞主键（PostgreSQL 首次启动时迁移的序列对齐先于
+// 种子执行，种子落库后必须推进序列）。
 func TestSeedAdminKeepsAutoIncrementUsable(t *testing.T) {
 	clearSeedRows(t)
 	require.NoError(t, migrate(context.Background()))

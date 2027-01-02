@@ -46,7 +46,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// ---- 测试辅助 ----
+// SECTION: 测试辅助
 
 // testEncryptionKey 造一把合法密钥（32 字节重复 seed 的 base64，先例
 // internal/secrets/secrets_test.go）。
@@ -218,7 +218,7 @@ func discoveryFixture(issuer string) *oidc.DiscoveryInfo {
 	}
 }
 
-// ---- 工厂与请求校验 ----
+// SECTION: 工厂与请求校验
 
 // TestClientFactorySingleton 默认工厂惰性单例：多次取同一实例（Provider
 // 缓存属 Client 私有，实例不唯一缓存即失效）。
@@ -307,7 +307,7 @@ func TestRequestValidate(t *testing.T) {
 	})
 }
 
-// ---- 身份源创建与修改 ----
+// SECTION: 身份源创建与修改
 
 // TestProviderCreate 创建身份源：加密落库、响应与审计脱敏、重名与默认角色校验。
 func TestProviderCreate(t *testing.T) {
@@ -808,7 +808,7 @@ func TestProviderDelete(t *testing.T) {
 	})
 }
 
-// ---- 列表与详情 ----
+// SECTION: 列表与详情
 
 // TestProviderListAndDetail 管理列表/详情/公开列表：脱敏、绑定数与排序。
 func TestProviderListAndDetail(t *testing.T) {
@@ -904,7 +904,7 @@ func TestProviderListAndDetail(t *testing.T) {
 	})
 }
 
-// ---- 绑定管理 ----
+// SECTION: 绑定管理
 
 // TestBindingMyBindings 个人绑定页：启用身份源全集 × 当前用户绑定状态。
 func TestBindingMyBindings(t *testing.T) {

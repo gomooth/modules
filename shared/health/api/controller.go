@@ -9,6 +9,7 @@ import (
 	"server-api/shared/lang"
 )
 
+// Controller 健康探针控制器（存活/就绪/兼容 ping）。
 type Controller struct{}
 
 // Ping 兼容旧 /ping 端点，返回 pong

@@ -284,7 +284,7 @@ func TestConsumerStartWritesNoRunStateFlag(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Del(ctx, "serverRunningState:consumer:queuer").Err() })
 

@@ -29,19 +29,25 @@ func RegisterRESTFulIgnore(port Port, method, fullPath string) {
 		}
 	}
 	restfulIgnores = append(restfulIgnores, ig)
+	rebuildRESTFulIgnoreView()
 }
 
-// RESTFulIgnores 取某端口的 RESTFul 内容协商豁免表（登记序；返回副本，改动
-// 不回写注册表）。未登记返回空。须在请求期调用读取，不得在守卫构造期快照——
+// rebuildRESTFulIgnoreView 按 restfulIgnores 重建无锁读视图（每端口独立
+// 切片、保持登记序）。调用方须已持 mu。
+func rebuildRESTFulIgnoreView() {
+	m := make(map[Port][]RESTFulIgnore, 3)
+	for _, ig := range restfulIgnores {
+		m[ig.Port] = append(m[ig.Port], ig)
+	}
+	restfulIgnoreView.Store(&m)
+}
+
+// RESTFulIgnores 取某端口的 RESTFul 内容协商豁免表：返回登记表的不可变快照
+// （调用方不得改写）；未登记返回 nil。须在请求期调用、不得在守卫构造期快照——
 // 登记可能晚于守卫构造（宿主模块挂载序不定）。
 func RESTFulIgnores(port Port) []RESTFulIgnore {
-	mu.Lock()
-	defer mu.Unlock()
-	var out []RESTFulIgnore
-	for _, ig := range restfulIgnores {
-		if ig.Port == port {
-			out = append(out, ig)
-		}
+	if v := restfulIgnoreView.Load(); v != nil {
+		return (*v)[port]
 	}
-	return out
+	return nil
 }

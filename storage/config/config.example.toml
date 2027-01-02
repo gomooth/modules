@@ -155,10 +155,23 @@ encryption_key = "${ENCRYPTION_KEY:-}"
     format = ""
     # 是否输出到控制台
     std_print = false
+    # 只写控制台、不落文件（容器 + 采集器形态，与 format = "json" 搭配）；std_print 此时无意义
+    stdout_only = false
     # 是否打印 http 日志
     http_log = true
     # 是否仅打印 http 错误日志
     http_log_only_error = true
+
+    # 进程内 OTLP/HTTP 直写云端日志（缺省关；段语义详见 docs/configuration.md「日志」）
+    [app.log.ship]
+    enabled = false
+    # 接入点 host[:port]（无前缀取 HTTPS、http:// 前缀走明文）；带 URL 路径时整串作 URL；空 = 不上报
+    endpoint = ""
+    # 上报级别（debug/info/warn/error）；空 = 同本地 level
+    level = ""
+    # 随请求附带的头：鉴权与目标标识。密钥经变量引用注入（${VAR} / ${VAR:-}，勿用 ${VAR:?}——ship 关着也成必填）
+    # 腾讯云 CLS：Authorization 为 Basic base64(SecretId:SecretKey)，另带 topic_id
+    # headers = { Authorization = "${CLS_AUTH}", topic_id = "${CLS_TOPIC_ID}" }
 
     # 链路追踪（段语义详见 docs/configuration.md「链路追踪」；
     # 本段不支持热重载，改动需重启生效）
@@ -238,6 +251,14 @@ encryption_key = "${ENCRYPTION_KEY:-}"
     addr    = "127.0.0.1:6379"
     auth    = "${REDIS_AUTH:-}"
     db      = 0
+    # 具名连接：按名注册，模块经 [modules.<模块>].redis_connect 引用（缺省
+    # default 即上方主连接）；name 与内置名（default/session:user/session:admin/
+    # cache）或彼此重名启动报错。多用途连接（独立键空间/独立实例）在此声明。
+    # [[data.redis.connects]]
+    # name    = "orders"
+    # addr    = "127.0.0.1:6379"
+    # auth    = "${REDIS_AUTH:-}"
+    # db      = 5
 
     # 缓存
     [data.cache]

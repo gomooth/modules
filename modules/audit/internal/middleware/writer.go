@@ -12,10 +12,10 @@ import (
 	"server-api/modules/audit/internal/model"
 )
 
-// —— 异步批量落库 writer ——
+// SECTION: 异步批量落库 writer
 
-// 异步写参数（形态钉死）：channel 缓冲 1024；攒批 64 条或 500ms tick；
-// 缓冲满丢弃+原子计数+每 256 次告警一条（首条即告警）。
+// 异步写参数：channel 缓冲 1024 条；攒批满 64 条或 500ms tick 落一批；
+// 缓冲满丢弃并原子计数，每 256 次丢弃告警一条（第 1 次即告警）。
 const (
 	auditChanBuffer   = 1024
 	auditBatchSize    = 64
@@ -23,7 +23,7 @@ const (
 	auditDropWarnStep = 256
 )
 
-// writer 异步批量落库器：请求侧 record 非阻塞投递（满即丢弃——审计不阻塞
+// Writer 异步批量落库器：请求侧 record 非阻塞投递（满即丢弃——审计不阻塞
 // 请求），后台攒批写库；flush（释放链）排空 channel 落盘后退出。
 type Writer struct {
 	ch       chan model.AuditLog
@@ -34,6 +34,7 @@ type Writer struct {
 	flushCtx context.Context // flush 写入（close(done) 前）：关停排空路径的落库 ctx
 }
 
+// NewWriter 创建异步批量落库器（Start 启动后台攒批落库 goroutine）。
 func NewWriter() *Writer {
 	return &Writer{
 		ch:     make(chan model.AuditLog, auditChanBuffer),
@@ -42,11 +43,12 @@ func NewWriter() *Writer {
 	}
 }
 
+// Start 启动后台攒批落库 goroutine（进程释放排空经 Flush）。
 func (w *Writer) Start() {
 	go w.run()
 }
 
-// record 请求侧投递：缓冲满即丢弃并计数，丢弃计数每 256 次告警一条
+// Record 请求侧投递：缓冲满即丢弃并计数，丢弃计数每 256 次告警一条
 // （第 1 次即告警、此后每 256 次——限日志噪音）。
 func (w *Writer) Record(e model.AuditLog) {
 	select {
@@ -98,7 +100,7 @@ func (w *Writer) run() {
 	}
 }
 
-// flush 进程释放链入口（幂等）：关闭 done 触发后台排空落盘，等待其退出。
+// Flush 进程释放链入口（幂等）：关闭 done 触发后台排空落盘，等待其退出。
 // 落库 ctx 用入参（释放链 15s 预算传导至 SaveAudits；取消/超时→SaveAudits
 // 失败走既有丢批 error 日志路径——不挂起不 panic，flush 自身恒返回 nil）。
 // ctx 经 flushCtx 字段交给 run 的关停排空路径（close(done) 先于其读取，

@@ -218,3 +218,22 @@ func TestDockerfileBuilderStageInstallsGit(t *testing.T) {
 	require.True(t, installed,
 		"Dockerfile 第 %s 行的 apk add 未安装 git——版本注入靠 git 取值，缺了它镜像内版本号与提交哈希会无声回落为 dev / unknown", strings.Join(nums, "、"))
 }
+
+// TestDockerfileBuilderTrimsPath 构建阶段的 go build 须带 -trimpath，与 make build 对齐
+// （镜像内 panic 栈同为模块相对路径）
+func TestDockerfileBuilderTrimsPath(t *testing.T) {
+	root, err := testhelper.FindProjectRoot()
+	require.NoError(t, err)
+	raw, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
+	require.NoError(t, err)
+	stage, found := dockerfileStageLines(string(raw), "builder")
+	require.True(t, found)
+	var builds []string
+	for _, line := range stage {
+		if strings.Contains(line.text, "go build ") {
+			builds = append(builds, line.text)
+		}
+	}
+	require.Len(t, builds, 1, "构建阶段恰一条 go build")
+	assert.Contains(t, builds[0], " -trimpath ", "go build 须带 -trimpath")
+}

@@ -53,10 +53,12 @@ type statePayload struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// stateRedisClient 主 Redis 客户端取用缝：默认 global.RedisClient()（生产
-// 唯一路径）；测试换 miniredis（global 的 _redisClient 为包内私有、无注入缝，
-// 与 ClientFactory 同族的函数缝先例）。非测试代码严禁赋值。
-var stateRedisClient = global.RedisClient
+// stateRedisClient 主 Redis 客户端取用缝：默认 global.Redis().Get(default
+// 连接)（生产唯一路径）；测试换 miniredis（与 ClientFactory 同族的函数缝
+// 先例）。非测试代码严禁赋值。
+var stateRedisClient = func() (*goredis.Client, error) {
+	return global.Redis().Get(global.RedisDefault)
+}
 
 // stateClient 取主 Redis 客户端：不可用折 11011（发起与回调同罚，绝不降级），
 // 失败原因留日志供排障。

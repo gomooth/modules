@@ -32,7 +32,7 @@ helper.AdminStatefulStore() // 管理端：多地登录（MultiRedisStore，DB11
 helper.UserStatefulStore()  // 用户端：单端登录（SingleRedisStore，DB10）
 ```
 
-**禁止** `jwtstore.NewMultiRedisStore(global.SessionStoreClient)` 之类直接构造——那会绕过端口隔离。
+会话 store 一律经模块 helper 构造（`helper.UserStatefulStore()` / `helper.AdminStatefulStore()`，连接取用与 11011 折算集中一处）；端口隔离由连接名 `session:user`/`session:admin` 承载。
 
 ## Token 创建（service 能力包内）
 

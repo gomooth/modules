@@ -3,6 +3,7 @@ package health
 // CheckStatus 检查项状态枚举
 type CheckStatus string
 
+// 检查项状态值（CheckStatus）。
 const (
 	StatusOK   CheckStatus = "ok"
 	StatusFail CheckStatus = "fail"
@@ -12,6 +13,7 @@ const (
 // Status 整体健康状态
 type Status string
 
+// 整体健康状态值（Status）。
 const (
 	OK   Status = "ok"
 	Fail Status = "fail"

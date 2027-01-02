@@ -10,8 +10,10 @@ import (
 	"server-api/shared/ecode"
 )
 
+// Controller 管理端文件上传域控制器。
 type Controller struct{}
 
+// UploadPublic 上传公开可访问文件（multipart 表单直传）。
 func (c *Controller) UploadPublic(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -37,6 +39,7 @@ func (c *Controller) UploadPublic(ctx *gin.Context) {
 	rru.Retrieve(&svc.UploadEntity{URL: url})
 }
 
+// UploadPublicBase64 上传 Base64 编码的公开可访问文件。
 func (c *Controller) UploadPublicBase64(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -57,6 +60,7 @@ func (c *Controller) UploadPublicBase64(ctx *gin.Context) {
 	rru.Retrieve(&svc.UploadEntity{URL: url})
 }
 
+// UploadPublicChunk 分块上传公开可访问文件（准备临时片、逐片落盘、服务端合批）。
 func (c *Controller) UploadPublicChunk(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -77,9 +81,9 @@ func (c *Controller) UploadPublicChunk(ctx *gin.Context) {
 		ChunkNumber: valutil.Int(ctx.GetHeader("uploader-chunk-number")),
 	}
 
-	svc := new(svc.Service)
+	s := new(svc.Service)
 
-	tempPath, err := svc.PrepareChunk(ctx.Request.Context(), &in)
+	tempPath, err := s.PrepareChunk(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return
@@ -90,7 +94,7 @@ func (c *Controller) UploadPublicChunk(ctx *gin.Context) {
 		return
 	}
 
-	res, err := svc.FinalizeChunk(ctx.Request.Context(), &in)
+	res, err := s.FinalizeChunk(ctx.Request.Context(), &in)
 	if nil != err {
 		rru.WithError(err)
 		return

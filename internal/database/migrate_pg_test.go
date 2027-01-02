@@ -217,9 +217,10 @@ func TestAutoMigratePostgreSQLUpdatedAtTrigger(t *testing.T) {
 	assert.True(t, afterGorm.After(fixed), "gorm 更新字段后 updated_at 应晚于此前固定值")
 }
 
+// TestAutoMigratePostgreSQLUpdatedAtTriggerCoversGormSkipPaths 钉死契约：
 // gorm「跳过 updated_at」的写法（UpdateColumns/UpdateColumn/Select 限定列）
 // 与显式写回旧值同样被触发器刷新——触发器无法区分 SET 未含该列与写回旧值。
-// 契约：updated_at 是库层维护的行版本时间，语义化时间戳（最近探测时间等）
+// updated_at 是库层维护的行版本时间，语义化时间戳（最近探测时间等）
 // 另立列。行为已如此，本用例为契约守护。
 func TestAutoMigratePostgreSQLUpdatedAtTriggerCoversGormSkipPaths(t *testing.T) {
 	db := pgTestDB(t)
@@ -330,8 +331,9 @@ type id1Probe struct {
 
 func (*id1Probe) TableName() string { return "upd_probe_pg_id1_test" }
 
-// 迁移后空表首个自增 id 为 2（id 1 保留给种子管理员）；显式写入 id=1 后
-// AlignSequence 下一条回到 max+1，后续自增不再撞主键。
+// TestAutoMigratePostgreSQLReservesFirstID 钉死迁移后空表首个自增 id 为 2
+// （id 1 保留给种子管理员）；显式写入 id=1 后 AlignSequence 下一条回到
+// max+1，后续自增不再撞主键。
 func TestAutoMigratePostgreSQLReservesFirstID(t *testing.T) {
 	db := pgTestDB(t)
 

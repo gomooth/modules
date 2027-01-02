@@ -20,7 +20,7 @@ func assertSecurityHeaders(t *testing.T, h http.Header, how string) {
 	assert.Equal(t, "default-src 'none'; frame-ancestors 'none'", h.Get("Content-Security-Policy"), how)
 }
 
-// JSON 响应与 CORS 预检应答都带三个安全头。
+// TestSecurityHeadersOnJSONAndPreflight JSON 响应与 CORS 预检应答都带三个安全头。
 // 预检请求（OPTIONS + Origin + Access-Control-Request-Method）由 CORS 中间件
 // 直接应答并中止后续处理：安全头须在该应答写出前就位，所以 SecurityHeaders
 // 挂在 CORS 之外层（生产链位次由 TestSetupMiddlewareChainShape 锁定）。
@@ -54,7 +54,7 @@ func TestSecurityHeadersOnJSONAndPreflight(t *testing.T) {
 	}
 }
 
-// 静态文件响应带三个安全头。
+// TestSecurityHeadersOnStaticFile 静态文件响应带三个安全头。
 func TestSecurityHeadersOnStaticFile(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644))

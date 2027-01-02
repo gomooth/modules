@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"server-api/testhelper"
 )
 
@@ -46,28 +48,58 @@ func gateEnvDecision(v string) (on, off, invalid bool) {
 	}
 }
 
-// ruleGate 守护执行门控：env 强制开/关优先；默认按 git remote 判本仓，
-// clone（无 remote / 他仓 / git 不可用）跳过——模板红线对克隆者是误报。
-func ruleGate(t *testing.T) {
+// templateRepoDecision 模板维护仓判据（ruleGate 与 facade 形状守护共用）：
+// env 强制开/关优先（envKey 指定环境变量名，非法值 fail-loud）；未设置按 git remote
+// 判本仓。返回 strict=是否按模板维护仓执行；remoteErr 非 nil 表示 git 不可用，
+// 由调用方决定跳过还是按克隆仓处理。
+func templateRepoDecision(t *testing.T, envKey string) (strict bool, remoteErr error) {
 	t.Helper()
-	on, off, invalid := gateEnvDecision(os.Getenv(rulesGuardEnv))
+	on, off, invalid := gateEnvDecision(os.Getenv(envKey))
 	switch {
 	case on:
-		return
+		return true, nil
 	case off:
-		t.Skip("模板维护守护被 RULES_BUDGET_GUARD=0 显式关闭")
+		return false, nil
 	case invalid:
-		t.Fatalf("%s 取值非法（只认 1 / 0 / 未设置）：%q", rulesGuardEnv, os.Getenv(rulesGuardEnv))
+		t.Fatalf("%s 取值非法（只认 1 / 0 / 未设置）：%q", envKey, os.Getenv(envKey))
 	}
 	cmd := exec.Command("git", "remote", "get-url", "origin")
 	cmd.Dir = rulesRoot(t)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Skipf("模板维护守护：无法读取 git remote（%v）——clone 跳过，强制开用 %s=1", err, rulesGuardEnv)
+		return false, err
 	}
-	if !gateURLMatches(strings.TrimSpace(string(out))) {
+	return gateURLMatches(strings.TrimSpace(string(out))), nil
+}
+
+// ruleGate 守护执行门控：env 强制开/关优先；默认按 git remote 判本仓，
+// clone（无 remote / 他仓 / git 不可用）跳过——模板红线对克隆者是误报。
+func ruleGate(t *testing.T) {
+	t.Helper()
+	if _, off, _ := gateEnvDecision(os.Getenv(rulesGuardEnv)); off {
+		t.Skip("模板维护守护被 RULES_BUDGET_GUARD=0 显式关闭")
+	}
+	strict, remoteErr := templateRepoDecision(t, rulesGuardEnv)
+	switch {
+	case remoteErr != nil:
+		t.Skipf("模板维护守护：无法读取 git remote（%v）——clone 跳过，强制开用 %s=1", remoteErr, rulesGuardEnv)
+	case !strict:
 		t.Skip("模板维护守护：非模板仓（clone）跳过，强制开用 RULES_BUDGET_GUARD=1")
 	}
+}
+
+// TestTemplateRepoDecisionEnv 模板维护仓判据的 env 决策：1 强制严、0 强制宽，
+// 均不触碰 git；非法值分支与 ruleGate 走同一 Fatalf 路径，不另起子进程测。
+func TestTemplateRepoDecisionEnv(t *testing.T) {
+	t.Setenv("FACADE_STRICT_GUARD", "1")
+	strict, err := templateRepoDecision(t, "FACADE_STRICT_GUARD")
+	require.NoError(t, err)
+	require.True(t, strict, "env=1 应强制按模板维护仓执行")
+
+	t.Setenv("FACADE_STRICT_GUARD", "0")
+	strict, err = templateRepoDecision(t, "FACADE_STRICT_GUARD")
+	require.NoError(t, err)
+	require.False(t, strict, "env=0 应强制按克隆仓执行")
 }
 
 func rulesRoot(t *testing.T) string {
@@ -307,28 +339,34 @@ func TestRulesScenarioBudget(t *testing.T) {
 		files []string
 		red   int
 	}{
-		// 红线=当前实测值（wc 口径；log-standard.md 精简后 2026-12-05 重校）
-		{"floor-modules", []string{"modules/account/facade.go"}, 122},
-		{"service", []string{"modules/account/internal/service/user/auth/service.go"}, 258}, // tygo.md 补第四条 attr 映射后 2026-12-21 重校
-		{"userapi", []string{"modules/account/userapi/auth/controller.go"}, 304},
-		{"adminapi", []string{"modules/account/adminapi/file/controller.go"}, 304},
-		{"openapi-face", []string{"modules/account/openapi/signatures/controller.go"}, 222},
-		{"module-middleware", []string{"modules/account/internal/middleware/login_rate_limit.go"}, 143},
-		{"module-middleware-openapi", []string{"modules/account/internal/middleware/openapi/auth.go"}, 163},
+		// 红线=当前实测值（wc 口径；log-standard.md 精简后 2026-12-05 重校；
+		// repository-standard.md 补事务经 ctx 携带节与 updated_at 约定后 dao/model/dao-test 2026-12-31 重校；
+		// repository-standard.md dao 节补「零实体通用能力直接 import 家族包现成件」后 dao/model/dao-test 2027-01-01 重校；
+		// coding-standard 补注释约定节与家族优先、repository-standard 补零值 DAO 形态与速查指路、
+		// 四文件锚表述统一前插锚/后插锚后 2027-01-01 全场景重校；
+		// ecode-lang-standard 补「message 自述用途、变量不附加逐码注释」句后 ecode-module/langs-module/ecode-shared/langs-shared 2027-01-01 重校；
+		// repository-standard 标准模式示例对齐零值 DAO 形态、service-standard 补分页换算句后 service/dao/model/dao-test 2027-01-01 重校）
+		{"floor-modules", []string{"modules/account/facade.go"}, 132},
+		{"service", []string{"modules/account/internal/service/user/auth/service.go"}, 269}, // tygo.md 补第四条 attr 映射后 2026-12-21、service-standard 补分页换算句 2027-01-01 重校
+		{"userapi", []string{"modules/account/userapi/auth/controller.go"}, 314},
+		{"adminapi", []string{"modules/account/adminapi/file/controller.go"}, 314},
+		{"openapi-face", []string{"modules/account/openapi/signatures/controller.go"}, 232},
+		{"module-middleware", []string{"modules/account/internal/middleware/login_rate_limit.go"}, 153},
+		{"module-middleware-openapi", []string{"modules/account/internal/middleware/openapi/auth.go"}, 173},
 		{"httpserver", []string{"internal/httpserver/mount.go"}, 79},
 		{"registry", []string{"internal/registry/registry.go"}, 112}, // 加入 versioned-migrations.md 后 2026-12-18 重校
 		{"openapiport-mw", []string{"internal/server/openapiport/middleware.go"}, 99},
-		{"dao", []string{"modules/account/internal/dao/user.go"}, 322},
-		{"model", []string{"modules/account/internal/model/user.go"}, 322},
-		{"cache", []string{"modules/account/internal/cache/open_app.go"}, 211},
-		{"module-go", []string{"modules/example/module.go"}, 281},
-		{"core", []string{"modules/example/internal/core/producer.go"}, 281},
-		{"consumer", []string{"modules/example/consumer/test.go"}, 225},
-		{"ecode-module", []string{"modules/account/internal/ecode/ecode.go"}, 285}, // tygo.md 补第四条 attr 映射后 2026-12-21 重校
-		{"langs-module", []string{"modules/account/langs/zh-CN.json"}, 149},
-		{"ecode-shared", []string{"shared/ecode/error_code.go"}, 149},
-		{"langs-shared", []string{"shared/lang/langs/zh-CN.json"}, 149},
-		{"dao-test", []string{"modules/account/internal/dao/user_test.go"}, 451}, // 运行测试节补 make gate 行与 CI 轻档口径后 2026-12-23 重校
+		{"dao", []string{"modules/account/internal/dao/user.go"}, 366},     // repository-standard 标准模式示例对齐零值 DAO 形态 2027-01-01 重校
+		{"model", []string{"modules/account/internal/model/user.go"}, 366}, // repository-standard 标准模式示例对齐零值 DAO 形态 2027-01-01 重校
+		{"cache", []string{"modules/account/internal/cache/open_app.go"}, 221},
+		{"module-go", []string{"modules/example/module.go"}, 291},
+		{"core", []string{"modules/example/internal/core/producer.go"}, 291},
+		{"consumer", []string{"modules/example/consumer/test.go"}, 235},
+		{"ecode-module", []string{"modules/account/internal/ecode/ecode.go"}, 298}, // tygo.md 补第四条 attr 映射后 2026-12-21、ecode-lang-standard 补 message 自述用途句与 service-standard 补分页换算句 2027-01-01 重校
+		{"langs-module", []string{"modules/account/langs/zh-CN.json"}, 161},        // ecode-lang-standard 补 message 自述用途句 2027-01-01 重校
+		{"ecode-shared", []string{"shared/ecode/error_code.go"}, 161},              // ecode-lang-standard 补 message 自述用途句 2027-01-01 重校
+		{"langs-shared", []string{"shared/lang/langs/zh-CN.json"}, 161},            // ecode-lang-standard 补 message 自述用途句 2027-01-01 重校
+		{"dao-test", []string{"modules/account/internal/dao/user_test.go"}, 498},   // 运行测试节补协调器卫生说明 2026-12-25、repository-standard 补事务携带与 updated_at 约定 2026-12-31 重校、dao 节补家族包现成件约定与标准模式示例对齐零值形态 2027-01-01 重校
 	}
 	for _, sc := range scenarios {
 		total := 0

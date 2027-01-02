@@ -10,6 +10,7 @@ import (
 	svc "server-api/modules/account/internal/service/admin/user"
 )
 
+// Controller 管理端用户域控制器。
 type Controller struct{}
 
 // validateErr 校验错误出口：已携带业务码的错误原样透传（如邮箱格式 11015），
@@ -22,6 +23,7 @@ func validateErr(err error) error {
 	return xerror.NewXCode(xcode.RequestParamError, err.Error())
 }
 
+// Paginate 分页查询用户列表。
 func (c *Controller) Paginate(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -40,6 +42,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 	rru.ListWithPagination(total, records)
 }
 
+// Create 创建用户。
 func (c *Controller) Create(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -63,6 +66,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 	rru.Post(record)
 }
 
+// Modify 修改用户信息。
 func (c *Controller) Modify(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -87,6 +91,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 	rru.Post(record)
 }
 
+// Delete 删除用户（软删）。
 func (c *Controller) Delete(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 

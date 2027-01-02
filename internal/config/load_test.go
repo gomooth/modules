@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -423,11 +422,11 @@ func TestExampleConfigParsesClean(t *testing.T) {
 		t.Setenv(name, "")
 	}
 
-	// 仓根经本测试文件源码路径定位（不经 testhelper——它 import 本包，同包
-	// 测试文件引用会成环）
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok, "应能取到测试文件源码路径")
-	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
+	// 仓根经 cwd 定位（不经 testhelper——它 import 本包，同包测试文件引用会成环；
+	// 也不用 runtime.Caller 的文件路径——本仓构建与测试统一 -trimpath，那是模块相对路径）：
+	// go test 以包目录为 cwd，上两级即仓根
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err, "应能取到仓根绝对路径")
 	raw, err := os.ReadFile(filepath.Join(root, "storage", "config", "config.example.toml"))
 	require.NoError(t, err, "example 配置文件应随仓存在")
 

@@ -13,7 +13,7 @@ paths:
 
 快速路径：`mooth add-job <模块> --name <模块.动作> --spec "<cron>"` /
 `mooth add-cmd <模块> --name <模块:动作>`——生成 `internal/core/<name_snake>.go`
-任务/命令体函数（Run<Pascal> 骨架）与 Register 登记（插对应 NOTE 锚之前），
+任务/命令体函数（Run<Pascal> 骨架）与 Register 登记（插对应前插锚之前），
 幂等语义与全量用法见 `.claude/skills/mooth/`：
 
 ```go
@@ -41,7 +41,7 @@ func (m *module) Register() {
 
 - 必须实现 `job.ICommandJob` 接口
   - 方法签名：`Run(args ...string) error`
-- 定时任务/命令在**模块 `Register()` 方法** 中经 `registry.RegisterJob/RegisterCommand` 登记，新代码插 `// NOTE:` 锚之前（NOTE 恒在登记区末尾）。
+- 定时任务/命令在**模块 `Register()` 方法** 中经 `registry.RegisterJob/RegisterCommand` 登记，新代码插前插锚之前（前插锚恒在登记区末尾；标记形态与空行约定见 coding-standard「注释约定」）。
 - **防重入默认由 crontab 运行器外层装饰器承担**（跨实例=分布式锁，同进程=任务名级互斥），任务体无需自理：
   - 锁键：`jobTask:{任务名}`（registry 任务名原样，如 `jobTask:example.simple`）
   - 上一轮未结束或拿不到锁=本轮跳过（本进程上一轮仍在跑，或另一实例在执行该任务）

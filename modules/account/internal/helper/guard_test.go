@@ -66,6 +66,27 @@ func TestStatefulGuardChainMarksProtectedRoute(t *testing.T) {
 	assertGuardHead(t, UserGuard(), "JWTStatefulWith")
 }
 
+// TestStatefulGuardsFailFastWhenRedisDisabled stateful 守卫挂载期 fail-fast
+// 契约：会话客户端未装配（Redis 未启用）时守卫构造 panic 拒绝挂载——与
+// 登录/刷新链的 ErrSessionRedisDisabled 同一契约、无内存降级（降级即登录态
+// 全失守）；配置断开在启动挂载期即报，而非请求期才暴露。
+func TestStatefulGuardsFailFastWhenRedisDisabled(t *testing.T) {
+	orig := global.Config().App.SessionMode
+	t.Cleanup(func() {
+		global.Config().App.SessionMode = orig
+		ResetSessionModeForTest()
+	})
+
+	global.Config().App.SessionMode = SessionModeStateful
+	ResetSessionModeForTest()
+
+	unregisterSessionClientForTest(t, global.RedisSessionAdmin)
+	require.Panics(t, func() { AdminGuard() }, "stateful 管理端守卫在会话 Redis 未装配时应挂载期 fail-fast")
+
+	unregisterSessionClientForTest(t, global.RedisSessionUser)
+	require.Panics(t, func() { UserGuard() }, "stateful 用户端守卫在会话 Redis 未装配时应挂载期 fail-fast")
+}
+
 func TestGuardChainCacheTailGated(t *testing.T) {
 	origAdminCache := global.Config().Server.Admin.Cache
 	origUserCache := global.Config().Server.User.Cache

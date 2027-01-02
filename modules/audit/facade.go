@@ -15,6 +15,7 @@ type IFacade interface {
 	// NOTE: 新增跨模块只读出口加在此处之前（范本：
 	// AuditBriefs(ctx context.Context, ids ...int64) ([]AuditBrief, error)
 	// ）
+
 }
 
 // Facade 模块对外唯一能力入口（零业务状态；测试替身唯一可换点，仅测试可赋值）。

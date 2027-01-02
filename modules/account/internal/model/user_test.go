@@ -17,7 +17,7 @@ func TestRolesDeduplicatesUserRole(t *testing.T) {
 	assert.Equal(t, []int8{int8(attr.RoleUser)}, u.Genres())
 }
 
-// 去重只合并相同角色：与预置普通用户角色不同的绑定行照常保留。
+// TestRolesKeepsDistinctRoles 去重只合并相同角色：与预置普通用户角色不同的绑定行照常保留。
 func TestRolesKeepsDistinctRoles(t *testing.T) {
 	u := User{UserRoles: []*UserRole{{Genre: uint8(attr.RoleUser)}, {Genre: uint8(attr.RoleSuper)}}}
 	roles, titles, err := u.Roles()
@@ -27,13 +27,13 @@ func TestRolesKeepsDistinctRoles(t *testing.T) {
 	assert.Equal(t, []int8{int8(attr.RoleUser), int8(attr.RoleSuper)}, u.Genres())
 }
 
-// 没有绑定行的账号仍报错（预置的普通用户角色不改变「无角色行即不可用」）。
+// TestRolesEmptyBindingsStillErrors 没有绑定行的账号仍报错（预置的普通用户角色不改变「无角色行即不可用」）。
 func TestRolesEmptyBindingsStillErrors(t *testing.T) {
 	_, _, err := User{}.Roles()
 	require.Error(t, err)
 }
 
-// HasRole 只看绑定的角色行：无角色行为 false，任一角色行命中为 true。
+// TestUserHasRole HasRole 只看绑定的角色行：无角色行为 false，任一角色行命中为 true。
 func TestUserHasRole(t *testing.T) {
 	super := uint8(attr.RoleSuper)
 

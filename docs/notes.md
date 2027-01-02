@@ -17,10 +17,12 @@
 
 ## 常见陷阱
 
+- **登记区重复键：mooth 拒绝生成、守护判红，两面各管一半**：`anchor.InsertSorted` 对排序键已存在的条目返回 `ErrDuplicateKey`（点名键与行号）而不复插——幂等标记失配（手改过空格、端口常量）但键相同即报错，核对后重跑；守护 `registration_order_test.go` 对相邻等键判红（严格 `<` 看不见相邻等键，正是它的盲区），消费者区键取 `Topic+处理器`（处理器取 `Handle` 或原生 `Handler` 字段，注册表二选一）——同 Topic 异处理器扇出合法不红、同 Topic 同处理器才是重复；`Handle` 为闭包时键在首个参数逗号处截断，同 Topic 多个闭包消费者会被判重复——扇出请用具名 handler；面区同一挂载目标两行即使端口常量不同也判红（一面一挂载）（守护测试：`TestRegistrationOrderSynthetic`）
+- **`updated_at` 兼任「配置/凭证变化时间」在 PG 下必失效**：PG 迁移装了触发器 `gorm_set_updated_at`（`internal/database/migrate_pg.go`）——行变化且 `updated_at` 未被显式改动时自动顶成当前时间，`UpdateColumns("status")` 想「改状态不抬 updated_at」的技巧在 PG 上不生效；识别特征是 sqlite 档全绿、只在 PG 档红。正形：`updated_at` 只表达「最后修改时间」，「配置/凭证最近一次变化」「进入当前状态的时刻」另建专用列（`config_changed_at` / `status_changed_at`），迁移回填 `= updated_at`（未守护）
 - **OIDC 关闭态两表仍建**：`[modules.account.oidc].enabled=false`（或缺省）时不挂路由、不登记豁免，但 `oidc_providers` / `oidc_account_binds` 两张表仍随 account 基线闭包 `auto_migrate` 建立——与 audit 整模块级 `enabled=false` 不建表不同；域级无按表开关，开启只需重启（守护测试：`TestAdminAPIRoutesOIDCGateOff`）
 - **account 段改声明式结构体后自写键不再静默**：`[modules.account]` 登记了私有配置结构体（`oidc` 子段），段内未声明的键（拼错、退役键、下游自加键）解析时告警点名、且不再收进 `config.Current().Modules["account"].Extras`——曾把自写键放该段经 `Extras` 读取的须迁到自有模块段；`db_connect` 平台键行为不变（守护测试：`TestOIDCEnabledReadsDeclaredConfig`）
 - **Cache 禁用但代码使用**：DAO/Service 调用 `global.StringCacheManager()` 前未检查错误，导致运行时 panic（守护测试：`TestAccessorsDisabledReturnError`）
-- **stateful 会话需 Redis**：`session_mode=stateful` 而 Redis 未启用时，登录/刷新/验签链返回明确错误（错误码 11011，指引启用 `[data.redis]` 后重启），无内存降级（守护测试：`TestStatefulStoresRedisDisabled`）
+- **stateful 会话需 Redis**：`session_mode=stateful` 而 Redis 未启用时，登录/刷新链返回明确错误（11011，指引启用 `[data.redis]` 后重启）；验签守卫在挂载期 fail-fast（panic），无内存降级（守护测试：`TestStatefulStoresRedisDisabled`、`TestStatefulGuardsFailFastWhenRedisDisabled`）
 - **模式别名**：`cron`/`job`/`cronjob` 等效；`cmd`/`command` 等效（未守护）
 - **热重载**：watch 加载链给出的监听集合（主配置、覆盖层与 `.env`，含启动时缺席、运行期才创建的），重载为原子整体替换（并发安全）（守护测试：`TestSwapAtomicity`、`TestConcurrentSwapAndRead`、`TestFileServerWatchAfterRemoveRecreate`、`TestFileServerWatchAfterRenameReplace`）；不可热段变更**拒绝整次重载**、保留旧配置——同次落盘的可热段变更也不单独生效；DB/Redis 连接与 `[app.trace]`/`[app.metrics]`（provider 装配期固化）等属此列，改动需重启（守护测试：`TestReloadConfigRejectsUnhotChange`、`TestReloadConfig_MixedChangeRejectsWholeReload`）。限流/审计的 `enabled` 开关与 CORS 白名单热更生效（未守护）（审计建表随启动态，**启用审计需重启**（守护测试：`TestMigrateEnabledGate`））；限流**限额**挂载期定值，改动需重启（未守护）
 - **OTLP 不可达**：`otlp_endpoint` 配了但 collector 连不上——不 crash、不阻塞启动（批量导出异步重试）（守护测试：`TestInitUnreachableEndpointStillSucceeds`）；错误经 otel ErrorHandler 收敛进 slog（`otel error` 行），排障先查 collector 可达性与 endpoint（`host:port`，`http://`/`https://` 前缀自动剥离）
@@ -28,6 +30,7 @@
 - **prod 必须配 `cors.origins`**：`[server.user/admin].cors` prod 未配置 = 跨域全拒（fail-secure）——前端跨域调不通先查这条（守护测试：`TestCORSModes`、`TestCORSNonProdAllowsAll`、`TestCORSPassesNoOriginRequests`、`TestOriginMatcher`）（启动时 warn 一条；仅显式的本地/测试环境全放行，未识别取值按生产形态处理，白名单支持热更（未守护），语义见 `docs/configuration.md`「CORS 跨域白名单」）
 - **`[app.metrics]` 不热更**：改动需重启（MeterProvider 装配期固化）（未守护）；`prom_addr` 留空 = 不开启 Prometheus 出口（守护测试：`TestMetricsPromBuildsProvider`、`TestMetricsOTLPOnlyBuildsWithoutProm`、`TestMetricsDisabledKeepsNoop`），按示例段开启后 `/metrics` 默认仅本机 `127.0.0.1:6061`——暴露给监控系统需改可达地址
 - **sqlite 驱动为纯 Go 实现**（modernc.org/sqlite，引擎与 mattn 同版）：`make build:linux`/CI 产物默认配置可直接运行；约束错误消息文本形态为 `constraint failed: UNIQUE constraint failed: t.c (2067)`，按完整文本断言的调用方注意（形态守护在 framework dberror 的 `TestSQLiteDuplicateEntry`）
+- **唯一约束冲突判定走 `framework/dberror.IsDuplicateEntry`（按驱动错误类型）**：`errors.As` 穿透 `xerror.WrapWithXCode` 包装链直达 `*mysql.MySQLError` / `*pgconn.PgError` / `*sqlite.Error`，DAO 包装后照常识别、三方言一致；按错误消息文本匹配会随驱动文本形态变化失配（上条 sqlite 文本形态即一例），且消息含 `23505` / `unique constraint` 的任意错误都会误判——模块内零实体的通用判定一律直连家族包现成件（守护测试：`TestWrapUpdateErr`）
 - **sqlite 时间过滤参数须过方言适配**：比较条件里的时间参数走 `database.TimeArg(db, t)`——sqlite 驱动把 time.Time 按值自身偏移落成 TEXT（Go String() 形态 `"2006-01-02 15:04:05.999999999 -0700 MST"`），参数偏移与行偏移不一致（调用方给 UTC 时刻即如此）即退化为跨偏移的字符串比较、日界附近的行漏检；sqlite 形态下参数被格式化成与落盘一致的本地偏移文本，MySQL/PG 仍传 time.Time（驱动按时间类型比较）；前提是库内时间均为同一进程时区写入（部署常态）、时区无 DST（或比较不落回拨重叠时段）；领域审计行（`domain_audit_logs.created_at`）的偏移随发送方进程时区（事件 JSON RFC3339 带偏移、消费侧按值落盘），一体运行/同时区部署常态下无感，分进程异时区部署成真实形态时再评估消费侧 `time.Local` 归一（该表是上句前提的例外来源）（守护测试：`TestSQLiteTimeColumnTextLayout`）。升级到 v0.5.9+ 后，若曾自写 sqlite 时间参数格式化（如 DAO 包内私有时间布局常量），统一改走 `database.TimeArg`；排查时注意被其他失败盖住的漏迁点（先例：下游 release DAO 两处被视图错误盖住、修视图后才暴露）。
 - **LIKE 模糊参数须经 `database.EscapeLike` + `database.LikeEscapeClause` 配对转义**：不转义即全表通配（用户输入的 `%`/`_` 变成通配符，`account=%` 即全表）；转义符取 `!`——反斜杠作转义符没有三方言公共的 SQL 字面量写法：MySQL 缺省模式下字符串字面量内反斜杠是转义符、`ESCAPE '\'` 吃掉收尾引号，写 `'\\'` 则 PG（standard_conforming_strings=on 缺省）与 sqlite 视作两字符字符串、ESCAPE 要求单字符（守护测试：`TestEscapeLike`、`TestEscapeLikePairedWithClause`）
 - **rate_limit 的 `enabled` 缺省=开、audit 的 `enabled` 缺省=关**：rate_limit `*bool` nil=开（安全默认，显式 `false` 才关）（守护测试：`TestLoginRateLimitMounted`、`TestLoginRateLimitDefaultLimits`、`TestLoginRateLimitDisabled`）；audit 普通 bool 默认关（用户裁定 2026-11-28，显式 `true` 才开），且 **false/缺省启动不建表**（迁移门控随启动态——启用审计需重启）（守护测试：`TestAuditEnabledGate`、`TestMigrateEnabledGate`、`TestAuditMiddlewareDisabled`）；运行期热开而表未建=写失败丢批（不阻塞请求）（未守护）
@@ -38,6 +41,19 @@
 - **cron 锁 TTL 语义**：gomooth/locker v0.2.0 redislock TTL=30s + 看门狗 10s 续期——持有者存活不过期（超长任务安全）、崩溃 ≤30s 释放，无需人工清理崩溃残留锁（未守护）
 - **分块上传**：管理端分块上传的块编号从 0 起——`uploader-chunk-number` 首块为 0、末块为 `uploader-chunks-total - 1`（与 huge-uploader 的约定一致，无需前端额外配置）（守护测试：`TestChunkRequestValidateAcceptsZeroBasedRange`、`TestFinalizeChunkMergesZeroBasedChunks`）；分块数上限 100（守护测试：`TestChunkRequestValidateAcceptsUpperBounds`、`TestChunkRequestValidateRejectsOutOfRange`）；单块大小受请求体上限约束（`[server].max_body_bytes`，缺省 10MiB）——前端库 huge-uploader 缺省分块 10,000,000 字节，在缺省上限内（未守护）；合并后的文件上限 200MiB（守护测试：`TestFinalizeChunkRejectsOversizedResult`）；合并由末块触发，缺块时报「分块未上传完整」，补齐后重发末块即触发合并（守护测试：`TestFinalizeChunkRetriesAfterMissingChunks`）；客户端对同一文件应串行上传——服务端不对同一 FileId 的并发合并加互斥（未守护）
 - **HTTP 缓存开启后须配规则**：`[server.<port>].cache` 只写 `enabled = true` 不会缓存任何响应——规则是白名单；`path` 是路由模板而非 URL 前缀，多条命中取后配置者；整段改后需重启（守护测试：`TestHTTPCacheForGuardMountGate`、`TestHTTPCacheForGuardCachesListedRoutesOnly`）
+- **构建与测试统一 `-trimpath`**：经 Makefile 导出 `GOFLAGS`（追加不覆盖）与协调器注入，`make` 发起的 go 命令与经 `testhelper/testrun` 的 `go test` 一律带 `-trimpath`——编译缓存键不含绝对路径，多 worktree / 多份检出共享同一套 GOCACHE 条目与测试二进制缓存。代价：panic 栈、测试失败输出与 `runtime.Caller` 的文件路径为模块相对路径（如 `server-api/internal/config/load_test.go`）。测试里定位仓根一律 cwd 相对（`go test` 的 cwd 是包目录）或 `testhelper.FindProjectRoot()`，勿用 `runtime.Caller` 的文件路径；直跑 `dlv` 调 `make build` 产物需 `substitute-path`。不走 make 的直跑（`go test -run … ./<pkg>/`、GoLand 运行器、裸 `go build`）不带 trimpath，GOCACHE 会多一套条目——有意接受（守护测试：`TestMakefileExportsTrimpath`、`TestRuntimeCallerFilepathAllowlist`）
+
+## SSE 事件流端点
+
+服务端推送事件流（SSE）的写头、帧写出与续传游标走 `github.com/gomooth/pkg/http/sse`（`SetHeaders` / `Cursor` / `WriteEvent` / `WriteEventID` / `WriteComment`，`io.Writer` 口径——service 层可直接写）；范本端点 `GET /admin/example/stream/demo`（`modules/example/adminapi/stream`）。约定五条：
+
+- **内容协商豁免先登记**：事件流的 Accept 非 JSON 媒体类型，守卫链的 RESTFul 段会判 400——面壳挂载相位 `registry.RegisterRESTFulIgnore(port, method, prefix+"/…")`，与路由同一前缀表达式；真实 guard 链下无 token 得 401 而非 400 即豁免生效（守护测试：`TestStreamDemoRESTFulIgnoreRegistered`、`TestStreamDemoGuarded`）
+- **鉴权、归属与参数校验先于写头与首帧**：头一旦发出就不能再改状态码（未守护）
+- **读取中断写 `event: error` 帧**（`data: {"message": …}`）且不写 end 帧——截断伪装成正常结束会让前端把残缺数据当完整（未守护）
+- **客户端断开 / 写失败是流的正常终点**：安静收口返回，不上抛（守护测试：`TestStreamCancelStopsWithoutEnd`）
+- **终态收口帧 `event: end` / `data: {}`、心跳用注释行**；`data` 多行由助手按规范拆成多条 `data:` 行，空 `data` 与含换行的 `event` / `id` / 注释文本报错（守护测试：`TestStreamDemoFrames`）
+
+反向代理须关闭事件流 location 的缓冲（`docs/deployment.md`「端口隔离与 URL 约定」）。事件流路由也不得被 `[server.<port>].cache` 的规则命中——HTTP 缓存件会把整个响应体缓冲成缓存条目，流式推送失效（缓存缺省关闭且规则为白名单，不给事件流路由写规则即无此问题）（未守护）。
 
 ## 性能提醒
 
@@ -68,6 +84,8 @@
 
 注意事项：
 
+- **云日志直写不覆盖日志器就位前的 panic**：`[app.log.ship]` 开启时上云的只是 slog 记录——配置加载前（日志器就位前）的启动 panic 仍只落 stderr，stderr 兜底采集照旧（见 `docs/deployment.md`「日志采集兜底」）。
+- **访问日志的 `trace_id` 属性与 OTel trace 字段并存**：云日志直写的记录里，访问日志行自带的 `trace_id` 属性与 OTel 的 `trace_id`/`span_id` 字段同值并存——前者本地行关联用、后者云端按链路关联用，非缺陷。
 - **HTTP panic 的 trace_id 为显式提取**：panic 展开时 span 已结束，框架 logger 的自动注入（门为 span 是否在录）不再生效，`Recovery` 内直取 SpanContext 拼入日志属性——两种机制并存是结构使然，非冗余。
 - **毒消息（poison message）**：同一条消息让处理器反复 panic 或返回错误时，各引擎缺省重试 3 次，耗尽即落 `failed_listeners`、消息确认、队列继续；修复处理器后用 `failed:replay` 重放。**失败表不可用时**（数据库故障）安置就地退避重试（1 秒起、封顶 30 秒）并限频告警，期间该队列/分区停在这条消息后面，落库成功后才确认，处理器不会重复执行；停机时取消重试，消息不确认、保留待重投；httpsqs 消息已读走，此时无法保留（守护测试：`TestRedisEngineSettleFailureRetriesInPlace`）（其余引擎为实跑与驱动源码结论，未守护）。
 - **panic 请求的访问日志与指标缺口**：`HttpLogger`/`Metrics` 中间件在 panic 展开时跳过（无 defer），该请求无访问日志行、无 `http.server.requests` 打点——Recovery 日志已含 method/path，感知不缺角；如需补齐另行评估。

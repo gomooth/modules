@@ -159,6 +159,21 @@ Redis 未启用不挂载；运行期故障放行+告警
 
 `[[data.persistent.connects]]` 的 `type` 取 `sqlite`（出厂，开箱即用）、`mysql`（含 `tidb`）或 `postgres`，连接串形态见样例配置的三段示例。模板支持并实测的数据库：SQLite3、MySQL 5.7+、PostgreSQL 18+——三种方言经同一迁移入口建表，表注释、`updated_at` 自动刷新、索引命名由入口按方言处理（守护测试：`TestAutoMigratePostgreSQLTableAndComments`、`TestAutoMigratePostgreSQLUpdatedAtTrigger`、`TestAutoMigrateAddsOnUpdateForMySQL`）。`[data.persistent]` 整段不可热重载。各方言的行为差异（字符串比较大小写、变长列长度校验、自增序列）见 `docs/deployment.md`「数据库方言」。
 
+## Redis 连接
+
+`[data.redis]`（主 Redis；整段连接构造期，不可热重载）：
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `enabled` | `false` | 缺省关；关闭态所有 Redis 连接不装配（含 connects） |
+| `addr` / `auth` / `db` | — | 主 Redis 连接（注册名 `default`） |
+| `connects` | 无 | 具名 Redis 连接（`[[data.redis.connects]]`，键 `name`/`addr`/`auth`/`db`）：按名注册进连接管理器，模块经 `[modules.<name>].redis_connect` 引用，多用途连接（独立键空间/独立实例）由此声明 |
+
+- 连接名冲突启动报错：`connects` 彼此重名、或与内置名（`default`/`session:user`/`session:admin`/`cache`）撞名——内置名保留，`cache` 撞名放行会被缓存存储注册静默顶替（守护测试：`TestInitRedisRejectsDuplicateConnects`）。
+- 会话两只连接随主连接装配（`session:user`/`session:admin`），DB 取 `[server.user.session].db`/`[server.admin.session].db`（缺省 10/11——键空间按端口隔离）。
+- 缓存存储连接独立（`[data.cache.redis]`，注册名 `cache`），与主 Redis 可分库。
+- 消费方统一经 `global.Redis().Get(<连接名>)` 取用，连接清单见 `docs/architecture.md`「全局组件访问」（守护测试：`TestRedisManagerDisabled`）。
+
 ## 模块私有段
 
 `[modules.<name>]` 段是模块的私有配置通道（模块名 = 段名 = 包目录名），两种消费形态：
@@ -258,6 +273,36 @@ account 内置可选登录域，`[modules.account].oidc` 段声明式结构体�
 
 安全语义注记见 `docs/notes.md`「安全警告」OIDC 条。
 
+## 日志
+
+`[app.log]`（装配见 `internal/logger`；字段注释另见 `config.example.toml`）：
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `dir` | `storage/logs` | 文件日志目录（按运行形态分子目录）；`stdout_only = true` 时不创建目录与文件（守护测试：`TestLoggerNewStdoutOnlyCreatesNoDir`） |
+| `level` | `info` | 本地日志级别（debug/info/warn/error） |
+| `format` | `text` | 行格式：缺省文本；`json` 写 JSON 行（云上采集普遍按 JSON 解析，容器/采集器形态常与 `stdout_only` 搭配） |
+| `std_print` | `false` | 落文件的同时镜像一份到控制台 |
+| `stdout_only` | `false` | **只写控制台、不落文件**——不创建目录与文件，`std_print` 此时无意义；容器 + 采集器形态与 `format = "json"` 搭配（守护测试：`TestLoggerNewStdoutOnlyCreatesNoDir`） |
+| `http_log` | `true` | 是否打印 http 访问日志 |
+| `http_log_only_error` | `true` | 是否仅打印 http 错误日志 |
+
+`[app.log.ship]` 进程内 OTLP/HTTP 直写云端日志（缺省关；管道装配见 `internal/telemetry`）：
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `enabled` | `false` | 总开关；`true` 而 `endpoint` 为空仅启动告警（日志不上云，本地落盘照旧），不报错（守护测试：`TestInitShipEnabledEmptyEndpointWarns`） |
+| `endpoint` | `""` | OTLP/HTTP 接入点。**无前缀取 HTTPS**（云厂商接入点默认 TLS——与 `[app.trace].otlp_endpoint` 无前缀走明文相反），`http://` 前缀走明文；带 URL 路径时整串作 URL（如 `https://<host>/opentelemetry/v1/logs`，无 scheme 的路径形态自动补 `https://`），路径为空或 `/` 用缺省口 `/v1/logs`；解析失败或缺 host 启动报错、不静默回落 localhost（守护测试：`TestBuildLoggerProviderRejectsInvalidEndpoint`、`TestBuildLoggerProviderEndpointWithURLPath`） |
+| `level` | `""`（= 同本地 `level`） | 上报级别（debug/info/warn/error，大小写不敏感）；非法取值启动告警并回落本地级别（守护测试：`TestInitShipLevelInvalidFallsBackWithWarn`） |
+| `headers` | 空 | 随请求附带的 HTTP 头（鉴权与目标标识，如腾讯云 CLS 的 `Authorization` 与 `topic_id`）；密钥经变量引用注入、明文不进配置文件 |
+
+- **不热重载**：`[app.log]` 整段（含 `[app.log.ship]`）在不可热清单内，改动需重启；重载触及即整次拒绝（与 `[app.trace]` 同口径，见「热重载边界」）（守护测试：`TestDiffUnhotReloadable_LogShipChange`）。
+- **变量引用纪律**：`headers` 值的展开发生在配置加载期、与 `enabled` 无关——`${VAR:?…}` 强制引用会让变量在 ship 关闭时也成必填；接云日志用 `${VAR}` / `${VAR:-缺省}`（语法见「变量引用」）。
+- **与 `[app.trace]` 的关系**：ship 开启而 `[app.trace]` 关闭时启动告警——上报记录带不上 `trace_id`/`span_id`，云端按 trace 关联的前提是本地先开 trace（守护测试：`TestInitShipEnabledTraceDisabledWarns`）。
+- **上报内容**：记录带 severity number/text（DEBUG=5、INFO=9、WARN=13、ERROR=17、FATAL=21——高于 Error 的自定义 slog 档位），body 为日志消息，属性为预绑属性加记录属性（属性组展平为 `g.k`）；请求链路上的记录带 `trace_id`/`span_id`（span 已结束仍带）；资源属性四项（`service.version` 为空时不挂）——`service.name` 取 `[app].id`（留空回落二进制名）、`service.version` 取构建版本、`deployment.environment` 取 `[app].env`、`app.run_mode` 取运行形态；日志管道构建之前的启动期记录只进本地输出、不 ship。
+- **量与失败语义**：上报经有界队列（缺省 2048 条，满时丢最旧——「丢弃记录」告警经 otel 内部 logger 落 stderr、不进应用日志）；导出失败经 otel 错误处理器记一条 `otel error` 行，**只落本地、不再入上云队列**（落文件、`stdout_only` 形态落控制台——否则错误行会被再次送进同一导出管道，连接级故障下自激并挤占队列、把真实记录挤掉），错误行节奏分两类——仅 HTTP 429/502/503/504 属可重试失败，按缺省退避窗口重试（5 秒起、封顶 30 秒、1 分钟后放弃），约每分钟一条；连接级失败（连接拒绝、DNS 解析失败、TLS 握手错——如 endpoint 漏 `http://` 前缀指到明文 collector、自签证书不受信）**不重试**，导出即刻报错、批量导出缺省每秒一轮，即约每秒一条——只在本地可见，队列里始终只有真实记录，云端恢复后的尾批不受影响。停机先摘 ship 挂件再 flush 尾批（守护测试：`TestAttachShipHandlerForwardsAndFlushesOnRelease`、`TestOtelErrorBypassesShip`）。
+- **二选一**：ship 是进程内直写云端——开启后不要再对同一份日志另挂采集器上云（双份入库）；采集器路径与接入配方见 `docs/deployment.md`「云日志接入」。
+
 ## 链路追踪
 
 `[app.trace]`（装配见 `internal/telemetry`；字段注释另见 `config.example.toml`）：
@@ -299,7 +344,7 @@ account 内置可选登录域，`[modules.account].oidc` 段声明式结构体�
 
 新配置段漏登记两表即红（守护测试：`TestHotReloadBoundaryCoversAllSections`）。不可热段清单：
 
-- `[app.log]` **整段**（日志级别在 logger 构造期烤进 handler——热改不生效，须重启）
+- `[app.log]` **整段**（日志级别在 logger 构造期烤进 handler、`[app.log.ship]` 在管道装配期接线——热改不生效，须重启；守护测试：`TestDiffUnhotReloadable_LogShipChange`）
 - `app.env`、`app.id`、`app.secret`、`app.session_mode`、`app.access_token_ttl`、`app.idgen_worker_id`、`app.encryption_key`、`app.watch_config_enabled`、`app.config_poll_interval`（轮询器启动期读入）、`app.pprof_*`、`[app.trace]`、`[app.metrics]`、`[app.admin]`
 - `server.<port>.addr` / `isolation` / `shutdown_timeout` / `[server.<port>].session` / `[server.<port>].cache`（整段：连接、时长与规则挂载期构造）/ 限流限额 / 幂等窗口
 - `[data.persistent]`、`[data.redis]`、`[data.locker]`、`[data.cache]`（连接构造期）
@@ -362,11 +407,11 @@ account 内置可选登录域，`[modules.account].oidc` 段声明式结构体�
 
 ```bash
 export TEST_CONFIG_PATH=/path/to/config.toml   # 仅测试进程生效（testhelper 配置发现优先级之一）
-export TEST_REDIS_ADDR=redis:6379              # testhelper：五处 redis 段地址改写为该值（去首尾空白）
+export TEST_REDIS_ADDR=redis:6379              # testhelper：六处 redis 段地址改写为该值（去首尾空白）
 export PG_TEST_DSN='host=postgres user=postgres password=ci-only dbname=platform port=5432 sslmode=disable'  # testhelper：platform 连接切 PostgreSQL；配置须含 platform 连接，否则报错
 ```
 
-后两个变量由 testhelper 在配置加载之后、数据库初始化之前消费（`-short` 单测档不触发）：`TEST_REDIS_ADDR` 写五处 redis 段地址——`[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`（守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；`PG_TEST_DSN` 把名为 `platform` 的持久化连接切到 PostgreSQL（驱动置 `postgres`、DSN 换为该值），配置缺该连接名则 setup 报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。redis/cache/locker 三档启用位同样随 setup 选项程序化写入（守护测试：`TestSetupInfraOverridesEnableTriad`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时由 testhelper 注入固定测试值、非空保持原值（守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）。
+后两个变量由 testhelper 在配置加载之后、数据库初始化之前消费（`-short` 单测档不触发）：`TEST_REDIS_ADDR` 写六处 redis 段地址——`[data.redis]`（含 `[[data.redis.connects]]` 具名连接）、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`（守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；`PG_TEST_DSN` 把名为 `platform` 的持久化连接切到 PostgreSQL（驱动置 `postgres`、DSN 换为该值），配置缺该连接名则 setup 报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。redis/cache/locker 三档启用位同样随 setup 选项程序化写入（守护测试：`TestSetupInfraOverridesEnableTriad`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时由 testhelper 注入固定测试值、非空保持原值（守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）。
 
 测试进程（`testhelper` 的 setup）禁用 `.env`：主文件同目录的开发者 `.env` 不泄进测试——变量引用取不到它的值，它的 `<前缀>_APP_ENV` 也不翻转测试档位（测试档位由 `SetupOptions.Env` 以旗标级注入，守护测试：`TestSetupEnvDrivesOverlayDiscovery`、`TestSetupIgnoresDotenvNextToConfig`）。
 

@@ -53,16 +53,20 @@ func setupDB(t *testing.T) {
 	setAdminSessionRedis(t)
 }
 
-// setAdminSessionRedis 用 miniredis 顶替管理端会话客户端（踢下线标记的存取
-// 装配），原值经 t.Cleanup 还原。
+// setAdminSessionRedis 用 miniredis 顶替管理端会话连接（踢下线标记的存取
+// 装配，Register 覆盖在先注册），先前注册态经 t.Cleanup 还原。
 func setAdminSessionRedis(t *testing.T) {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	saved := global.AdminSessionStoreClient
-	global.AdminSessionStoreClient = client
+	prev, prevErr := global.Redis().Get(global.RedisSessionAdmin)
+	require.NoError(t, global.Redis().Register(global.RedisSessionAdmin, client))
 	t.Cleanup(func() {
-		global.AdminSessionStoreClient = saved
+		if prevErr == nil {
+			_ = global.Redis().Register(global.RedisSessionAdmin, prev)
+		} else {
+			_ = global.Redis().Unregister(global.RedisSessionAdmin)
+		}
 		_ = client.Close()
 	})
 }
@@ -155,7 +159,7 @@ func TestToEntityNilLoginAt(t *testing.T) {
 	}
 }
 
-// —— 角色零值放行（管理端可表达纯 user 角色账号）——
+// SECTION: 角色零值放行（管理端可表达纯 user 角色账号）
 
 // TestRoleUserCrudLifecycle 管理端创建/修改纯 user 角色账号：genre 0
 // （RoleUser）是合法角色不是「未选」哨兵——曾经被 genresFromRequest 过滤
@@ -250,7 +254,7 @@ func TestAdminPasswordMinLength(t *testing.T) {
 	assert.NoError(t, ok.Validate(), "六位密码应放行")
 }
 
-// —— 建用户 / 改用户响应与库内角色一致 ——
+// SECTION: 建用户 / 改用户响应与库内角色一致
 
 // removeUserByAccount 按账号硬删测试用户及其角色、统计行（清理失败即用例失败）。
 func removeUserByAccount(t *testing.T, account string) {
@@ -258,7 +262,7 @@ func removeUserByAccount(t *testing.T, account string) {
 	require.NoError(t, dao.RemoveUserByAccountForTest(account))
 }
 
-// 创建响应的角色等于库内角色（含隐含的普通用户角色）。
+// TestCreateResponseReflectsStoredGenres 创建响应的角色等于库内角色（含隐含的普通用户角色）。
 func TestCreateResponseReflectsStoredGenres(t *testing.T) {
 	setupDB(t)
 	removeUserByAccount(t, "resp-create-1")
@@ -271,7 +275,7 @@ func TestCreateResponseReflectsStoredGenres(t *testing.T) {
 	assert.Equal(t, []int8{int8(attr.RoleUser), int8(attr.RoleSuper)}, got.Genres)
 }
 
-// 修改响应的角色等于修改后的库内角色。
+// TestModifyResponseReflectsStoredGenres 修改响应的角色等于修改后的库内角色。
 func TestModifyResponseReflectsStoredGenres(t *testing.T) {
 	setupDB(t)
 	removeUserByAccount(t, "resp-modify-1")
@@ -291,7 +295,7 @@ func TestModifyResponseReflectsStoredGenres(t *testing.T) {
 	assert.Equal(t, []int8{int8(attr.RoleUser)}, got.Genres)
 }
 
-// 重复角色值不撞唯一索引。
+// TestModifyAcceptsDuplicateGenres 重复角色值不撞唯一索引。
 func TestModifyAcceptsDuplicateGenres(t *testing.T) {
 	setupDB(t)
 	removeUserByAccount(t, "resp-dup-1")
@@ -358,7 +362,7 @@ func TestModifyRecalculatesCheckedGenre(t *testing.T) {
 	assert.Equal(t, uint8(attr.RoleUser), got.CheckedGenre, "现值（普通用户）仍在新角色集内应保持，不被抬为超管") // 再 Modify Genres=[0,1]
 }
 
-// —— 邮箱全链路（创建回显 / 修改三态 / 关键词搜索）——
+// SECTION: 邮箱全链路（创建回显 / 修改三态 / 关键词搜索）
 
 // TestCreateModifyEmailEndToEnd 邮箱创建与修改全链路：创建带 email 响应回显；
 // 修改不带 email（nil）保留原值、传空串清空、传非空覆盖。
@@ -482,7 +486,7 @@ func TestPaginateKeywordLiteralWildcard(t *testing.T) {
 	assert.Equal(t, []string{"kw-alpha"}, search("kw-alp"), "keyword=kw-alp 应命中账号含该子串的用户")
 }
 
-// —— 修改用户即时踢下线（禁用 / 重新启用 / 降权触发）——
+// SECTION: 修改用户即时踢下线（禁用 / 重新启用 / 降权触发）
 
 // TestModifyTriggersKickOnDisableAndDowngrade 修改触发踢下线：state 与角色
 // 都不变的修改不打标；禁用（state 1→0）打短期封禁标记；重新启用（0→1）撤标；
@@ -588,9 +592,14 @@ func TestKickAdminSessionsDegradesWithoutRedis(t *testing.T) {
 	// 保留账号先落位：禁用路径只对普通用户成立（固定主键 1 不可禁用），须先于
 	// 本用例的自增用户
 	seedReservedID1User(t, "kick-noredis-reserved-1")
-	saved := global.AdminSessionStoreClient
-	global.AdminSessionStoreClient = nil
-	t.Cleanup(func() { global.AdminSessionStoreClient = saved })
+	// 模拟会话 Redis 未装配（未注册即 disabled），先前注册态经 t.Cleanup 还原
+	prevAdmin, prevErr := global.Redis().Get(global.RedisSessionAdmin)
+	_ = global.Redis().Unregister(global.RedisSessionAdmin)
+	t.Cleanup(func() {
+		if prevErr == nil {
+			_ = global.Redis().Register(global.RedisSessionAdmin, prevAdmin)
+		}
+	})
 
 	// 禁用请求带超管操作者身份（缺身份的禁用被防线拒绝，与本用例无关）
 	ctx := sharedaudit.WithActor(context.Background(), sharedaudit.Actor{UserID: 1, Account: "boss"})
@@ -614,7 +623,7 @@ func TestKickAdminSessionsDegradesWithoutRedis(t *testing.T) {
 	assert.Equal(t, int8(0), got.State, "禁用修改应正常落库")
 }
 
-// —— 软删端点防线（保留账号 / 超管目标 / 自操作 / 操作者身份）与超管判定原语 ——
+// SECTION: 软删端点防线（保留账号 / 超管目标 / 自操作 / 操作者身份）与超管判定原语
 
 // seedDeleteUser 建一个测试用户（角色随建）并按账号登记用后清理，返回主键。
 func seedDeleteUser(t *testing.T, account string, genres ...int8) uint {
@@ -790,7 +799,8 @@ func TestSuperPrimitivesFailDirections(t *testing.T) {
 	}})
 	assert.True(t, isSuperUser(ctx, 7, plain), "钩子出错目标侧按超管处理（宁可不删）")
 
-	// —— 操作者侧 ——
+	// SECTION: 操作者侧
+
 	registry.ResetForTest()
 
 	// 未注入：按库内角色行；读失败按假；固定主键 1 恒真
@@ -817,7 +827,7 @@ func TestSuperPrimitivesFailDirections(t *testing.T) {
 	assert.True(t, isSuperActor(ctx, sharedaudit.Actor{UserID: 1}), "固定主键 1 恒超管（钩子出错不影响）")
 }
 
-// —— 修改用户防线（自禁用 / 保留账号 / 超管保护）与账号名占位（含软删行）——
+// SECTION: 修改用户防线（自禁用 / 保留账号 / 超管保护）与账号名占位（含软删行）
 
 // userState 读用户当前状态（默认 scope）：被拒的修改不得改动状态。
 func userState(t *testing.T, id uint) int8 {
@@ -1074,21 +1084,30 @@ func TestSuperCheckFailureDirections(t *testing.T) {
 	require.NoError(t, modify(1, userGenre, superGenre), "固定主键 1 的操作者不经钩子，钩子出错仍应放行")
 }
 
-// TestWrapUpdateErr 改用户落库错误出口：撞唯一约束（三方言形态，经 DAO 包装后
-// 仍可识别）折叠为账号占用码——占用预检通过后、落库前账号被并发请求占住，
-// 预检拦不住、由唯一索引兜底；其余落库错误按保存失败包装。
+// TestWrapUpdateErr 改用户落库错误出口：撞唯一约束折叠为账号占用码——占用预检
+// 通过后、落库前账号被并发请求占住，预检拦不住、由唯一索引兜底；其余落库错误
+// 按保存失败包装。撞键取自当前方言的真实落库（临时表两次插入同一唯一值），
+// 经 DAO 同款 xerror 包装后仍须识别——framework/dberror 按驱动错误类型判定，
+// 不依赖消息文本。
 func TestWrapUpdateErr(t *testing.T) {
-	for name, raw := range map[string]string{
-		"mysql":    "Error 1062: Duplicate entry 'x' for key 'users.account'",
-		"sqlite":   "UNIQUE constraint failed: users.account",
-		"postgres": "ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)",
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := wrapUpdateErr(xerror.WrapWithXCode(errors.New(raw), xcode.DBFailed))
-			assert.True(t, xerror.IsXCode(err, moecode.UserAccountArchived), "撞唯一约束应折叠为 11018，实际: %v", err)
-		})
-	}
+	setupDB(t)
 
-	err := wrapUpdateErr(xerror.WrapWithXCode(errors.New("connection refused"), xcode.DBFailed))
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+
+	const table = "wrap_update_err_probe"
+	require.NoError(t, db.Exec("DROP TABLE IF EXISTS "+table).Error)
+	require.NoError(t, db.Exec("CREATE TABLE "+table+" (name VARCHAR(63) NOT NULL UNIQUE)").Error)
+	t.Cleanup(func() { _ = db.Exec("DROP TABLE IF EXISTS " + table).Error })
+
+	// 真实撞键：同值二次插入触发当前方言的唯一约束冲突
+	require.NoError(t, db.Exec("INSERT INTO "+table+" (name) VALUES (?)", "dup").Error)
+	dup := db.Exec("INSERT INTO "+table+" (name) VALUES (?)", "dup")
+	require.Error(t, dup.Error, "二次插入同唯一值应触发唯一约束冲突")
+
+	err = wrapUpdateErr(xerror.WrapWithXCode(dup.Error, xcode.DBFailed))
+	assert.True(t, xerror.IsXCode(err, moecode.UserAccountArchived), "撞唯一约束应折叠为 11018，实际: %v", err)
+
+	err = wrapUpdateErr(xerror.WrapWithXCode(errors.New("connection refused"), xcode.DBFailed))
 	assert.True(t, xerror.IsXCode(err, ecode.ErrorSavedData), "其余落库错误应按保存失败包装，实际: %v", err)
 }

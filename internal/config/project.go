@@ -7,7 +7,7 @@ import (
 	"server-api/internal/logger"
 )
 
-// 项目配置
+// ProjectConfig 项目配置（config.toml 顶层结构）。
 type ProjectConfig struct {
 	// 服务配置
 	Server struct {
@@ -281,6 +281,9 @@ type corsConfig struct {
 // ModuleConfig 模块私有配置。
 type ModuleConfig struct {
 	DBConnect string `toml:"db_connect"` // 数据库连接名（默认 platform；平台级键，模块结构体不得声明）
+	// RedisConnect 模块 Redis 连接名：缺省 default，指向 [data.redis.connects]
+	// 里的连接（平台级键，模块结构体不得声明）
+	RedisConnect string `toml:"redis_connect"`
 	// Config 模块声明了配置结构体（RegisterModuleConfig）时，段内键解码后的
 	// 结构体值；未声明结构体的模块为 nil，段内键走 Extras。
 	Config any `toml:"-"`
@@ -307,6 +310,19 @@ type dBConnectConfig struct {
 // wait/connect_timeout 四键全仓零消费已退役；存量配置带旧键忽略并告警）
 type redisConfig struct {
 	Enabled  bool   `toml:"enabled"`
+	Addr     string `toml:"addr"` // 地址
+	Password string `toml:"auth"` // 密码
+	DB       int    `toml:"db"`   // 数据库
+
+	// Connects 具名 Redis 连接：供模块经 redis_connect 按名取用（键形态与
+	// 单连接键一致；模块未配置 redis_connect 时回落上级单连接键）
+	Connects []redisConnectConfig `toml:"connects"`
+}
+
+// redisConnectConfig 具名 Redis 连接（[data.redis.connects]），键名同
+// redisConfig 的单连接键。
+type redisConnectConfig struct {
+	Name     string `toml:"name"` // 连接名称
 	Addr     string `toml:"addr"` // 地址
 	Password string `toml:"auth"` // 密码
 	DB       int    `toml:"db"`   // 数据库

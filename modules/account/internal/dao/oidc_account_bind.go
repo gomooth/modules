@@ -39,21 +39,27 @@ type oidcAccountBind struct {
 	searcher dbrepo.ISearcher[model.OIDCAccountBind, filter.OIDCBind]
 }
 
+// NewOIDCAccountBind 构造 OIDC 绑定 DAO（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewOIDCAccountBind() IOIDCAccountBind {
-	result := &oidcAccountBind{}
-
-	db, _ := global.Database().Get(DBName())
-	dao, _ := dbrepo.NewDAO[model.OIDCAccountBind](db)
-	searcher, _ := dbrepo.NewSearcher[model.OIDCAccountBind, filter.OIDCBind](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &oidcAccountBind{}
+	}
+	result := &oidcAccountBind{db: db}
+	dao, err := dbrepo.NewDAO[model.OIDCAccountBind](db)
+	if err != nil {
+		return &oidcAccountBind{}
+	}
+	searcher, err := dbrepo.NewSearcher[model.OIDCAccountBind, filter.OIDCBind](db,
 		dbrepo.WithFilterTransfer[model.OIDCAccountBind, filter.OIDCBind](result.buildFilter),
 		dbrepo.WithSortMapping[model.OIDCAccountBind, filter.OIDCBind](result.getSortMapping()),
 	)
-
-	return &oidcAccountBind{
-		db:       db,
-		dao:      dao,
-		searcher: searcher,
+	if err != nil {
+		return &oidcAccountBind{}
 	}
+	result.dao = dao
+	result.searcher = searcher
+	return result
 }
 
 func (b *oidcAccountBind) buildFilter(filter *filter.OIDCBind, db *gorm.DB) *gorm.DB {
@@ -105,10 +111,16 @@ func (b *oidcAccountBind) getSortMapping() *dbquery.SortMapping {
 }
 
 func (b *oidcAccountBind) First(ctx context.Context, id uint) (*model.OIDCAccountBind, error) {
+	if b.dao == nil {
+		return nil, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	return b.dao.First(ctx, id)
 }
 
 func (b *oidcAccountBind) FirstByProviderSubject(ctx context.Context, providerID uint, subject string) (*model.OIDCAccountBind, error) {
+	if b.db == nil {
+		return nil, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if providerID == 0 || len(subject) == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -126,6 +138,9 @@ func (b *oidcAccountBind) FirstByProviderSubject(ctx context.Context, providerID
 }
 
 func (b *oidcAccountBind) FirstByProviderUser(ctx context.Context, providerID uint, userID uint) (*model.OIDCAccountBind, error) {
+	if b.db == nil {
+		return nil, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if providerID == 0 || userID == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -144,6 +159,9 @@ func (b *oidcAccountBind) FirstByProviderUser(ctx context.Context, providerID ui
 
 // ListByUser 用户全部绑定（按绑定先后 id ASC）。
 func (b *oidcAccountBind) ListByUser(ctx context.Context, userID uint) ([]*model.OIDCAccountBind, error) {
+	if b.db == nil {
+		return nil, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if userID == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -159,6 +177,9 @@ func (b *oidcAccountBind) ListByUser(ctx context.Context, userID uint) ([]*model
 }
 
 func (b *oidcAccountBind) CountByUser(ctx context.Context, userID uint) (int64, error) {
+	if b.db == nil {
+		return 0, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if userID == 0 {
 		return 0, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -173,6 +194,9 @@ func (b *oidcAccountBind) CountByUser(ctx context.Context, userID uint) (int64, 
 }
 
 func (b *oidcAccountBind) CountByProvider(ctx context.Context, providerID uint) (int64, error) {
+	if b.db == nil {
+		return 0, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if providerID == 0 {
 		return 0, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -187,12 +211,18 @@ func (b *oidcAccountBind) CountByProvider(ctx context.Context, providerID uint) 
 }
 
 func (b *oidcAccountBind) Paginate(ctx context.Context, option dbquery.IQuery[filter.OIDCBind]) ([]*model.OIDCAccountBind, uint, error) {
+	if b.searcher == nil {
+		return nil, 0, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	return b.searcher.Paginate(ctx, option)
 }
 
 // Create 绑定写入：先清软删撞键行再落新行（两条唯一索引均为全量唯一、不豁免
 // 软删行——先清后插让解绑后的外部身份可重新绑定，三方言一致）。
 func (b *oidcAccountBind) Create(ctx context.Context, record *model.OIDCAccountBind) error {
+	if b.db == nil {
+		return xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if record == nil {
 		return xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -208,10 +238,16 @@ func (b *oidcAccountBind) Create(ctx context.Context, record *model.OIDCAccountB
 }
 
 func (b *oidcAccountBind) Save(ctx context.Context, record *model.OIDCAccountBind) error {
+	if b.dao == nil {
+		return xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	return b.dao.Save(ctx, record)
 }
 
 func (b *oidcAccountBind) Delete(ctx context.Context, id uint) (int64, error) {
+	if b.dao == nil {
+		return 0, xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	return b.dao.Delete(ctx, id)
 }
 
@@ -233,6 +269,9 @@ func clearSoftDeletedBinds(tx *gorm.DB, record *model.OIDCAccountBind) error {
 // 用户→统计→角色→绑定依次入 tx，任一步失败整事务回滚——自动建号撞
 // oidc_account_binds 唯一索引时不遗留孤儿 users 行。
 func (b *oidcAccountBind) CreateUserAndBind(ctx context.Context, user *model.User, stat *model.UserStat, genres []int8, bind *model.OIDCAccountBind) error {
+	if b.db == nil {
+		return xerror.New("account dao.oidcAccountBind: database connection " + DBName() + " unavailable")
+	}
 	if user == nil || user.ID > 0 || stat == nil || bind == nil || bind.ID > 0 || len(genres) == 0 {
 		return xerror.NewXCode(xcode.DBRequestParamError)
 	}

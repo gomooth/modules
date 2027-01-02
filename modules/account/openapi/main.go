@@ -11,6 +11,8 @@ import (
 // （cmd/server 经 registry 登记探针子集，无 /storage 静态）；
 // 面级中间件（限流）归 openapiport 端口装配。
 func Register(router *gin.Engine) {
+
 	// NOTE: 域 Register 在此组合（import + 调用；受保护组的中间件组合留面壳）
+
 	signatures.Register(router)
 }

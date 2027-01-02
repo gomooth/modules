@@ -15,7 +15,7 @@ import (
 func flushLoginRateLimitKeys(t *testing.T) {
 	t.Helper()
 
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	if err != nil {
 		return
 	}

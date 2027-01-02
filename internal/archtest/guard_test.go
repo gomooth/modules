@@ -91,7 +91,7 @@ func faceOf(pkg string) (module, face string, ok bool) {
 	return m[1], m[2], true
 }
 
-// R1：平台层 internal/* 禁止 import 任何模块（零例外）。
+// TestPlatformNoModuleImport 守护 R1：平台层 internal/* 禁止 import 任何模块（零例外）。
 func TestPlatformNoModuleImport(t *testing.T) {
 	for pkg, ds := range loadDeps(t) {
 		if !strings.HasPrefix(pkg, "server-api/internal/") {
@@ -105,7 +105,7 @@ func TestPlatformNoModuleImport(t *testing.T) {
 	}
 }
 
-// R2：模块间只准 import 对方 facade 根包（server-api/modules/<name> 精确路径），
+// TestCrossModuleOnlyFacade 守护 R2：模块间只准 import 对方 facade 根包（server-api/modules/<name> 精确路径），
 // 任何子包（internal/面）跨模块 import 即违规。cmd/（装配层）与 modules 根清单豁免。
 func TestCrossModuleOnlyFacade(t *testing.T) {
 	for pkg, ds := range loadDeps(t) {
@@ -181,7 +181,7 @@ func TestServicePackagesIsolated(t *testing.T) {
 	}
 }
 
-// 合成图单测：钉死提升方向豁免与双向违例（防守护回退到全量互斥漏归一、
+// TestCheckServicePackagesIsolatedSynthetic 合成图单测：钉死提升方向豁免与双向违例（防守护回退到全量互斥漏归一、
 // 或放宽到无向豁免漏反向依赖）。
 func TestCheckServicePackagesIsolatedSynthetic(t *testing.T) {
 	deps := map[string][]string{
@@ -229,7 +229,7 @@ func checkFacesDoNotImportFaces(deps map[string][]string) []string {
 	return violations
 }
 
-// R4：面间互不 import（任何模块的面，包括同模块；同面族根/子包互引豁免）。
+// TestFacesDoNotImportFaces 守护 R4：面间互不 import（任何模块的面，包括同模块；同面族根/子包互引豁免）。
 func TestFacesDoNotImportFaces(t *testing.T) {
 	if vs := checkFacesDoNotImportFaces(loadDeps(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -257,7 +257,7 @@ func checkBusinessNoFaceImport(deps map[string][]string) []string {
 	return violations
 }
 
-// R5：业务包（modules/*/internal/**）不依赖任何面。
+// TestBusinessNoFaceImport 守护 R5：业务包（modules/*/internal/**）不依赖任何面。
 func TestBusinessNoFaceImport(t *testing.T) {
 	if vs := checkBusinessNoFaceImport(loadDeps(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -350,7 +350,8 @@ func TestCheckFacesDoNotImportFacesSynthetic(t *testing.T) {
 	}
 }
 
-// —— R6/R7/R8 模块协议守护（源码文本扫描）：——
+// SECTION: R6/R7/R8 模块协议守护（源码文本扫描）
+
 // 与 R1-R5 的 import 图机制不同，这三条管「import 路径合法但用途违规」的文本级红线：
 // 手建目录漏 var Module 协议、清单外消费他模块 .Module、测试外换 .Facade 替身。
 
@@ -418,7 +419,7 @@ func checkModuleProtocol(root string) []string {
 	return violations
 }
 
-// R6：modules/*/ 每个模块根包必须暴露 var Module。
+// TestModuleRootProtocol 守护 R6：modules/*/ 每个模块根包必须暴露 var Module。
 func TestModuleRootProtocol(t *testing.T) {
 	if vs := checkModuleProtocol(projectRoot(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -464,7 +465,7 @@ func checkModuleUsageOutsideManifest(root string) []string {
 	return violations
 }
 
-// R7：清单外源码禁止引用他模块 .Module。
+// TestModuleUsageOnlyInManifest 守护 R7：清单外源码禁止引用他模块 .Module。
 func TestModuleUsageOnlyInManifest(t *testing.T) {
 	if vs := checkModuleUsageOutsideManifest(projectRoot(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -509,7 +510,7 @@ func checkFacadeAssignOutsideTests(root string) []string {
 	return violations
 }
 
-// R8：非测试源码禁止对 .Facade 赋值。
+// TestFacadeAssignOnlyInTests 守护 R8：非测试源码禁止对 .Facade 赋值。
 func TestFacadeAssignOnlyInTests(t *testing.T) {
 	if vs := checkFacadeAssignOutsideTests(projectRoot(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -518,7 +519,8 @@ func TestFacadeAssignOnlyInTests(t *testing.T) {
 	}
 }
 
-// —— 合成树单测（R6/R7/R8）：——
+// SECTION: 合成树单测（R6/R7/R8）
+
 // 这三条守护是源码文本扫描（与 R1-R5 的 import 图不同机制），合成用例把假模块
 // 源码落盘临时目录、以该目录为 root 走真实扫描路径，钉死判定语义（豁免边界与
 // 防误报），防守护空转回退。
@@ -712,7 +714,7 @@ func TestCheckFacadeAssignOutsideTestsSynthetic(t *testing.T) {
 	}
 }
 
-// R9：模块面壳禁挂面级中间件（零 router.Use）——
+// TestFaceShellNoPortMiddlewareUse 守护 R9：模块面壳禁挂面级中间件（零 router.Use）——
 // 面级件归端口装配（openapi 面住 internal/server/openapiport；user/admin
 // 经 registry.RegisterPortMiddleware 注册、端口 setup 取挂），面壳只组合
 // 域 Register 与受保护组。gin Use 只覆盖后续注册的路由、面挂载序 =
@@ -781,7 +783,7 @@ func checkSharedNoModuleImport(deps map[string][]string) []string {
 	return violations
 }
 
-// R10：shared/* 禁止 import 任何模块。
+// TestSharedNoModuleImport 守护 R10：shared/* 禁止 import 任何模块。
 func TestSharedNoModuleImport(t *testing.T) {
 	if vs := checkSharedNoModuleImport(loadDeps(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -810,7 +812,7 @@ func checkTesthelperNotImportedByProduction(deps map[string][]string) []string {
 	return violations
 }
 
-// R11：testhelper 禁止被生产代码 import。
+// TestTesthelperNotImportedByProduction 守护 R11：testhelper 禁止被生产代码 import。
 func TestTesthelperNotImportedByProduction(t *testing.T) {
 	if vs := checkTesthelperNotImportedByProduction(loadDeps(t)); len(vs) > 0 {
 		for _, v := range vs {
@@ -819,7 +821,9 @@ func TestTesthelperNotImportedByProduction(t *testing.T) {
 	}
 }
 
-// —— 合成图单测（R11）：钉死「非测试 import 即违规、含子包、无豁免」，防守护空转回退。——
+// SECTION: 合成图单测（R11）
+
+// 钉死「非测试 import 即违规、含子包、无豁免」，防守护空转回退。
 
 func TestCheckTesthelperNotImportedByProductionSynthetic(t *testing.T) {
 	cases := []struct {
@@ -929,7 +933,8 @@ func TestCheckSharedNoModuleImportSynthetic(t *testing.T) {
 	}
 }
 
-// —— R9 能力包禁直接依赖 gorm（源码文本扫描，同 R6-R8 机制）：——
+// SECTION: R9 能力包禁直接依赖 gorm（源码文本扫描，同 R6-R8 机制）
+
 // service 层只见领域语义与编排，DB 操作全部落 DAO（复杂事务下沉 DAO 方法，
 // 规则见 .claude/rules/service-standard.md）；此前仅约定句、无守护。落位标记：
 // modules/*/internal/service/ 非测试 .go 含 `gorm.io/gorm` import 即违规——

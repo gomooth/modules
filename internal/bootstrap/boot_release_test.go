@@ -12,6 +12,7 @@ import (
 	"server-api/internal/global"
 	"server-api/internal/registry"
 	"server-api/internal/telemetry"
+	"server-api/testhelper"
 )
 
 // TestBootFailureReleases 启动中段失败（迁移后钩子段）必须走资源释放：
@@ -35,7 +36,10 @@ func TestBootFailureReleases(t *testing.T) {
 		return errors.New("boot hook boom")
 	})
 
-	err := Boot(Param{})
+	confPath, err := testhelper.ConfigPathOrExample()
+	require.NoError(t, err)
+
+	err = Boot(Param{ConfigFilename: confPath})
 	require.Error(t, err, "失败钩子应使 Boot 返回错误")
 	assert.Contains(t, err.Error(), "boot hook")
 
@@ -77,7 +81,10 @@ func TestBootWorkerRunsOnlyWorkerScopedHooks(t *testing.T) {
 		return boom
 	})
 
-	err := Boot(Param{Mode: registry.ModeWorker})
+	confPath, err := testhelper.ConfigPathOrExample()
+	require.NoError(t, err)
+
+	err = Boot(Param{ConfigFilename: confPath, Mode: registry.ModeWorker})
 
 	require.Error(t, err, "consumer 作用域钩子失败应使 Boot 返回错误")
 	assert.ErrorIs(t, err, boom, "错误应保留钩子原错误")

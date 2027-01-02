@@ -9,8 +9,10 @@ import (
 	svc "server-api/modules/account/internal/service/admin/auth"
 )
 
+// Controller 管理端认证域控制器（登录/登出/改密/刷新凭证）。
 type Controller struct{}
 
+// Token 登录签发访问凭证（公开端点：账密换 token）。
 func (c *Controller) Token(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -41,6 +43,7 @@ func (c *Controller) Token(ctx *gin.Context) {
 	rru.Post(token)
 }
 
+// Logout 注销当前登录用户的管理端会话。
 func (c *Controller) Logout(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 
@@ -48,6 +51,7 @@ func (c *Controller) Logout(ctx *gin.Context) {
 	rru.Delete(err)
 }
 
+// ChangePwd 修改当前登录用户密码。
 func (c *Controller) ChangePwd(ctx *gin.Context) {
 	rru := helper.NewResponse(ctx, true)
 

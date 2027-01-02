@@ -42,7 +42,7 @@ func newNonceGuard() *nonceGuard {
 	nonceSharedMu.Lock()
 	defer nonceSharedMu.Unlock()
 	if nonceSharedGuard == nil {
-		client, err := global.RedisClient()
+		client, err := global.Redis().Get(global.RedisDefault)
 		if err != nil {
 			nonceSharedGuard = newNonceGuardWith(nil)
 		} else {

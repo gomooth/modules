@@ -166,6 +166,35 @@ func TestUnreachableDBSemantics(t *testing.T) {
 	require.Error(t, err, "查询面连接不可达应报错（不静默空结果）")
 }
 
+// TestAuditLogListOrderDesc 列表缺省排序 id DESC（最新在前）：写入序与列表序
+// 严格倒置——排序经 searcher 的 SortMapping 默认排序承载（List 查询规格不传
+// WithSorts，缺省 id DESC 不得静默丢失）。
+func TestAuditLogListOrderDesc(t *testing.T) {
+	db, err := global.Database().Get(dao.DBName())
+	require.NoError(t, err)
+	require.NoError(t, dao.SetupAuditTablesForTest())
+	cleanup := func() { db.Exec("DELETE FROM audit_logs WHERE route LIKE 'audit-t-ord%'") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	require.NoError(t, dao.NewAuditLog().Save(ctx, []model.AuditLog{
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-ord-1"},
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-ord-2"},
+		{Port: "admin", UserID: auditTestUserID1, Route: "audit-t-ord-3"},
+	}))
+
+	got, total, err := dao.NewAuditLog().List(ctx, filter.AuditLog{UserID: auditTestUserID1}, 0, 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), total)
+	require.Len(t, got, 3)
+	for i := 1; i < len(got); i++ {
+		assert.Greater(t, got[i-1].ID, got[i].ID, "应严格 id 倒序（最新在前）")
+	}
+	assert.Equal(t, []string{"audit-t-ord-3", "audit-t-ord-2", "audit-t-ord-1"},
+		[]string{got[0].Route, got[1].Route, got[2].Route}, "写入序与列表序应严格倒置")
+}
+
 // TestSaveEmpty 空批次直接成功（不产生 gorm 空切片错误）。
 func TestSaveEmpty(t *testing.T) {
 	assert.NoError(t, dao.NewAuditLog().Save(context.Background(), nil))

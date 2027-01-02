@@ -2,7 +2,6 @@ package dao
 
 import (
 	"context"
-	"errors"
 	"log"
 	"os"
 	"testing"
@@ -240,7 +239,7 @@ func cleanupUserRowsByAccount(account string) {
 	}
 }
 
-// 修改角色集时已存在的绑定保留（主键不变）。
+// TestUpdateKeepsRoleRowIDs 修改角色集时已存在的绑定保留（主键不变）。
 func TestUpdateKeepsRoleRowIDs(t *testing.T) {
 	ctx := context.Background()
 	record := &model.User{Account: "upd-keep-1", Nickname: "n", Password: "x", State: 1}
@@ -259,7 +258,7 @@ func TestUpdateKeepsRoleRowIDs(t *testing.T) {
 	assert.Equal(t, before.ID, after.ID, "角色集未变时角色行主键应保持")
 }
 
-// 修改角色集时被移除的角色行硬删（Unscoped 下不残留）。
+// TestUpdateDropsRemovedRole 修改角色集时被移除的角色行硬删（Unscoped 下不残留）。
 func TestUpdateDropsRemovedRole(t *testing.T) {
 	ctx := context.Background()
 	record := &model.User{Account: "upd-drop-1", Nickname: "n", Password: "x", State: 1}
@@ -279,7 +278,7 @@ func TestUpdateDropsRemovedRole(t *testing.T) {
 	assert.EqualValues(t, 1, n, "普通用户角色行应恰 1 条")
 }
 
-// 目标角色集对应的角色行已软删：被替换为新的有效行（默认 scope 下恰 1 条）。
+// TestUpdateReplacesSoftDeletedRoleRow 目标角色集对应的角色行已软删：被替换为新的有效行（默认 scope 下恰 1 条）。
 func TestUpdateReplacesSoftDeletedRoleRow(t *testing.T) {
 	ctx := context.Background()
 	record := &model.User{Account: "upd-softdel-1", Nickname: "n", Password: "x", State: 1}
@@ -340,9 +339,9 @@ func assertUpdatedAtRefreshed(t *testing.T, updated, backdated time.Time, msg st
 	assert.GreaterOrEqual(t, updated.Sub(backdated), 30*time.Minute, msg)
 }
 
-// 登录链落审计只写最后登录时间与 IP：登录入口读出整行快照后，窗口内并发
-// 的封禁与改密不得被旧快照写回（确定性交错，不开协程）；落审计与改密都会
-// 把拨旧的 updated_at 维护回当前。
+// TestUpdateLoginAuditDoesNotWriteBackStaleRow 登录链落审计只写最后登录
+// 时间与 IP：登录入口读出整行快照后，窗口内并发的封禁与改密不得被旧快照
+// 写回（确定性交错，不开协程）；落审计与改密都会把拨旧的 updated_at 维护回当前。
 func TestUpdateLoginAuditDoesNotWriteBackStaleRow(t *testing.T) {
 	ctx := context.Background()
 	db, err := global.Database().Get(DBName())
@@ -381,8 +380,9 @@ func TestUpdateLoginAuditDoesNotWriteBackStaleRow(t *testing.T) {
 	assert.Equal(t, "按列更新", got.Nickname, "登录链不得改动资料列")
 }
 
-// 修改用户只写资料列与角色行：登录审计列原样保留，变更集密码留空即不改密、
-// 填写即改密；每次更新都把拨旧的 updated_at 维护回当前。
+// TestUpdateLeavesLoginAuditColumnsUntouched 修改用户只写资料列与角色行：
+// 登录审计列原样保留，变更集密码留空即不改密、填写即改密；每次更新都把
+// 拨旧的 updated_at 维护回当前。
 func TestUpdateLeavesLoginAuditColumnsUntouched(t *testing.T) {
 	ctx := context.Background()
 	db, err := global.Database().Get(DBName())
@@ -454,7 +454,7 @@ func TestUpdateEmailColumn(t *testing.T) {
 	assert.Equal(t, "c@d.com", got.Email, "Email 指向非空值应覆盖邮箱列")
 }
 
-// 按列更新方法的入参防线：主键为空拒绝、空密码拒绝。
+// TestColumnUpdateRejectsInvalidInput 按列更新方法的入参防线：主键为空拒绝、空密码拒绝。
 func TestColumnUpdateRejectsInvalidInput(t *testing.T) {
 	ctx := context.Background()
 
@@ -509,32 +509,6 @@ func TestSoftDeleteAndAccountExistsUnscoped(t *testing.T) {
 	// 主键为空拒绝
 	err = NewUser().SoftDelete(ctx, 0)
 	assert.True(t, xerror.IsXCode(err, xcode.DBRecordNotFound), "主键为空应拒绝，实际: %v", err)
-}
-
-// TestIsUniqueConstraintErrDialects 唯一约束冲突识别跨方言：MySQL（Duplicate
-// entry）、SQLite（UNIQUE constraint failed）、PostgreSQL（duplicate key /
-// SQLSTATE 23505）三形态均判真且大小写不敏感；其它错误与 nil 判假。
-func TestIsUniqueConstraintErrDialects(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"mysql", errors.New("Duplicate entry 'x' for key 'users.account'"), true},
-		{"sqlite", errors.New("UNIQUE constraint failed: users.account"), true},
-		{"postgres", errors.New("ERROR: duplicate key value violates unique constraint (SQLSTATE 23505)"), true},
-		{"postgres sqlstate only", errors.New("sqlstate: 23505"), true},
-		{"lowercase normalized", errors.New("duplicate entry"), true},
-		{"wrapped by dao", xerror.WrapWithXCode(errors.New("Error 1062: Duplicate entry 'x' for key 'users.account'"), xcode.DBFailed), true},
-		{"wrapped other", xerror.WrapWithXCode(errors.New("connection refused"), xcode.DBFailed), false},
-		{"other", errors.New("other"), false},
-		{"nil", nil, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			assert.Equal(t, c.want, IsUniqueConstraintErr(c.err), "err=%v", c.err)
-		})
-	}
 }
 
 // TestUpdateEmailIfBlank 空邮箱定向补填：空邮箱写入且读回等于入参；已有邮箱

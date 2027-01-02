@@ -25,7 +25,7 @@ var (
 	ErrorAuthCodeInvalid = xcode.NewWithHTTPStatus(10103, http.StatusUnauthorized, "验证码错误")
 	ErrorAuthCodeExpired = xcode.NewWithHTTPStatus(10104, http.StatusUnauthorized, "验证码已过期，请刷新验证码")
 
-	// NOTE: 其他业务错误码
+	// NOTE: 新错误码加在此处之前
 
 )
 

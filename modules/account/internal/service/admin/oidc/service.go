@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gomooth/framework/dberror"
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
@@ -79,7 +80,7 @@ func defaultClientFactory() oidc.Client {
 	return sharedClient
 }
 
-// ---- 身份源查询 ----
+// SECTION: 身份源查询
 
 // ListPublicProviders 登录页公开身份源摘要：仅启用项，展示序 sort_order ASC,
 // id ASC（dao.ListEnabled 同序）；永不返回配置细节。
@@ -129,7 +130,7 @@ func (s *Service) GetProvider(ctx context.Context, id uint) (*ProviderEntity, er
 	return toProviderEntity(record, mustBindCount(ctx, id)), nil
 }
 
-// ---- 身份源写操作 ----
+// SECTION: 身份源写操作
 
 // CreateProvider 创建身份源：重名查重、密钥加密落库、自动建号的默认角色经
 // 角色钩子校验，产出脱敏审计事件。
@@ -176,7 +177,7 @@ func (s *Service) CreateProvider(ctx context.Context, in *CreateProviderRequest)
 	}
 	if err := providers.Create(ctx, record); err != nil {
 		// 查重与写入之间有并发窗口，唯一索引兜底转业务码
-		if dao.IsUniqueConstraintErr(err) {
+		if dberror.IsDuplicateEntry(err) {
 			return nil, xerror.NewXCode(moecode.OIDCProviderNameExists)
 		}
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
@@ -239,7 +240,7 @@ func (s *Service) UpdateProvider(ctx context.Context, id uint, in *ModifyProvide
 
 	if err := providers.Save(ctx, record); err != nil {
 		// 查重与写入之间有并发窗口（对手抢注目标名），唯一索引兜底转业务码
-		if dao.IsUniqueConstraintErr(err) {
+		if dberror.IsDuplicateEntry(err) {
 			return nil, xerror.NewXCode(moecode.OIDCProviderNameExists)
 		}
 		return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
@@ -319,7 +320,7 @@ func (s *Service) TestProvider(ctx context.Context, id uint) (*TestProviderResul
 	return result, nil
 }
 
-// ---- 共用辅助 ----
+// SECTION: 共用辅助
 
 // firstProvider 取身份源行：不存在折叠为 11021（404），其余 DB 错误原样上抛。
 func firstProvider(ctx context.Context, id uint) (*model.OIDCProvider, error) {
@@ -432,7 +433,7 @@ func formatTime(at *time.Time) string {
 	return at.Format(timeLayout)
 }
 
-// ---- 模型转换（显式映射：字段来源可见、编译期类型检查） ----
+// SECTION: 模型转换（显式映射：字段来源可见、编译期类型检查）
 
 // toPublicProviderEntity 公开摘要：仅登录页需要的最小字段。
 func toPublicProviderEntity(record *model.OIDCProvider) *PublicProviderEntity {

@@ -88,13 +88,13 @@ func resetOpenAppCacherForTest() {
 }
 
 // newTagSweeper 构造 OpenAPP 全清时的 tag 键族扫删闭包：取缓存存储 redis
-// 客户端（CacheRedisClient——tag 键所在键空间，与主 Redis 可分库，不能用
-// RedisClient 否则分库部署下扫错库静默空转）；不可用时返回 nil（dbcache
+// 客户端（cache 连接——tag 键所在键空间，与主 Redis 可分库，不能用 default
+// 连接否则分库部署下扫错库静默空转）；不可用时返回 nil（dbcache
 // 侧按未注入降级为仅失效自身 tag）并告警（缓存实例进程内复用，构造至多
 // 一次，不会刷屏）；成功返回按客户端扫删的闭包（与缓存 store 同库同实例，
 // 键空间天然对齐）。
 func newTagSweeper() func(ctx context.Context, tagPrefix string) error {
-	rdb, err := global.CacheRedisClient()
+	rdb, err := global.Redis().Get(global.RedisCache)
 	if err != nil {
 		slog.Warn("openApp cache tag sweep degraded: cache redis unavailable, clear-all only invalidates own tag",
 			"err", err)

@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -217,4 +218,35 @@ func TestServiceListPageBounds(t *testing.T) {
 	if assert.NotEmpty(t, defaultPage.Items) {
 		assert.Equal(t, defaultPage.Items[0].ID, omitted.Items[0].ID, "缺 page 应与 page=1 同首页首行")
 	}
+}
+
+// TestList_PageOutOfRange service 层：page 越界（负值、深翻页超上限）报 10001
+// 语义错误——分页换算下沉 pager.ParsePage 后由越界哨兵映射而来，分页库文案
+// 不透传。
+func TestList_PageOutOfRange(t *testing.T) {
+	setupAuditAPITest(t)
+
+	for _, page := range []int{-1, 10001} {
+		res, err := new(auditsvc.Service).List(context.Background(), &auditsvc.ListRequest{Page: page})
+		require.Error(t, err, "page=%d 应报错", page)
+		var xe xerror.XError
+		require.True(t, errors.As(err, &xe), "page=%d 应可 errors.As 到 XError，got %T", page, err)
+		assert.True(t, xerror.IsXCode(err, ecode.ErrorBadRequest),
+			"page=%d 越界应为 10001 语义错误，got %v", page, err)
+		assert.Nil(t, res)
+	}
+}
+
+// TestList_PageZeroIsFirst service 层：page/page_size 均缺省（form 绑定零值 0）
+// 按第 1 页、每页 20 条换算——offset=0 首页两行全回且最新在前（id 倒序），
+// total 不受缺省影响。
+func TestList_PageZeroIsFirst(t *testing.T) {
+	setupAuditAPITest(t)
+
+	res, err := new(auditsvc.Service).List(context.Background(), &auditsvc.ListRequest{UserID: 920002})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), res.Total)
+	require.Len(t, res.Items, 2, "缺省每页 20 条，夹具两行应全回首页（offset=0）")
+	assert.Greater(t, res.Items[0].ID, res.Items[1].ID, "最新在前（id 倒序）")
+	assert.Equal(t, "/audit-api-t-c", res.Items[0].Route)
 }

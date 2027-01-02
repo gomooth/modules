@@ -325,8 +325,8 @@ func TestHTTPCacheClientSharedPerPort(t *testing.T) {
 	assert.NotSame(t, u1, u3)
 }
 
-// CloseHTTPCache 关闭并清空全部端口的缓存 Redis 客户端：关闭后客户端不可用、
-// 表为空；再次取客户端得到新实例；重复关闭不报错。
+// TestCloseHTTPCache CloseHTTPCache 关闭并清空全部端口的缓存 Redis 客户端：
+// 关闭后客户端不可用、表为空；再次取客户端得到新实例；重复关闭不报错。
 func TestCloseHTTPCache(t *testing.T) {
 	mr := newCacheTestRedis(t)
 	cnf := enabledCacheConfig(mr.Addr())
@@ -378,8 +378,8 @@ func TestWithoutUserDimensionKeepsOriginal(t *testing.T) {
 	assert.NotSame(t, rules[0].ByUser, out[0].ByUser, "应为新指针而非复用原指针")
 }
 
-// 开放面缓存件的直通分支：非 GET、appID 回调返回 false（无已验签应用）时不进缓存，
-// 处理器照常执行、不写缓存键。
+// TestHTTPCacheForOpenAPIPassThrough 开放面缓存件的直通分支：非 GET、appID
+// 回调返回 false（无已验签应用）时不进缓存，处理器照常执行、不写缓存键。
 func TestHTTPCacheForOpenAPIPassThrough(t *testing.T) {
 	mr := newCacheTestRedis(t)
 

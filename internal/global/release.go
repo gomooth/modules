@@ -101,4 +101,5 @@ func ResetForTest() {
 	releaseHooks = nil
 	moduleReleaseHooks = nil
 	released = false
+	_redisManagerReleaseRegistered = false
 }

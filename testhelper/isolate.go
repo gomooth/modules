@@ -196,6 +196,12 @@ func isolateTestProcess() error {
 	}
 	db := derivedRedisDB(slot)
 	c.Data.Redis.DB = db
+	// 具名连接（[[data.redis.connects]]）同 slot 派生：模块经 redis_connect
+	// 取用的连接与主连接同进程共 slot——缺派生即跨包并行互删/串键（键空间
+	// 前缀不同无冲突的段不在此列）
+	for i := range c.Data.Redis.Connects {
+		c.Data.Redis.Connects[i].DB = db
+	}
 	if c.Data.Cache.Enabled {
 		c.Data.Cache.Redis.DB = db
 	}

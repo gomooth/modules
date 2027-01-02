@@ -193,7 +193,7 @@ func oidcHTTPExpiredToken(t *testing.T, user *model.User) string {
 func oidcHTTPStateExists(t *testing.T, state string) bool {
 	t.Helper()
 
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	require.NoError(t, err)
 	n, err := client.Exists(context.Background(), "oidc:state:"+state).Result()
 	require.NoError(t, err)
@@ -221,7 +221,7 @@ func TestOIDCHTTPPublicAndAdminGuard(t *testing.T) {
 	provider := oidcHTTPCreateProvider(t, "oidc-http-guard", nil)
 	pid := fmt.Sprintf("%d", provider.ID)
 
-	// —— 公开组 3 条：无 Bearer 可达 ——
+	// SECTION: 公开组 3 条：无 Bearer 可达
 
 	// 公开身份源摘要
 	code, raw := oidcHTTPDo(t, srv, http.MethodGet, "/admin/account/oidc/providers/public", "", "")
@@ -245,7 +245,8 @@ func TestOIDCHTTPPublicAndAdminGuard(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, code, "无效 state 应折 11032（400），响应体：%s", raw)
 	assert.Contains(t, string(raw), "11032")
 
-	// —— 直连探针：浏览器直连（Accept 不可约束的协议端点）钉住回调豁免登记 ——
+	// SECTION: 直连探针：浏览器直连（Accept 不可约束的协议端点）钉住回调豁免登记
+
 	// 回调经豁免放行抵达 handler（无效 state 折业务码 11032）；对照：同 Accept
 	// 打公开摘要被内容协商件拦下（裸 400、无业务码）——证明回调可达是豁免
 	// 生效而非协商件漏拦
@@ -274,7 +275,8 @@ func TestOIDCHTTPPublicAndAdminGuard(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, code, "非 JSON 族 Accept 的公开摘要应被内容协商件拦下")
 	assert.NotContains(t, string(raw), "11032", "协商件裸 400 不得携带业务码（对照证明豁免放行而非漏拦）")
 
-	// —— 受保护组 12 条：无 Bearer 一律 401（AdminGuard 在守卫） ——
+	// SECTION: 受保护组 12 条：无 Bearer 一律 401（AdminGuard 在守卫）
+
 	guardProbes := []struct {
 		method, path, body string
 	}{
@@ -296,7 +298,8 @@ func TestOIDCHTTPPublicAndAdminGuard(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, code, "无 Bearer 的 %s %s 应被 AdminGuard 拒绝，响应体：%s", p.method, p.path, raw)
 	}
 
-	// —— 正向段：合法 Bearer 创建身份源 + 详情读回 ——
+	// SECTION: 正向段：合法 Bearer 创建身份源 + 详情读回
+
 	// 凭证加密密钥（clientSecret 加密落库的前置；进程级状态，用例结束复位）
 	require.NoError(t, secrets.Init(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))))
 	t.Cleanup(secrets.ResetForTest)
@@ -412,7 +415,8 @@ func TestOIDCHTTPBind401RetryAnd403CSRF(t *testing.T) {
 	assert.Equal(t, int64(1), oidcHTTPBindCount(t, provider.ID, owner.ID))
 	assert.Len(t, fake.ExchangeCalls, 1, "401 一轮+成功一轮只发生一次真实换票")
 
-	// —— CSRF：他人 Bearer 调同一回调 → 403 11035 且 state 作废 ——
+	// SECTION: CSRF：他人 Bearer 调同一回调 → 403 11035 且 state 作废
+
 	// 发起者刚绑定第一身份源，改用第二身份源再发起
 	code, raw = oidcHTTPDo(t, srv, http.MethodPost, "/admin/account/oidc/bindings/authorize", tokenOwner,
 		`{"providerId":`+fmt.Sprintf("%d", provider2.ID)+`,"redirectUri":"`+redirectURI+`"}`)

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/gomooth/framework/dberror"
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/pkg/http/jwt"
 	"github.com/gomooth/utils/userutil"
@@ -314,7 +315,7 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 // 通过后、落库前账号被并发请求占住（改名竞态），预检拦不住，由 users.account
 // 唯一索引兜底；其余落库错误按保存失败包装。
 func wrapUpdateErr(err error) error {
-	if dao.IsUniqueConstraintErr(err) {
+	if dberror.IsDuplicateEntry(err) {
 		return xerror.NewXCode(moecode.UserAccountArchived)
 	}
 	return xerror.WrapWithXCode(err, ecode.ErrorSavedData)

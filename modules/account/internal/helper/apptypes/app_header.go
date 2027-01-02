@@ -14,7 +14,7 @@ type headerDevice struct {
 	AppVersion  string `header:"App-Version" form:"h_av"`   // APP 版本号，格式：app版本/RN版本，如：1.0/0.1.202039271
 }
 
-// APPHeader  通用请求 header
+// APPHeader 通用请求 header
 type APPHeader struct {
 	headerI18N
 	headerDevice
@@ -23,7 +23,7 @@ type APPHeader struct {
 	APPChannelFlag string `header:"App-Channel" form:"h_ac"` // 来源渠道
 }
 
-func (c APPHeader) ChannelID() uint {
+func (c *APPHeader) ChannelID() uint {
 	// todo 解析来源渠道
 	return 0
 }

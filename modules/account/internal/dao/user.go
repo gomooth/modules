@@ -3,7 +3,6 @@ package dao
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/gomooth/xerror"
@@ -48,11 +47,13 @@ type UserChanges struct {
 	Password                     string
 }
 
+// NewUser 构造用户 DAO（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewUser() IUser {
-	db, _ := global.Database().Get(DBName())
-	return &user{
-		db: db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &user{}
 	}
+	return &user{db: db}
 }
 
 // insertIgnore 按 dialector 返回「重复行静默忽略」插入子句
@@ -69,6 +70,9 @@ func insertIgnore(db *gorm.DB) []clause.Expression {
 }
 
 func (u *user) Create(ctx context.Context, genres []int8, record *model.User, stat *model.UserStat) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if record.ID > 0 || len(genres) == 0 {
 		return xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -102,6 +106,9 @@ func (u *user) Create(ctx context.Context, genres []int8, record *model.User, st
 }
 
 func (u *user) Update(ctx context.Context, id uint, changes UserChanges, genres []int8) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if id == 0 {
 		return xerror.NewXCode(xcode.DBRecordNotFound)
 	}
@@ -184,6 +191,9 @@ func syncUserRoles(tx *gorm.DB, userID uint, genres []int8) error {
 }
 
 func (u *user) CreateAndBindThirdUser(ctx context.Context, genres []int8, record *model.User, stat *model.UserStat, thirdUserID uint) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if record.ID > 0 {
 		return xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -264,6 +274,9 @@ func (u *user) CreateAndBindThirdUser(ctx context.Context, genres []int8, record
 // UpdateLoginAudit 只写审计列（最后登录时间与 IP）——登录入口读出的整行快照
 // 不回写，窗口内的封禁/改密不会被旧值覆盖。
 func (u *user) UpdateLoginAudit(ctx context.Context, id uint, at time.Time, ip string) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if id == 0 {
 		return xerror.NewXCode(xcode.DBRecordNotFound)
 	}
@@ -281,6 +294,9 @@ func (u *user) UpdateLoginAudit(ctx context.Context, id uint, at time.Time, ip s
 
 // UpdatePassword 只写密码列——改密入口读出的整行快照不回写。
 func (u *user) UpdatePassword(ctx context.Context, id uint, password string) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if id == 0 {
 		return xerror.NewXCode(xcode.DBRecordNotFound)
 	}
@@ -302,6 +318,9 @@ func (u *user) UpdatePassword(ctx context.Context, id uint, password string) err
 // 不随软删释放（users.account 唯一索引跨软删行生效，见 AccountExistsUnscoped），
 // 同账号重建须走复活路径而非新建。
 func (u *user) SoftDelete(ctx context.Context, id uint) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if id == 0 {
 		return xerror.NewXCode(xcode.DBRecordNotFound)
 	}
@@ -317,6 +336,9 @@ func (u *user) SoftDelete(ctx context.Context, id uint) error {
 // 丢更新；updated_at 随写照常顺延），且 WHERE 限定 email 为空串，保证只补空——
 // 并发里先落的其他来源邮箱原样保留。返回是否实际写入。
 func (u *user) UpdateEmailIfBlank(ctx context.Context, userID uint, email string) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if userID == 0 || email == "" {
 		return false, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -333,6 +355,9 @@ func (u *user) UpdateEmailIfBlank(ctx context.Context, userID uint, email string
 // 两表同事务保证不留「用户已删、绑定残留」的中间态（残留绑定会阻断同外部身份
 // 的自动建号）。
 func (u *user) SoftDeleteCascadeOIDC(ctx context.Context, userID uint) error {
+	if u.db == nil {
+		return xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	if userID == 0 {
 		return xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -352,6 +377,9 @@ func (u *user) SoftDeleteCascadeOIDC(ctx context.Context, userID uint) error {
 // 不因软删释放，建号前的占用判定必须跨软删行——只看默认 scope 会把软删账号
 // 判成可用，重建即撞唯一键。
 func (u *user) AccountExistsUnscoped(ctx context.Context, account string) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("account dao.user: database connection " + DBName() + " unavailable")
+	}
 	var n int64
 	if err := u.db.WithContext(ctx).Unscoped().Model(&model.User{}).
 		Where("account = ?", account).
@@ -359,25 +387,4 @@ func (u *user) AccountExistsUnscoped(ctx context.Context, account string) (bool,
 		return false, xerror.WrapWithXCode(err, xcode.DBFailed)
 	}
 	return n > 0, nil
-}
-
-// uniqueConstraintMarkers 唯一约束冲突错误的方言特征串（小写归一后匹配）：
-// MySQL「Duplicate entry」、SQLite「UNIQUE constraint failed」、PostgreSQL
-// 「duplicate key value violates unique constraint」与 SQLSTATE 23505。
-var uniqueConstraintMarkers = []string{"duplicate entry", "unique constraint", "duplicate key", "23505"}
-
-// IsUniqueConstraintErr 判定错误是否为唯一约束冲突（三方言通用，原始驱动
-// 错误与 DAO 包装后的错误均可）：调用方据此把撞键折叠成「数据已存在」类业务
-// 码，其余数据库错误原样上抛。消息小写归一后含任一特征串即判真。
-func IsUniqueConstraintErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	for _, marker := range uniqueConstraintMarkers {
-		if strings.Contains(msg, marker) {
-			return true
-		}
-	}
-	return false
 }

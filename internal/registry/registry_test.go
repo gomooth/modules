@@ -3,7 +3,9 @@ package registry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -373,7 +375,7 @@ func TestAdminRoleHookLastRegistrationWinsAndReset(t *testing.T) {
 }
 
 // TestSelfServiceRoutesRegisterAndReset 本人自助路由登记位：method/path 空
-// 不入列、三元组重复忽略、按登记序只取本端口、返回副本不回写、Reset 后清空。
+// 不入列、三元组重复忽略、按登记序、去重、只取本端口、复位后清空。
 func TestSelfServiceRoutesRegisterAndReset(t *testing.T) {
 	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
 	t.Cleanup(ResetForTest)
@@ -389,14 +391,41 @@ func TestSelfServiceRoutesRegisterAndReset(t *testing.T) {
 		{Port: PortAdmin, Method: "DELETE", Path: "/admin/account/auth/tokens"},
 		{Port: PortAdmin, Method: "PUT", Path: "/admin/account/auth/passwords"},
 	}, got, "按登记序、去重、只取本端口")
-	got[0].Method = "PATCH"
-	assert.Equal(t, "DELETE", SelfServiceRoutes(PortAdmin)[0].Method, "返回副本不回写")
 	ResetForTest()
 	assert.Empty(t, SelfServiceRoutes(PortAdmin), "复位后清空")
 }
 
+// TestSelfServiceRoutesReadLockFree 读侧零分配（每请求调用的热路径）：登记后
+// 重复读取不分配；旧快照不随后续登记变化。
+func TestSelfServiceRoutesReadLockFree(t *testing.T) {
+	t.Cleanup(ResetForTest)
+	RegisterSelfServiceRoute(PortAdmin, "DELETE", "/admin/account/auth/tokens")
+	RegisterSelfServiceRoute(PortAdmin, "PUT", "/admin/account/auth/passwords")
+
+	first := SelfServiceRoutes(PortAdmin)
+	allocs := testing.AllocsPerRun(200, func() { _ = SelfServiceRoutes(PortAdmin) })
+	assert.Zero(t, allocs, "读侧不得分配")
+
+	RegisterSelfServiceRoute(PortAdmin, "POST", "/admin/account/auth/refresh")
+	assert.Len(t, first, 2, "旧快照是登记当时的不可变视图")
+	assert.Len(t, SelfServiceRoutes(PortAdmin), 3)
+}
+
+// TestSelfServiceRoutesConcurrentRegisterAndRead 并发登记与读取（-race 下无竞争）。
+func TestSelfServiceRoutesConcurrentRegisterAndRead(t *testing.T) {
+	t.Cleanup(ResetForTest)
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		go func(i int) { defer wg.Done(); RegisterSelfServiceRoute(PortAdmin, "GET", fmt.Sprintf("/p/%d", i)) }(i)
+		go func() { defer wg.Done(); _ = SelfServiceRoutes(PortAdmin) }()
+	}
+	wg.Wait()
+	assert.Len(t, SelfServiceRoutes(PortAdmin), 50)
+}
+
 // TestRESTFulIgnoresRegisterAndReset RESTFul 内容协商豁免登记位：method/path
-// 空不入列、三元组重复忽略、按登记序只取本端口、返回副本不回写、Reset 后清空。
+// 空不入列、三元组重复忽略、按登记序只取本端口、Reset 后清空。
 func TestRESTFulIgnoresRegisterAndReset(t *testing.T) {
 	// 注册即挂清理：消除复跑迭代间的跑序耦合（残留注册靠别用例互救）
 	t.Cleanup(ResetForTest)
@@ -413,11 +442,38 @@ func TestRESTFulIgnoresRegisterAndReset(t *testing.T) {
 		{Port: PortAdmin, Method: "GET", Path: "/admin/audit/domain-audits/export"},
 	}, got, "按登记序、去重、只取本端口")
 	assert.Len(t, RESTFulIgnores(PortUser), 1, "按端口隔离")
-	got[0].Method = "PATCH"
-	assert.Equal(t, "GET", RESTFulIgnores(PortAdmin)[0].Method, "返回副本不回写")
 	ResetForTest()
 	assert.Empty(t, RESTFulIgnores(PortAdmin), "复位后清空")
 	assert.Empty(t, RESTFulIgnores(PortUser), "复位后清空")
+}
+
+// TestRESTFulIgnoresReadLockFree 读侧零分配（每请求调用的热路径）：登记后
+// 重复读取不分配；旧快照不随后续登记变化。
+func TestRESTFulIgnoresReadLockFree(t *testing.T) {
+	t.Cleanup(ResetForTest)
+	RegisterRESTFulIgnore(PortAdmin, "GET", "/admin/x/y")
+	RegisterRESTFulIgnore(PortAdmin, "GET", "/admin/build/builds/:id/log/stream")
+
+	first := RESTFulIgnores(PortAdmin)
+	allocs := testing.AllocsPerRun(200, func() { _ = RESTFulIgnores(PortAdmin) })
+	assert.Zero(t, allocs, "读侧不得分配")
+
+	RegisterRESTFulIgnore(PortAdmin, "GET", "/admin/x/z")
+	assert.Len(t, first, 2, "旧快照是登记当时的不可变视图")
+	assert.Len(t, RESTFulIgnores(PortAdmin), 3)
+}
+
+// TestRESTFulIgnoresConcurrentRegisterAndRead 并发登记与读取（-race 下无竞争）。
+func TestRESTFulIgnoresConcurrentRegisterAndRead(t *testing.T) {
+	t.Cleanup(ResetForTest)
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		go func(i int) { defer wg.Done(); RegisterRESTFulIgnore(PortAdmin, "GET", fmt.Sprintf("/admin/x/%d", i)) }(i)
+		go func() { defer wg.Done(); _ = RESTFulIgnores(PortAdmin) }()
+	}
+	wg.Wait()
+	assert.Len(t, RESTFulIgnores(PortAdmin), 50)
 }
 
 // TestRegisterMigrationVersioned 具名版本化迁移登记位：空名/缺 Up 报错不

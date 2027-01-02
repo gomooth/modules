@@ -140,9 +140,10 @@ func removeUserByAccount(t *testing.T, account string) {
 	}
 }
 
-// 非法角色值经管理端建用户接口被拒绝：400 且拒绝原因是角色值域校验。
-// 同账号残留时校验一旦失效，接口以「数据已存在」同样回 400——只断言状态码
-// 分不清拒绝原因，账号先清理，并断言响应体文案。
+// TestAdminCreateRejectsUnknownGenre 非法角色值经管理端建用户接口被拒绝：
+// 400 且拒绝原因是角色值域校验。同账号残留时校验一旦失效，接口以
+// 「数据已存在」同样回 400——只断言状态码分不清拒绝原因，账号先清理，
+// 并断言响应体文案。
 func TestAdminCreateRejectsUnknownGenre(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
@@ -166,9 +167,9 @@ func TestAdminCreateRejectsUnknownGenre(t *testing.T) {
 	assert.Contains(t, failure.Message, "角色值不合法", "拒绝原因应是角色值域校验，响应：%s", raw)
 }
 
-// 脚本协议的头像地址经管理端建用户接口被拒绝：400 且拒绝原因是头像地址校验。
-// 同账号残留时「数据已存在」同样 400，只断言状态码分不清拒绝原因——账号先
-// 清理，并断言响应体文案。
+// TestAdminCreateRejectsScriptAvatar 脚本协议的头像地址经管理端建用户接口
+// 被拒绝：400 且拒绝原因是头像地址校验。同账号残留时「数据已存在」同样
+// 400，只断言状态码分不清拒绝原因——账号先清理，并断言响应体文案。
 func TestAdminCreateRejectsScriptAvatar(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
@@ -192,7 +193,7 @@ func TestAdminCreateRejectsScriptAvatar(t *testing.T) {
 	assert.Contains(t, failure.Message, "头像地址不合法", "拒绝原因应是头像地址校验，响应：%s", raw)
 }
 
-// 经管理端接口创建的超管能登录管理端。
+// TestAdminCreateSuperThenLogin 经管理端接口创建的超管能登录管理端。
 func TestAdminCreateSuperThenLogin(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
@@ -212,7 +213,7 @@ func TestAdminCreateSuperThenLogin(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, "接口建出的超管应能登录管理端")
 }
 
-// 经管理端接口建用户时，当前选择角色取提交角色中的最大值（响应回显库内真实值）。
+// TestAdminCreateCheckedGenreIsMaxGenre 经管理端接口建用户时，当前选择角色取提交角色中的最大值（响应回显库内真实值）。
 func TestAdminCreateCheckedGenreIsMaxGenre(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
@@ -251,7 +252,7 @@ func TestAdminCreateCheckedGenreIsMaxGenre(t *testing.T) {
 	}
 }
 
-// 经接口建的普通用户能登录用户端。
+// TestUserLoginAllowedForPlainUser 经接口建的普通用户能登录用户端。
 func TestUserLoginAllowedForPlainUser(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
@@ -267,7 +268,7 @@ func TestUserLoginAllowedForPlainUser(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, "普通用户应能登录用户端")
 }
 
-// 经接口建的超管不登用户端（登录资格以用户持有的角色行为准）。
+// TestUserLoginRejectedForApiCreatedSuper 经接口建的超管不登用户端（登录资格以用户持有的角色行为准）。
 func TestUserLoginRejectedForApiCreatedSuper(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {
@@ -283,7 +284,7 @@ func TestUserLoginRejectedForApiCreatedSuper(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "超管不应登进用户端")
 }
 
-// 超管角色被移除后恢复可登用户端。
+// TestUserLoginAllowedAfterSuperRemoved 超管角色被移除后恢复可登用户端。
 func TestUserLoginAllowedAfterSuperRemoved(t *testing.T) {
 	flushLoginRateLimitKeys(t)
 	if !config.Current().Data.Redis.Enabled {

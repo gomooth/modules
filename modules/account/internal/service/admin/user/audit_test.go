@@ -17,7 +17,7 @@ import (
 	sharedevents "server-api/shared/events"
 )
 
-// —— 用户域写路径领域审计（建/改/删经平台契约发出事件）——
+// SECTION: 用户域写路径领域审计（建/改/删经平台契约发出事件）
 
 // 测试装置与 shared/audit/event_test.go 同形（记录式假生产者 + 审计门控开关）；
 // 区别在记录式生产者保留全部消息——本用例族一次流程连发三条事件，按序断言

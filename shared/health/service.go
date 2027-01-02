@@ -8,6 +8,7 @@ import (
 	"server-api/internal/global"
 )
 
+// Service 健康检查服务（存活/就绪探针与依赖检查）。
 type Service struct{}
 
 // Liveness 返回存活状态和构建信息
@@ -107,7 +108,7 @@ func (s *Service) checkRedis(ctx context.Context) CheckResult {
 		return CheckResult{Status: StatusSkip, Detail: "disabled"}
 	}
 
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	if err != nil {
 		return CheckResult{Status: StatusFail, Detail: err.Error()}
 	}

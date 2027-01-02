@@ -137,6 +137,8 @@ location /user/     { proxy_pass http://127.0.0.1:8000; }   # 用户端
 location /openapi/  { proxy_pass http://127.0.0.1:8002; }   # 三方开放面（域名隔离时无需前缀分流）
 ```
 
+事件流（SSE）所在的 location 须关闭代理缓冲——`proxy_buffering off;`（`pkg/http/sse` 已带 `X-Accel-Buffering: no` 响应头，nginx 缺省尊重该头；配了 `proxy_ignore_headers` 的部署须显式关），否则反代会攒帧、客户端收不到实时推送。
+
 **模式统一切换**：改 `[server.<port>].isolation` 一个值 + 重启，该端口全部面原子迁移（前缀经 `shared/facepath` 助手求值，生成代码与手写面共用同一实现）。取值非法（非 `path`/`domain`）启动期报错（守护测试：`TestValidate_IsolationIllegalValue`、`TestIsolationPorts`、`TestServerIsolation`）。
 
 **模式切换检查单**（切换前逐项核对）：
@@ -247,10 +249,41 @@ ExecReload=/bin/kill -HUP $MAINPID
 - [ ] 只开放必要端口（8000/8001/8002；管理端仅内网）
 - [ ] 使用非 root 用户运行应用
 - [ ] 日志采集兜底：容器/systemd 部署时同时采集 stderr（`docker logs` / journald）——配置加载之前的启动 panic 仅落 stderr（详见下节）
+- [ ] 云日志：采集器与进程内直写二选一，见「云日志接入」
+
+## 云日志接入
+
+日志上云两条路径，**同一份日志二选一**（进程内直写 `[app.log.ship]` 开启后，不要再对同一份日志另挂采集器上云——双份入库）：
+
+### 路径 A：采集器（零代码）
+
+进程照常本地输出，云端用现成采集器收：
+
+- **k8s（TKE/ACK 等）**：`[app.log]` 配 `stdout_only = true` + `format = "json"`——只写控制台、JSON 行，集群 stdout 采集组件选 JSON 解析模式即可；
+- **VM / compose**：维持文件输出（`format = "json"` 便于解析），Loglistener / Logtail 等按 `storage/logs/<形态>/*.log` 采集。
+
+### 路径 B：进程内 OTLP 直写（`[app.log.ship]`）
+
+进程经 OTLP/HTTP 把 slog 记录直推云厂商接入点（配置键语义见 `docs/configuration.md`「日志」）；密钥一律经 `.env` / 环境变量注入（变量引用），明文不进配置文件。停机时尾批自动 flush，无需额外动作；控量靠 `[app.log.ship].level`、`http_log_only_error` 与本地 `level`。两类失败可见性分口径：队列满丢最旧的「丢弃记录」告警经 otel 内部 logger 落 **stderr**；导出失败经 otel 错误处理器记 `otel error` 行进**应用日志**（落文件、`stdout_only` 形态落控制台）且**只落本地、不再入上云队列**——错误行节奏分两类：仅 HTTP 429/502/503/504 属可重试失败，按退避窗口重试（5 秒起、封顶 30 秒、1 分钟后放弃）、约每分钟一条；连接级失败（连接拒绝、DNS 解析失败、TLS 握手错）**不重试**、随批量导出缺省节奏约每秒一条——故障期排障看本地日志即可，队列里始终只有真实记录、恢复后的尾批不受影响。路径 B 开启后 stderr 兜底采集（见下节）仍要保留。
+
+**腾讯云 CLS**（官方 OpenTelemetry 接入说明为准）：
+
+```toml
+[app.log.ship]
+enabled = true
+# 公网 <region>.cls.tencentcs.com / 内网 <region>.cls.tencentyun.com（无前缀即 HTTPS）
+endpoint = "${CLS_ENDPOINT}"
+level = "info"
+headers = { Authorization = "${CLS_AUTH}", topic_id = "${CLS_TOPIC_ID}" }
+```
+
+`.env` 侧：`CLS_ENDPOINT=<region>.cls.tencentcs.com`、`CLS_AUTH=Basic base64(SecretId:SecretKey)`、`CLS_TOPIC_ID=<日志主题 ID>`（Basic 凭证为 SecretId:SecretKey 的 base64 编码）。注意 `topic_id` 的地域须与 endpoint 地域一致，否则报 topic not found。
+
+**阿里云 SLS**：官方 OpenTelemetry 接入说明中**直传只覆盖 Traces/Metrics**，日志无 Go OTLP/HTTP 直传接入点与鉴权头配方——路径 B 经 **OpenTelemetry Collector Contrib 一跳**：进程 `[app.log.ship]` 指向 collector 的 4318 口，collector 用 `alibabacloud_logservice` 导出器写 SLS（配置 Project 接入地址、project/logstore 与只具写权限的 RAM AccessKey，官方接入说明的 Collector Contrib 配置块含现成 logs pipeline）。模板不内置 SLS 原生 provider；采集器路径（路径 A）同样可行。
 
 ## 日志采集兜底
 
-服务 panic 与运行期错误按 `docs/notes.md`「panic 日志采集与错误感知」落文件日志（`storage/logs/`），文件日志是采集主通道。**stderr 仍需兜底采集**，覆盖两类仅 stderr 可见的场景：
+服务 panic 与运行期错误按 `docs/notes.md`「panic 日志采集与错误感知」落文件日志（`storage/logs/`），文件日志是采集主通道。**stderr 仍需兜底采集**——云日志直写（`[app.log.ship]`）开启时也不例外：otel 内部告警与日志器就位之前的启动 panic 不走 ship，只可见于 stderr。覆盖两类仅 stderr 可见的场景：
 
 - **配置加载之前的启动失败**：panic 与致命错误发生在日志器初始化前，结构上无法落文件（`main` 顶层兜底会尝试经 slog 落一条，但仅对日志器就绪后的 panic 生效）。
 - **进程裸崩溃**：业务自建 goroutine 的 panic、Go 运行时致命错误（如并发 map 写）直接终止进程，输出只有 stderr 与非零退出码。
@@ -268,9 +301,9 @@ CI 只依赖 Makefile 这一可移植命令层（任一平台 runner 直调）�
 
 自 v0.5.9 起全链路无 CGO。
 
-模板自带 `.gitlab-ci.yml`（GitLab 克隆即用），三 job：gate（`go install goimports` + `make gate`（fmt-check → lint → 单测档闸门态 `-count=1`，口径全在 Makefile）；`GOCACHE`/`GOMODCACHE` 落 `.dist/` 经 GitLab cache 复用（键取 `go.sum` + `Makefile`）；golangci-lint（含 govet）经 `make lint` 以 `go run` 用镜像 Go 构建而非官方 lint 镜像——后者 Go 版本落后于本仓 toolchain，报告只有 typecheck 噪音；版本在 Makefile `GOLANGCI_VERSION` 单点）→ gate:windows（与 gate 并行的交叉编译门：`GOOS=windows CGO_ENABLED=0 go vet ./...`，一次覆盖 Windows 无 POSIX 信号面与非 cgo 构建两个维度）→ build（裸 `go build ./cmd/server`，`CGO_ENABLED=0`——版本变量注入待接 CI 侧传参，`docker build --build-arg VERSION=vX.Y` 可带版本）。CI 的 test 范围 = 单测档 `go test -short`，不连任何 DB/Redis、零 service；方言档（sqlite / PG）回归由本地 `make test`（PG 档经 `PG_TEST_DSN`）覆盖。下游注意：照抄模板 CI 形态的项目，`test` / `test:postgres` 两 job 的退役是 CI 行为变更，自行同步。其他平台（GitHub/CODING/Gitee/Gitea/Jenkins 等）照上表自建薄壳：同样只依赖 Makefile，不需要配置文件。
+模板自带 `.gitlab-ci.yml`（GitLab 克隆即用），三 job：gate（`go install goimports` + `make gate`（fmt-check → lint-full → license-check → 单测档闸门态 `-count=1`，口径全在 Makefile；依赖授权步经 `go run github.com/gomooth/mooth@<钉版>` 调 mooth 实现——走 goproxy.cn，新 tag 收录延迟时 `GOPROXY=direct GONOSUMDB=github.com/gomooth`）；`GOCACHE`/`GOMODCACHE` 落 `.dist/` 经 GitLab cache 复用（键取 `go.sum` + `Makefile`）；golangci-lint（含 govet）经 `make lint-full` 以 `go run` 用镜像 Go 构建而非官方 lint 镜像——后者 Go 版本落后于本仓 toolchain，报告只有 typecheck 噪音；版本在 Makefile `GOLANGCI_VERSION` 单点）→ gate:windows（与 gate 并行的交叉编译门：`GOOS=windows CGO_ENABLED=0 go vet ./...`，一次覆盖 Windows 无 POSIX 信号面与非 cgo 构建两个维度）→ build（裸 `go build ./cmd/server`，`CGO_ENABLED=0`——版本变量注入待接 CI 侧传参，`docker build --build-arg VERSION=vX.Y` 可带版本）。CI 的 test 范围 = 单测档 `go test -short`，不连任何 DB/Redis、零 service；方言档（sqlite / PG）回归由本地 `make test-full`（PG 档经 `PG_TEST_DSN`）覆盖。下游注意：照抄模板 CI 形态的项目，`test` / `test:postgres` 两 job 的退役是 CI 行为变更，自行同步。其他平台（GitHub/CODING/Gitee/Gitea/Jenkins 等）照上表自建薄壳：同样只依赖 Makefile，不需要配置文件。
 
-testhelper 的程序化置位机制（本地重档用——CI 已零 service，不再消费这些变量）保持不变：重档测试不复制、不改写任何配置文件（仓库只跟踪 example 配置，守护测试：`TestOnlyExampleConfigTracked`），基础设施差异由 testhelper 在配置加载之后、数据库初始化之前程序化置位进内存态配置（`-short` 单测档不触发）——启用档位随 `SetupOptions` 写入，按 `WithRedis/WithCache/WithLocker` 程序化开启 redis/cache/locker（守护测试：`TestSetupInfraOverridesEnableTriad`）；`TEST_REDIS_ADDR` 去首尾空白后写五处 redis 段地址（`[data.redis]`、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`，守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时注入固定测试值、非空保持原值（取值公开、非生产秘密，守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）；`PG_TEST_DSN` 把名为 `platform` 的连接切到 PostgreSQL，配置没有该连接名则报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。配置文件发现：本地 `config.toml` 存在时用它（本地 `make test` 即此形态），fresh clone 尚无该文件时锚定 `config.example.toml`（sqlite 开箱配置）。需要知道 Redis 不可达时的失败形态：重档包整包跳过且退出码 0——环境变量写错（`TEST_REDIS_ADDR` 缺失或拼错）不会以失败暴露，重档用例静默缺席。通过包数对此无鉴别力（跳过的包同样打印 ok）；首次接入或调整环境变量后，以 `make test 2>&1 | grep -c 'setup failed'` 为 0 核对。
+testhelper 的程序化置位机制（本地重档用——CI 已零 service，不再消费这些变量）保持不变：重档测试不复制、不改写任何配置文件（仓库只跟踪 example 配置，守护测试：`TestOnlyExampleConfigTracked`），基础设施差异由 testhelper 在配置加载之后、数据库初始化之前程序化置位进内存态配置（`-short` 单测档不触发）——启用档位随 `SetupOptions` 写入，按 `WithRedis/WithCache/WithLocker` 程序化开启 redis/cache/locker（守护测试：`TestSetupInfraOverridesEnableTriad`）；`TEST_REDIS_ADDR` 去首尾空白后写六处 redis 段地址（`[data.redis]` 含 `[[data.redis.connects]]` 具名连接、`[data.cache.redis]`、`[data.locker.redis]`、`[consumer.redis]`、`[producer.redis]`，守护测试：`TestSetupInfraOverridesRedisAddrFromEnv`）；凭证加密密钥与 JWT 密钥（`[app].secret`）在配置留空时注入固定测试值、非空保持原值（取值公开、非生产秘密，守护测试：`TestSetupInfraOverridesInjectsTestEncryptionKey`、`TestSetupInfraOverridesInjectsTestJWTSecret`）；`PG_TEST_DSN` 把名为 `platform` 的连接切到 PostgreSQL，配置没有该连接名则报错（守护测试：`TestSetupInfraOverridesPostgresFromEnv`、`TestSetupInfraOverridesPostgresRequiresPlatformConnect`）。配置文件发现：本地 `config.toml` 存在时用它（本地 `make test-full` 即此形态），fresh clone 尚无该文件时锚定 `config.example.toml`（sqlite 开箱配置）。需要知道 Redis 不可达时的失败形态：重档包整包跳过且退出码 0——环境变量写错（`TEST_REDIS_ADDR` 缺失或拼错）不会以失败暴露，重档用例静默缺席。通过包数对此无鉴别力（跳过的包同样打印 ok）；首次接入或调整环境变量后，以 `make test-full 2>&1 | grep -c 'setup failed'` 为 0 核对。
 
 ## 版本管理
 

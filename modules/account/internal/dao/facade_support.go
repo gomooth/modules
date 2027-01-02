@@ -7,7 +7,7 @@ import (
 	"server-api/modules/account/internal/model"
 )
 
-// briefUsers 按 ID 批量取用户（含角色关联）——facade 只读支撑查询。
+// BriefUsers 按 ID 批量取用户（含角色关联）——facade 只读支撑查询。
 func BriefUsers(ctx context.Context, ids []uint) ([]model.User, error) {
 	db, err := global.Database().Get(DBName())
 	if err != nil {
@@ -22,7 +22,7 @@ func BriefUsers(ctx context.Context, ids []uint) ([]model.User, error) {
 	return users, nil
 }
 
-// userHasGenre 判断用户是否持有指定角色 genre 之一。
+// UserHasGenre 判断用户是否持有指定角色 genre 之一。
 func UserHasGenre(ctx context.Context, userID uint, genres []uint8) (bool, error) {
 	db, err := global.Database().Get(DBName())
 	if err != nil {

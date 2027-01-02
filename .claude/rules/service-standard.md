@@ -59,6 +59,7 @@ modules/<模块>/internal/service/<面段>/<域>/   # 能力包三件套（生�
 - DAO 通过工厂函数获取：`dao.NewUser()`、`dao.NewVWUser()`
 - DAO 错误必须用 `xerror.WrapWithXCode` 包装成业务错误码，禁止泄漏数据库细节
 - 使用 `dbquery.NewQuery(filter, options...)` 构建查询选项
+- 分页换算走家族现成件：page/pageSize 请求形态经 `pager.ParsePage(page, size, maxPage, maxSize)` 换算为 offset/limit（缺省与越界收敛由它统一承载，返回错误时映射业务码），Start/Limit 请求形态直接 `dbquery.WithOffsetPage(start, limit)`
 - `Model → Response Entity` 转换写包级私有显式函数 `toEntity`（字段来源可见、编译期类型检查，方法调用直接写 `m.StateText()`），禁止引入反射复制库
 
 ### Service 错误处理
@@ -97,7 +98,7 @@ return nil, xerror.WithXCode(ecode.ErrorAuthParams)
 return nil, xerror.WrapWithXCode(err, ecode.ErrorSavedData)
 ```
 
-新增错误码在 `shared/ecode/error_code.go`（通用码）与 `modules/<模块>/internal/ecode`（模块码）按分类插 `// NOTE:` 锚上方递增（NOTE 恒在登记区尾部，与 module.go 锚方向一致；编号规则见 [ecode-lang-standard.md](ecode-lang-standard.md)）。
+新增错误码在 `shared/ecode/error_code.go`（通用码）与 `modules/<模块>/internal/ecode`（模块码）按分类沿锚递增——shared 通用码插前插锚上方、模块码插后插锚下方（编号规则与锚方向见 [ecode-lang-standard.md](ecode-lang-standard.md)；标记形态与空行约定见 coding-standard「注释约定」）。
 
 ## 禁止在循环内调用 DAO
 

@@ -125,7 +125,7 @@ func TestRedisTagSweeperDualModeNarrowing(t *testing.T) {
 }
 
 // TestNewTagSweeperDegradesWhenRedisDisabled 生产构造降级路径：缓存存储
-// Redis 未装配（CacheRedisClient 禁用态）时返回 nil（dbcache 侧按未注入
+// Redis 未装配（缓存 Redis 禁用态）时返回 nil（dbcache 侧按未注入
 // 处理，全清仅失效自身 tag），不 panic。纯单测进程不初始化全局组件。
 func TestNewTagSweeperDegradesWhenRedisDisabled(t *testing.T) {
 	// 降级告警走 slog 默认 logger：测试内换丢弃 handler 防输出噪音

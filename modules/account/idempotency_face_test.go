@@ -28,7 +28,7 @@ func idemTestEnv(t *testing.T) *httptest.Server {
 	t.Cleanup(func() {
 		cnf.Enabled, cnf.WindowSeconds = savedEnabled, savedWindow
 		// 键自清（幂等记录/在途键）
-		client, err := global.RedisClient()
+		client, err := global.Redis().Get(global.RedisDefault)
 		if err == nil {
 			ctx := context.Background()
 			keys, _ := client.Keys(ctx, "idem:*:idem-e2e-app:*").Result()
@@ -115,7 +115,7 @@ func TestOpenapiIdempotencyDisabledPassthrough(t *testing.T) {
 	w := doIdemRequest(t, srv, "k-off", `{"data":"x"}`)
 	assert.Equal(t, http.StatusOK, w.StatusCode)
 
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	if err == nil {
 		keys, _ := client.Keys(context.Background(), "idem:*:idem-e2e-app:*").Result()
 		assert.Empty(t, keys, "关停态不应产生任何幂等键")

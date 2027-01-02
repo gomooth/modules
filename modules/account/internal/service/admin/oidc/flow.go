@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gomooth/framework/dberror"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
 	"golang.org/x/oauth2"
@@ -52,7 +53,7 @@ const oidcCallbackPath = "/auth/oidc/callback"
 // 唯一索引、走回滚+复查自愈分支——与 ClientFactory 同族的测试缝。
 var beforeCreateUserBindHook func(ctx context.Context)
 
-// ---- 发起授权 ----
+// SECTION: 发起授权
 
 // AuthorizeLogin 发起 OIDC 登录授权（公开接口）：校验身份源可用与回调地址
 // 白名单后，生成一次性 state 写 Redis 并返回浏览器跳转地址。reqOrigin/reqHost
@@ -192,7 +193,7 @@ func resolveRedirectURI(provider *model.OIDCProvider, frontendURI, reqOrigin, re
 	return frontendURI, nil
 }
 
-// ---- 回调换票 ----
+// SECTION: 回调换票
 
 // HandleCallback OIDC 回调统一入口（登录与绑定共用）：bind 用途先鉴权后消费
 // （401 不消耗 state 供前端刷新重试；归属不符作废 state 报 11035），login 用途
@@ -293,7 +294,7 @@ func decryptProviderSecret(ctx context.Context, provider *model.OIDCProvider) (s
 	return plaintext, nil
 }
 
-// ---- 绑定分支（purpose = bind） ----
+// SECTION: 绑定分支（purpose = bind）
 
 // finishBind 完成已登录用户的主动绑定：双向唯一性校验（同一 sub 已被绑定 /
 // 当前用户已绑定该身份源均 11025）后落绑定行并发审计。
@@ -315,7 +316,7 @@ func (s *Service) finishBind(ctx context.Context, provider *model.OIDCProvider, 
 
 	bind := bindSnapshot(provider.ID, bindUserID, identity)
 	if err := binds.Create(ctx, bind); err != nil {
-		if dao.IsUniqueConstraintErr(err) {
+		if dberror.IsDuplicateEntry(err) {
 			// 先查后写仍有并发窗口：另一请求抢先把该身份绑走
 			return nil, xerror.NewXCode(moecode.OIDCAlreadyBound)
 		}
@@ -326,7 +327,7 @@ func (s *Service) finishBind(ctx context.Context, provider *model.OIDCProvider, 
 	return &CallbackResponse{Mode: ModeBind, Binding: toBindingEntity(bind)}, nil
 }
 
-// ---- 登录分支（purpose = login，账号解析状态机） ----
+// SECTION: 登录分支（purpose = login，账号解析状态机）
 
 // finishLogin 账号解析固定顺序：既有绑定 → 按账号名自动匹配（可选）→
 // 自动建号（可选）→ 都不命中拒 11026。
@@ -399,7 +400,7 @@ func (s *Service) autoBindByAccount(ctx context.Context, provider *model.OIDCPro
 
 	bind := bindSnapshot(provider.ID, user.ID, identity)
 	if err := binds.Create(ctx, bind); err != nil {
-		if dao.IsUniqueConstraintErr(err) {
+		if dberror.IsDuplicateEntry(err) {
 			// 并发窗口：同 sub 已被抢绑/该用户刚绑了此身份源
 			return nil, nil, false, xerror.NewXCode(moecode.OIDCAlreadyBound)
 		}
@@ -445,12 +446,12 @@ func (s *Service) autoCreateAndLogin(ctx context.Context, provider *model.OIDCPr
 	}
 
 	if err := dao.NewOIDCAccountBind().CreateUserAndBind(ctx, user, stat, []int8{int8(attr.RoleUser)}, bind); err != nil {
-		if dao.IsUniqueConstraintErr(err) {
+		if dberror.IsDuplicateEntry(err) {
 			// 并发首登自愈：另一请求已完成建号+绑定，
 			// 本路整事务回滚（无孤儿用户行）→ 复查既有绑定走登录。撞点：
 			// 事务内 users 插入先行于绑定插入，通常先撞 users.account 唯一
 			// 索引（基名同被占）；败者若已生成带后缀账号则撞
-			// uk_oidc_binds_provider_subject——两者同折 IsUniqueConstraintErr
+			// uk_oidc_binds_provider_subject——两者同折 dberror.IsDuplicateEntry
 			slog.InfoContext(ctx, "oidc: 并发首登撞唯一索引，复查既有绑定自愈",
 				"provider_id", provider.ID, "account", account)
 			rebound, ferr := dao.NewOIDCAccountBind().FirstByProviderSubject(ctx, provider.ID, identity.Subject)
@@ -596,7 +597,7 @@ func (s *Service) issueLogin(ctx context.Context, user *model.VWUser, _ *oidc.Id
 	return &CallbackResponse{Mode: ModeLogin, Token: token}, nil
 }
 
-// ---- 共用辅助 ----
+// SECTION: 共用辅助
 
 // accountClaimValue 按 account_claim 白名单取自动匹配/建号的候选账号值：
 // email 仅在 email_verified 时取（未验证邮箱绝不自动匹配，防抢注接管）。

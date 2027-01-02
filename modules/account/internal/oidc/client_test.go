@@ -25,9 +25,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// ---------------------------------------------------------------------------
-// 测试基座：本地真实 OIDC IdP（httptest + RS256 真实签发）
-// ---------------------------------------------------------------------------
+// SECTION: 测试基座：本地真实 OIDC IdP（httptest + RS256 真实签发）
 
 const (
 	testClientID     = "web-client"
@@ -285,9 +283,7 @@ func newTestConfig(cacheKey, issuerURL string) ProviderConfig {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// 用例 1：Discover + BuildAuthorizeURL + ExchangeAndVerify 快乐路径
-// ---------------------------------------------------------------------------
+// SECTION: 用例 1：Discover + BuildAuthorizeURL + ExchangeAndVerify 快乐路径
 
 func TestClientDiscoverAndExchangeHappyPath(t *testing.T) {
 	idp := newFakeIdP(t, "")
@@ -362,9 +358,7 @@ func TestClientDiscoverAndExchangeHappyPath(t *testing.T) {
 	assert.Equal(t, 1, idp.hitCount("/.well-known/openid-configuration"))
 }
 
-// ---------------------------------------------------------------------------
-// 用例 2：issuer 末尾斜杠保留（精确匹配，永不放松）
-// ---------------------------------------------------------------------------
+// SECTION: 用例 2：issuer 末尾斜杠保留（精确匹配，永不放松）
 
 func TestClientIssuerTrailingSlashPreserved(t *testing.T) {
 	idp := newFakeIdP(t, "")
@@ -404,9 +398,7 @@ func TestClientIssuerTrailingSlashPreserved(t *testing.T) {
 	assert.Equal(t, idp.srv.URL, mismatch2.Provided)
 }
 
-// ---------------------------------------------------------------------------
-// 用例 3：坏 nonce / 坏 aud / 过期 exp 全部被拒
-// ---------------------------------------------------------------------------
+// SECTION: 用例 3：坏 nonce / 坏 aud / 过期 exp 全部被拒
 
 func TestClientRejectsBadNonceAndBadAudienceAndExpired(t *testing.T) {
 	idp := newFakeIdP(t, "")
@@ -439,9 +431,7 @@ func TestClientRejectsBadNonceAndBadAudienceAndExpired(t *testing.T) {
 	require.ErrorAs(t, err, &expired)
 }
 
-// ---------------------------------------------------------------------------
-// 用例 4：internal_url 仅改写出站传输，公网地址与 issuer 校验永不放松
-// ---------------------------------------------------------------------------
+// SECTION: 用例 4：internal_url 仅改写出站传输，公网地址与 issuer 校验永不放松
 
 func TestClientInternalURLRewritesTransportOnly(t *testing.T) {
 	// ValidateInternalURL：仅允许空串或 scheme://host[:port]
@@ -506,9 +496,7 @@ func TestClientInternalURLRewritesTransportOnly(t *testing.T) {
 	assert.Contains(t, err.Error(), "different provider", "iss 改写为内网地址应被精确拒绝")
 }
 
-// ---------------------------------------------------------------------------
-// 用例 4b：InsecureSkipVerify 在未配 internal_url 时同样生效（早退分支不丢传输）
-// ---------------------------------------------------------------------------
+// SECTION: 用例 4b：InsecureSkipVerify 在未配 internal_url 时同样生效（早退分支不丢传输）
 
 func TestClientInsecureSkipVerifyAppliesWithoutInternalURL(t *testing.T) {
 	// 自签证书 TLS IdP（httptest.NewTLSServer），不配 InternalURL
@@ -541,9 +529,7 @@ func TestClientInsecureSkipVerifyAppliesWithoutInternalURL(t *testing.T) {
 	assert.Equal(t, "jane", identity.PreferredUsername)
 }
 
-// ---------------------------------------------------------------------------
-// 用例 5：userinfo 补齐 / sub 篡改拦截 / 500 告警降级
-// ---------------------------------------------------------------------------
+// SECTION: 用例 5：userinfo 补齐 / sub 篡改拦截 / 500 告警降级
 
 func TestClientUserInfoFallbackAndSubMismatch(t *testing.T) {
 	ctx := context.Background()
@@ -593,9 +579,7 @@ func TestClientUserInfoFallbackAndSubMismatch(t *testing.T) {
 	assert.False(t, identity.EmailVerified)
 }
 
-// ---------------------------------------------------------------------------
-// Fake 替身契约：结果预设 + 调用留痕
-// ---------------------------------------------------------------------------
+// SECTION: Fake 替身契约：结果预设 + 调用留痕
 
 func TestFakeClientRecordsCallsAndReturnsPreset(t *testing.T) {
 	cfg := newTestConfig("fake:1", "https://idp.example.test")

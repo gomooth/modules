@@ -101,7 +101,7 @@ func TestLangHandlePropagatesSpan(t *testing.T) {
 	// SetupTestWithDB 初始化缓存连接时配置中 Trace.RedisSpan 可能为关闭，
 	// 此处按需为全局缓存 redis 客户端补挂一次追踪 hook。
 	if !savedTrace.Enabled || !savedTrace.RedisSpan {
-		cacheClient, err := global.CacheRedisClient()
+		cacheClient, err := global.Redis().Get(global.RedisCache)
 		require.NoError(t, err)
 		cacheRedisHookOnce.Do(func() {
 			if h := telemetry.RedisHook(); h != nil {
@@ -190,7 +190,7 @@ func TestLangHandleConcurrentDistinctCodes(t *testing.T) {
 // 避免二次 SetupTestWithDB 重解析配置覆盖派生 DB 号导致探针读错库。
 func probeRedisClient(t *testing.T) *redis.Client {
 	t.Helper()
-	client, err := global.CacheRedisClient()
+	client, err := global.Redis().Get(global.RedisCache)
 	require.NoError(t, err)
 	return client
 }

@@ -20,18 +20,15 @@ import (
 	"server-api/internal/global"
 )
 
-// useAdminSessionRedis 用 miniredis 顶替管理端会话客户端（封禁标记的存取
-// 用例装配），原值经 t.Cleanup 还原，返回 miniredis 实例供键级断言。
+// useAdminSessionRedis 用 miniredis 顶替管理端会话连接（封禁标记的存取
+// 用例装配，经 registerSessionClientForTest 还原先前注册态），返回
+// miniredis 实例供键级断言。
 func useAdminSessionRedis(t *testing.T) *miniredis.Miniredis {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	saved := global.AdminSessionStoreClient
-	global.AdminSessionStoreClient = client
-	t.Cleanup(func() {
-		global.AdminSessionStoreClient = saved
-		_ = client.Close()
-	})
+	registerSessionClientForTest(t, global.RedisSessionAdmin, client)
+	t.Cleanup(func() { _ = client.Close() })
 	return mr
 }
 
@@ -61,9 +58,7 @@ func TestBlockUnblockLifecycle(t *testing.T) {
 // TestBlockDegradesWithoutRedis Redis 未装配的降级形态：Block/Unblock 直通
 // 不 panic，查询恒按未封禁（可用性优先——登录/刷新防线仍在数据库状态）。
 func TestBlockDegradesWithoutRedis(t *testing.T) {
-	saved := global.AdminSessionStoreClient
-	global.AdminSessionStoreClient = nil
-	t.Cleanup(func() { global.AdminSessionStoreClient = saved })
+	unregisterSessionClientForTest(t, global.RedisSessionAdmin)
 
 	ctx := context.Background()
 	assert.NotPanics(t, func() { BlockAdminUser(ctx, 9) }, "Redis 未装配时 Block 不应 panic")

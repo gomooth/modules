@@ -2,6 +2,71 @@
 
 本文件记录模板仓对外可见的变更，发版（tag）必附条目，破坏性变更显式标注。本文件不随 `mooth init` 进入你的项目；`mooth upgrade-template` 在升级报告里展示两版之间的增量，破坏性变更单列。
 
+## v0.6.2（2027-01-02）
+
+约定一致性收口版：数据层判定收口（唯一约束冲突判定统一走 framework `dberror`）与 Redis 访问收口（连接管理器按名取用，退役四个全局访问器）两条主线，同批并入登记区字典序守护、DAO 零值形态、分页换算 `pager.ParsePage`、`revive exported` 门禁、约定与规则增补（family-api skill 落地）与工具链 CVE 清零。含导出符号删除，**下游注意**见「变更」与「升级指引」两节。
+
+### 变更
+
+- **唯一约束冲突判定统一走 framework `dberror`（下游注意）**：account 模块 dao 包导出的 `IsUniqueConstraintErr`（按错误消息特征串小写匹配）删除——与 `framework/dberror.IsDuplicateEntry` 语义重复且更弱（依赖驱动错误文本，文本格式一变即失配，任何含 `23505` / `unique constraint` 的消息都会误判）；service 层改直连 `dberror.IsDuplicateEntry`，按驱动错误类型判定，`errors.As` 可穿透 `xerror` 包装链（MySQL / PostgreSQL / SQLite 实测）。**存量迁移：**下游直接调用过 `dao.IsUniqueConstraintErr` 的改用 `github.com/gomooth/framework/dberror` 的 `IsDuplicateEntry`。规则同步：`.claude/rules/repository-standard.md` dao 节补「零实体的通用能力直接 import 家族包现成件」、model 节补「方法一律值接收者」（`OIDCProvider.ShouldAutoCreateUser` 同步改值接收者）；机理见 `docs/notes.md`「常见陷阱」
+- **Redis 访问收口连接管理器（下游注意）**：`global.RedisClient()` / `global.CacheRedisClient()` 两个函数访问器与 `global.SessionStoreClient` / `global.AdminSessionStoreClient` 两个会话变量退役（编译期断网，存量调用升级即红）；统一改经连接管理器按名取用 `global.Redis().Get(<连接名>)`——`RedisDefault` 主连接 / `RedisSessionUser`·`RedisSessionAdmin` 两端会话（DB10/11 键空间不变）/ `RedisCache` 缓存存储 / `[[data.redis.connects]]` 具名连接。未启用时 Get 返回 not found（fail-fast，等价旧访问器 disabled 报错语义）；重名注册（含与内置名撞名）启动报错，Ping 成功才入管理器。模板仓全仓调用点（业务与测试两侧）已迁移：会话访问收口进 `sessionUserClient()` / `sessionAdminClient()` helper（错误折算集中一处），测试注入改 `Register` + `t.Cleanup` 里 `Unregister`
+- **模块连接名平台 helper 与多用途 Redis 连接（零 breaking）**：`config.ModuleDBConnect(module)` 取 `[modules.<module>].db_connect`（缺省 platform）、`config.ModuleRedisConnect(module)` 取 `[modules.<module>].redis_connect`（缺省 default）；新增可选段 `[[data.redis.connects]]` 声明模块专用具名连接（键形态与单连接键一致），现有单连接配置零改动
+- **登记区字典序守护（下游注意）**：带前插锚的登记区条目（面/任务/命令/消费者登记、topics 词汇表与 producer 发送函数、具名迁移）全仓按字典序巡检——乱序、锚后再现条目、条目形态漂移即红；存量登记区已按字典序重排；mooth `new-module --faces` 面发射改按面名字典序（v0.15.1，用户参数序不再决定发射序），生成的多面骨架对守护开局即绿。同版补**重复键判红**：相邻等键即红（严格字典序对相邻等键失明）；消费者区键取 `Topic+处理器`（`Handle` 或原生 `Handler` 字段——同 Topic 异处理器扇出不红、同 Topic 同处理器才是重复，`Handle` 为闭包时键在首个参数逗号处截断，扇出请用具名 handler）；面区同一挂载目标即使端口常量不同也判红（一面一挂载）。mooth v0.15.2 登记撞键改报错（`ErrDuplicateKey` 点名键与行号、不落盘）不再复插——下游手改过的登记若幂等标记失配而键相同，重跑 add-* 会报撞键，核对后重跑
+- **DAO 零值形态**：`NewXxx()` 取连接或构造 searcher 失败时返回零值 DAO（结构体零值、字段为 nil），方法开头判对应字段 nil 返回带模块名的连接不可达错误——查询方法判 `searcher`、直写方法判 `db`/`dao`，不再潜伏 nil 解引用；account / audit 两模块 dao 已改（audit 查询面同批迁 `dbrepo` searcher），mooth `gen-repo` 生成基线同步（v0.15.1）
+- **分页换算统一 `pager.ParsePage`**：page/pageSize 请求形态的换算（缺省值与 maxPage/maxSize 越界收敛）统一走 framework `pager.ParsePage(page, size, maxPage, maxSize)` 返回 offset/limit，越界哨兵映射业务码；Start/Limit 请求形态直接 `dbquery.WithOffsetPage(start, limit)`
+- **lint 启用 `revive exported`（下游注意）**：revive 仅启用 exported 规则、限跨包可见路径——`(^|/)internal/`、`(^|/)testhelper/` 与 `*_test.go` 按路径豁免（其余 linter 不受影响）；跨包可见导出符号须带文档注释且首词与标识符同名
+- **约定与规则增补**：`.claude/rules/coding-standard.md` 落注释标记约定（`// SECTION:` 分组标题与前插锚/后插锚）与「家族优先」；ecode 词条「message 自述用途、变量不附加逐码注释」；`.claude/skills/family-api/` 落地（framework / pkg / mq / utils / xerror / locker 能力索引与陷阱清单，签名 `go doc` 现查）；dbquery 篇补游标排序双写陷阱
+- **依赖与工具链**：framework v0.5.8（新增 `pager.ParsePage`、`redismanager`）、mooth v0.15.2（生成 dao 零值形态、面发射字典序、锚空行与 DBName 骨架对齐模板；登记撞键拒绝；mooth 仓自身测试超时下限撤除、全量经 Makefile 显式 `-timeout 30m`）；toolchain go1.27.5、`golang.org/x/net` v0.64.0 等 bump，GO-2026-7052 / 7051 / 7049 / 7039 / 7038 / 7037 清零
+
+### 升级指引
+
+1. **四访问器退役的改法**：主连接 `client, err := global.Redis().Get(global.RedisDefault)`；缓存存储 `Get(global.RedisCache)`（分库部署下勿取主连接——tag 键族扫删会扫错库静默空转）；两端会话 `Get(global.RedisSessionUser)` / `Get(global.RedisSessionAdmin)`。会话相关 nil-check 与错误折算收口进模块 helper（先例 `modules/account/internal/helper/session_store.go`）；测试里的变量注入改 `require.NoError(t, global.Redis().Register(<连接名>, client))` 并在 `t.Cleanup` 里 `Unregister` 复位。`session_mode=stateful` 的验签守卫在挂载期 fail-fast（会话连接未装配时启动即报，非请求期）。
+2. **多用途连接（可选）**：模块需要独立 Redis 键空间时，`[[data.redis.connects]]` 声明具名连接（`name` + 键形态同单连接键）+ 模块段 `redis_connect = "<名>"`；不配置即回落上级单连接键，现有配置完全不动。
+3. **`revive exported` 门禁**：只守跨包可见 API——平台 `internal/` 子树、`testhelper/` 与测试文件已按路径豁免；下游自有代码仅新增跨包可见符号时需补文档注释（首词与标识符同名），存量未导出代码不受影响。
+4. **依赖要求**：framework ≥ v0.5.8、mooth ≥ v0.15.2——mooth 生成基线已对齐本批约定（dao 零值形态、面发射字典序、登记撞键拒绝），旧版 mooth 生成的形态与本批规则示例不一致，升级 mooth 后重新生成或按 `.claude/rules/` 手改存量。
+
+## v0.6.1（2027-01-01）
+
+测试/静态检查缺省增量与依赖授权闸门版：`make test` / `make lint` 缺省增量（未改包回放缓存、lint 只分析变更包），全量闸门显式命名 `test-full` / `lint-full`；新增依赖授权闸门 `make license-check`（经 mooth 钉版实现，pre-commit 与 gate 接入，fail-closed、出口 `.mooth/license-allowlist` 显式登记）。同版并入：构建缓存与测试产物卫生（源自多 worktree 开发与小盘机器的实测回报——模板自带资源协调器一处实现、所有克隆仓受益）、facade 契约形状守护按模块泛化（对克隆仓扩展安全）、SSE 事件流助手落家族包 `pkg/http/sse` 并留 example 范本端点、云日志接入两条路径（缺省全关）、事务经 ctx 携带 `database.WithTx`、自助路由与 RESTFul 豁免登记位读侧无锁快照。无 API 破坏性变更；**下游注意**见「变更」节。
+
+### 变更
+
+- **测试二进制缓存迁出仓库（下游注意）**：make 各档与 pre-commit 的测试产物从 `<仓根>/.dist/testbin` 迁到用户缓存目录 `go-testbin/<模块键>/`（macOS `~/Library/Caches`、Linux `~/.cache`）——同一仓的多棵 worktree 共享一套（同源包跳过链接），两棵树并发时后到者落本树私有子目录；首次启动自动清理旧位置；模块目录带身份标记，仓库搬家 / 重新 clone / 删除后由兄弟仓的协调器回收旧模块目录，某树先落私有后拿到共享锁时也立即回收自己的冗余私有副本。`make clean` 经新增的 `--clean` 仍连带清本模块全部测试产物（产物不在 `.dist` 下，`rm -rf` 不再顺带释放）；清理超龄缺省 **30 天 → 5 天**；摘要 `testbin=` 词表由 `on|busy|off` 改为 `shared|private|off`
+- **构建与测试统一 `-trimpath`（下游注意）**：Makefile 导出 `GOFLAGS`（追加不覆盖），协调器给 `go test` 注入 `-o` 时一并注入——多 worktree / 多份检出共享同一套 GOCACHE 编译归档。panic 栈、测试失败输出与 `runtime.Caller` 的文件路径为模块相对路径（`server-api/...`）。**存量迁移：测试里按 `runtime.Caller` 文件路径推仓根的写法改 cwd 相对或 `testhelper.FindProjectRoot()`**（升级后若有用例报 `open server-api/storage/...: no such file` 即此因）；`testhelper` 配置查找退役「测试文件相对路径」第三顺位（`-trimpath` 下不可用且 `go test` 下实际不可达）
+- **编译残留判定窗口（下游注意）**：机器上没有 `go` / `compile` / `link` 进程（当前 uid、排除协调器自身的 `go run` 祖先）时，`$TMPDIR/go-build*` 的超龄线从 2 小时放宽到 1 分钟——多路并行被一次性中止后留下的残留，下次启动即回收
+- **facade 契约形状守护按模块泛化（下游注意）**：`internal/archtest/facade_shape_test.go` 从只扫 account 改为扫全部模块的 `facade.go`，两层规则——**结构协议**（恰一行 `fwmod.IFacade` 嵌入、单例出口 `var Facade IFacade = &facade{}`）对全部模块生效，脚手架产出的门面天然合规；**签名冻结按模块登记**（`facadeFrozen`：模块名 → 方法名 → 签名串，查签名漂移 / 未登记方法 / 段内死条目），模板自带模块（account / audit）的冻结段随模板下发。克隆仓自有模块**默认不冻结、不登记不红**（日志列「未冻结门面」并指路）；需要冻结时在 `internal/archtest/facade_frozen_local_test.go`（升级不触碰的自有文件）的 `init()` 里 `freezeFacade("<模块>", map[string]string{...})` 登记。模板维护仓内所有模板门面须入表、表无残留，`FACADE_STRICT_GUARD=1|0` 可强制开/关严格度（缺省按 git remote 判模板仓）。**存量迁移**：此前手工追加进 `facadeFrozen` 的条目（只扫 account 时不生效）在升级时须 `--merge` 取上游版后按需在本地文件重新登记；市场模块自带的 facade 出口同样默认不冻结
+- **framework v0.5.7：控制台日志器尊重 `format`（下游注意）**：控制台输出此前硬编码文本行、无视 `format` 选项——现与文件日志同格式（`json` 即 JSON 行，其余文本），为 `stdout_only` 容器形态的 JSON 输出铺路。存量 `std_print = true` + `format = "json"` 的部署升级后，控制台输出由文本行变 JSON 行——按控制台行做文本解析的采集侧同步适配
+- **`make test` / `make lint` 缺省增量、全量闸门显式命名 `-full`（下游注意）**：迭代口径翻转——`make test` 未改包回放 go 测试缓存（`(cached)` 为正常命中）、`make lint` 只分析相对 HEAD 有变更的包（对比分支 `LINT_BASE=<分支>`）；全量闸门为 `make test-full`（`-count=1` 禁缓存——提交前、收口、终审、PG 档）与 `make lint-full`（pre-commit / CI gate 同款）；`make test-dev` 退役（语义并入 `make test`）。`make gate` 口径为 `fmt-check → lint-full → license-check → 单测档闸门态`，pre-commit lint 步改全量。**存量迁移**：脚本或文档若引用「闸门态 `make test`」改为 `make test-full`（守护测试：`TestMakefileGateContract`）；读 git 索引的守护测试依赖 `-count=1`，只有闸门口径禁缓存
+
+### 新增
+
+- **`testrun --clean` 一键清扫**：清本模块全部测试二进制缓存（跳过被存活进程持锁的目录）；无 go 进程时一并清编译残留（近 1 分钟内有动静的目录保留——含协调器自身 `go run` 父进程的编译现场），有 go 进程则打印原因跳过（退出码仍 0）。`make clean` 已接入
+- **GOCACHE 预算式修剪**：`TESTRUN_GOCACHE_MAX_GB`（GB，缺省 16，0 关闭）——协调器启动时缓存超预算即按最久未用删除数据文件到预算的 75%（近 10 分钟触碰过的保留，`-a` 索引交给 Go 自带修剪）；体积测量按「可用比低于 10% 或距上次测量超过 6 小时」门控（戳落槽位目录）；既有的「可用比低于 5% → 删 48h 未触碰 → 仍低则 `go clean -cache`」降为兜底。`--check` 新增打印：编译残留个数与体积、GOCACHE 体积与预算
+- **Dockerfile 构建补 `-trimpath`**：镜像内产物与 `make build` 对齐
+- **SSE 事件流助手（`pkg/http/sse`）与 example 管理端面范本端点**：写头 `SetHeaders`（四头，首字节之前）、续传游标 `Cursor`（`Last-Event-ID` 优先、回落 `after`）、帧写出 `WriteEvent` / `WriteEventID` / `WriteComment`（`io.Writer` 口径，service 层可直写；单次写出 + 冲刷；`data` 多行按规范拆行，空 `data` 与含换行字段报错）一份实现、全家族可用；`GET /admin/example/stream/demo` 演示内容协商豁免登记、参数校验先于写头、`end` 帧收口、客户端断开安静收口——约定见 `docs/notes.md`「SSE 事件流端点」
+- **`[app.log]` 新键 `stdout_only`（只写控制台）**：`true` 时只写控制台、不创建日志目录与文件，`std_print` 此时无意义；与 `format = "json"` 搭配即容器 + 采集器形态——k8s 的 stdout 采集选 JSON 解析模式即可零代码上云（守护测试：`TestLoggerNewStdoutOnlyCreatesNoDir`）
+- **`[app.log.ship]` 进程内 OTLP/HTTP 直写云端日志（缺省关）**：slog 记录经 slog→OTel 桥接的日志管道直推云厂商 OTLP/HTTP 接入点——`endpoint` 无前缀取 HTTPS（`http://` 前缀走明文，与 `[app.trace].otlp_endpoint` 无前缀明文相反）、带 URL 路径时整串作 URL；`level` 独立控量（空 = 同本地级别）、`headers` 携带鉴权与目标标识（密钥经变量引用注入，勿用 `${VAR:?}`）；上报经有界队列（缺省 2048、满丢最旧），导出失败退避重试有界、其 `otel error` 行只落本地不再入上云队列（故障期不自激、不挤占队列）；日志器就位前的早期输出不走 ship（启动 panic 只见 stderr；日志器就位后、ship 挂件挂上前的配置/装配告警只进本地输出——`stdout_only` 形态落控制台），ship 挂件晚挂载扇出、停机先摘挂件再 flush 尾批；ship 开启而 `[app.trace]` 关闭时启动告警（记录无 trace 字段）；整段不热重载，改动需重启。腾讯云 CLS 直传配方、阿里云 SLS 经 Collector 一跳与「采集器 / 直写二选一」见 `docs/deployment.md`「云日志接入」，键语义见 `docs/configuration.md`「日志」
+- **otel SDK 导入边界守护**：`internal/archtest` 新增守护——OpenTelemetry SDK 只进 `internal/telemetry`，其余包 import 即红（守护测试：`TestOTelSDKOnlyInTelemetry`）
+- **依赖授权闸门 `make license-check`（缺省启用）**：扫构建图内依赖模块的根 LICENSE，须在白名单内——识别不在白名单 / 全未识别 / 无 LICENSE 文件一律拒绝（fail-closed），唯一出口为项目文件 `.mooth/license-allowlist` 的显式登记（「模块路径: 说明」行）或追加白名单 id（裸 SPDX id 行；默认集内置 MIT / Apache-2.0 / BSD-2-Clause / BSD-3-Clause / ISC / MPL-2.0 / 0BSD，演进随 mooth 发版）。实现单点在 mooth、与 `mooth doctor` 的 licenses 检查项同源；Makefile 以 `MMOOTH ?= go run github.com/gomooth/mooth@<钉版>` 调用（版本单点 `MOOTH_VERSION`，升级只改这里；`MMOOTH` 可覆盖为本地二进制做开发期预验）。pre-commit 在 staged 含 go.mod 时触发（挂在 `.go` 过滤之前——纯依赖升级的提交没有 `.go` 变更，否则逃过全部检查）、`make gate` 前置步。识别为内容签名匹配（归一化全文本扫描，`LICENSE` / `License` / `COPYING` 等拼写与大小写、双许可多文件任一命中即过）
+- **事务经 ctx 携带 `database.WithTx` / `TxFromContext`**：跨多次 DAO 写入的原子化——service 层 `WithTx(ctx, "<连接名>", fn)` 开事务，ctx 向下携带，DAO 经私有 `conn(ctx)` 认领：同名加入（嵌套不重开、内层错误随外层回滚）、异名报配置错误交人工裁决、无事务走连接池；事务与连接名成对存放，不同 `db_connect` 的模块不会误入他人事务。facade 只读契约不变。模式见 `.claude/rules/repository-standard.md`「事务」节，机制见 `docs/architecture.md`「事务经 ctx 携带」（守护测试：`TestWithTx_RollsBackAllWrites`、`TestWithTx_NestedJoinsSameName`、`TestWithTx_UnknownConnectionDoesNotRunFn`）
+- **具名迁移 Checksum 与存量账本兼容回归钉**：存量部署 `schema_migrations` 行的 Checksum 为空（列引入之前应用）时，登记项补填非空不构成「内容已变」——按名判已应用静默跳过，只有两侧都非空且不等才报错（守护测试：`TestNamedMigrationsCompatibleWithLegacyLedger`）
+
+### 性能
+
+- **自助路由与 RESTFul 豁免登记位读侧无锁快照**：`registry.SelfServiceRoutes` / `RESTFulIgnores` 是权限件每请求热路径——从「锁 + 逐元素拷贝副本」改为 `atomic.Pointer` 不可变快照（写侧持锁重建、读侧零锁零分配）；契约收窄为「返回登记表的不可变快照，调用方不得改写」（原「返回副本」契约本无改写依赖方）（守护测试：`TestSelfServiceRoutesReadLockFree`、`TestRESTFulIgnoresReadLockFree`、`TestSelfServiceRoutesConcurrentRegisterAndRead`）
+
+### 文档
+
+- `docs/notes.md`「常见陷阱」新增 trimpath 条（定位仓根一律 cwd 相对或 `FindProjectRoot`；不走 make 的直跑会多一套 GOCACHE 条目——有意接受）；测试约定「运行测试」同步协调器的新落位、旗标与环境变量与四档口径
+- `docs/notes.md` 新增「SSE 事件流端点」节（五条约定锚到范本端点用例）；`docs/deployment.md` 反代示例补事件流 location 关缓冲提示；`docs/architecture.md` 补 facade 形状守护的登记制、「不入链的协议性叶子助手下沉 `pkg/http`」落点与「事务经 ctx 携带」节
+- `docs/configuration.md` 新增「日志」节：`[app.log]` 与 `[app.log.ship]` 键表、热重载边界、变量引用纪律、丢弃/重试语义与 trace 关闭告警
+- `docs/deployment.md` 新增「云日志接入」节：采集器路径 A 与进程内直写路径 B（腾讯云 CLS 直传配方、阿里云 SLS 经 Collector Contrib 一跳）、二选一口径，生产清单补云日志一项
+- 数据库设计规则新增「时间列一列一义」：`updated_at` 只承载行内容最后修改时间；其余时间语义（如配置变更时刻）按自身语义命名独立列承载（迁移回填 `= updated_at`）——PG 触发器 `gorm_set_updated_at` 下以 `updated_at` 兼任「配置变化时间」的写法只在 PG 档红，机理与识别特征见 `docs/notes.md`「常见陷阱」
+
+### 配套要求
+
+- pkg ≥ v0.15.5（`http/sse`；随波升级 framework 至 v0.5.7）；mq / mq-redis ≥ v0.9.3（补 LICENSE——`license-check` 判定需要）；mooth ≥ v0.15.0（`license-check` 子命令与 dao 骨架 conn(ctx)与 doctor licenses 检查项；gate / pre-commit 的授权步经 `go run github.com/gomooth/mooth@<钉版>`，模块代理收录延迟时 `GOPROXY=direct GONOSUMDB=github.com/gomooth`）
+
 ## v0.6.0（2026-12-23）
 
 发版路径闭合与 CI 单测化版：模板质量门收敛为一条链——`make fmt-check` 格式检查单点、`make gate` 统一门（格式 → 静态检查 → 单测档，与 CI gate job 及 pre-commit 同构三步）、`.githooks/pre-push` 秒级格式门（push 是 tag 的必经前置），配套 mooth v0.13.0 `release-template` 在模板仓根跑发版前九步校验链、只打本地附注 tag；CI 流水线同步收敛为只跑单测档、零 service。无 API 破坏性变更；**CI 行为变更单列见下**。

@@ -367,26 +367,27 @@ func writeAtomic(path string, content []byte) error {
 		return xerror.Wrapf(err, "创建远程配置临时文件失败（%s）", dir)
 	}
 	tmpPath := tmp.Name()
-	cleanup := func() { _ = os.Remove(tmpPath) }
+	keep := false // rename 成功后置真——关闭失败清理路径不再删除已就位文件
+	defer func() {
+		_ = tmp.Close()
+		if !keep {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
 	if _, err := tmp.Write(content); err != nil {
-		_ = tmp.Close()
-		cleanup()
 		return xerror.Wrapf(err, "写入远程配置临时文件失败（%s）", tmpPath)
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		cleanup()
 		return xerror.Wrapf(err, "刷写远程配置临时文件失败（%s）", tmpPath)
 	}
 	if err := tmp.Close(); err != nil {
-		cleanup()
 		return xerror.Wrapf(err, "关闭远程配置临时文件失败（%s）", tmpPath)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
-		cleanup()
 		return xerror.Wrapf(err, "原子替换远程配置落盘文件失败（%s）", path)
 	}
+	keep = true
 	return nil
 }
 

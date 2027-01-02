@@ -31,7 +31,7 @@
 │   │   └── module.go       # (m *module) Register()：三面路由 + 迁移/启动钩子；Release() 配对释放；var Module 出口
 │   ├── audit/               # 操作审计（模块化范本：平台能力长成域——机制经 registry 面级件反转挂载；consumer/ 领域审计事件落库，topic 契约在 shared/events）
 │   ├── system/              # 系统域（开放能力族：openapi times / adminapi versions；无表纯查询，无码零词条）
-│   ├── example/             # 示例模块（脚手架范本：job/command/三引擎消费者/facade 示范）
+│   ├── example/             # 示例模块（脚手架范本：job/command/三引擎消费者/facade 示范；adminapi/stream 为 SSE 端点范本）
 │   └── modules.go           # fwmod.IModule（framework/module 包）切片循环装配，Register + Release 双向闭环（mooth 独占维护，无人手工编辑）
 ├── internal/                # 平台层（零模块 import，archtest 守护强制）
 │   ├── bootstrap/           # 装配：initialize → 迁移 → BootHooks → Manager Run → global.Release
@@ -72,6 +72,20 @@
 | 装配层（cmd、modules 清单） | 各模块 `Module` 实例（`fwmod.IModule`，唯一豁免点） |
 
 以上由 `internal/archtest` 守护测试强制（基于直接 import 图）（守护测试：`TestPlatformNoModuleImport`、`TestCrossModuleOnlyFacade`、`TestBusinessNoFaceImport`、`TestFacesDoNotImportFaces`、`TestModuleUsageOnlyInManifest`、`TestServicePackagesIsolated`、`TestModuleRootProtocol`）——合成违例用例防守护空转见各 `TestCheck*Synthetic` 族。
+
+各模块 `facade.go` 的契约形状由 `TestFacadeShapeLocked` 守护，两层规则：**结构协议**（恰一行 `fwmod.IFacade` 嵌入 + `var Facade IFacade = &facade{}` 单例出口）对全部模块生效——脚手架产出的门面天然合规；**签名冻结**按模块登记（`internal/archtest/facade_shape_test.go` 的 `facadeFrozen`：模块名 → 方法名 → 签名串），查签名漂移 / 未登记方法 / 段内死条目。模板自带模块的冻结段随模板下发（account 8 条、audit 显式空段）；克隆仓自有模块默认不冻结，需要冻结时在 `internal/archtest/facade_frozen_local_test.go`（升级不触碰的自有文件）的 `init()` 里登记。模板维护仓内所有模板门面须入表、表无残留；`FACADE_STRICT_GUARD=1|0` 可强制开/关严格度，缺省按 git remote 判模板仓。
+
+克隆仓的登记文件全文如此（签名串 = 方法行剥掉行内注释后的原文；给模板自带模块加出口也在这里登记）：
+
+```go
+package archtest
+
+func init() {
+	freezeFacade("order", map[string]string{
+		"OrderBriefs": "OrderBriefs(ctx context.Context, ids ...int64) ([]OrderBrief, error)",
+	})
+}
+```
 
 ## 分包与聚合判据
 
@@ -141,7 +155,7 @@ import 白名单管「谁能引用谁」；本节管「新包放哪、哪些包�
 | 单领域使用（鉴权、签名，含面专属件） | `modules/<m>/internal/middleware/`（可子目录分面）+ 挂载点 `Use`（配置门控） |
 | 端口面级件（整面生效的限流/匿名缓存） | 随端口 setup closure 装配（先于一切面路由注册——gin `Use` 只覆盖后续路由）：零模块依赖的落端口运行器包（`internal/server/openapiport/middleware.go`）；带模块依赖的经 `registry.RegisterPortMiddleware` 注册、端口取挂（先例：公开路由 HTTP 缓存）。模块面壳禁挂面级件（archtest 守护测试强制） |
 | 「机制归平台、实现按模块变」 | 挂载点自挂模式（实现归模块、配置门控、面挂载点生效）——不设平台注入位 |
-| 跨模块业务横切 | 先问能否做成 facade 只读服务或组合件工厂（鉴权 guard 即此形态，`account.Facade.UserGuard()` 等）；属协议性才下沉 httpserver，否则是「模块间只准 facade」的违例信号 |
+| 跨模块业务横切 | 先问能否做成 facade 只读服务或组合件工厂（鉴权 guard 即此形态，`account.Facade.UserGuard()` 等）；入链的协议性中间件下沉 `internal/httpserver/`，不入链的协议性叶子助手（写头、帧写出之类）下沉家族包 `pkg/http`（先例 `pkg/http/sse`），否则是「模块间只准 facade」的违例信号 |
 
 端口 HTTP 缓存分两条通道，实现都在 `account/internal/middleware`、配置门控 `[server.<port>].cache`：
 受保护路由的缓存件挂在鉴权守卫链尾（用户端/管理端 `helper.UserGuard()/AdminGuard()`、开放面
@@ -167,6 +181,9 @@ audit 领域审计导出端点，account 守卫链的 `RestfulGuard` 请求期�
 前缀）与域 router 自身（OIDC 回调——`adminapi/oidc/router.go` 前缀一次求值在手，
 登记随 `[modules.account.oidc].enabled` 门控与路由同生灭，关闭态零登记）。
 
+otel 依赖分层约束：SDK 与 exporter 只进 `internal/telemetry`（SDK 装配是平台级机制；守护测试：`TestOTelSDKOnlyInTelemetry`），
+其余包按约定至多引 API 层——`go.opentelemetry.io/otel`、`otel/trace`、`otel/log`、`otel/metric`。
+
 ## 启动流程
 
 ```
@@ -178,7 +195,7 @@ cmd/server/main.go → modules.RegisterAll()   # fwmod.IModule 切片循环：Re
     → app.Manager 注册运行器（-mode 决定：all=user+admin+openapi+cron+consumer）
     → apps.Run(ctx)（信号 → 逆序 Shutdown）
     → mqhelper.ShutdownProducer（消息生产者：晚于一切在途工作）
-    → global.Release（LIFO：模块释放钩子 + cache→redis→locker→db）
+    → global.Release（LIFO：模块释放钩子 + redis→locker→db，cache 并入 redis CloseAll）
 ```
 
 启动链中信号触发与逆序 Shutdown 的运行形态语义（未守护）；`global.Release` 的幂等与 LIFO 顺序（守护测试：`TestRelease_Idempotent`、`TestRelease_LIFOOrder`、`TestRegisterRelease_AfterReleasePanics`）。
@@ -217,9 +234,23 @@ cmd 模式：`bootstrap.Command` → `registry.CommandByName` → 执行（cmd.t
 | 日志 | `global.Log`（`*slog.Logger`） | — |
 | 环境 | `global.Env()` | — |
 | 数据库 | `global.Database().Get("platform")` | 返回未注册错误（守护测试：`TestGetUnknownName`） |
-| Redis | `global.RedisClient()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
+| Redis | `global.Redis().Get(<连接名>)`（连接管理器按名取用：`RedisDefault` 主连接 / `RedisSessionUser`·`RedisSessionAdmin` 两端会话 / `RedisCache` 缓存存储，模块具名连接随 `[[data.redis.connects]]` 注册） | Get 返回 not found（守护测试：`TestRedisManagerDisabled`） |
 | 分布式锁 | `global.Locker()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
 | 缓存 | `global.StringCacheManager()` | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
-| 缓存存储 Redis | `global.CacheRedisClient()`（缓存库专用连接，键空间对齐 `[data.cache].redis`，与主 Redis 可分库——需与缓存键空间对齐的消费者用此而非 `RedisClient()`） | 返回 error（守护测试：`TestAccessorsDisabledReturnError`） |
-| 会话客户端 | `global.SessionStoreClient`（user DB10）/ `global.AdminSessionStoreClient`（DB11） | nil——stateful 链对 nil 的明确错误见 `docs/notes.md`（守护测试：`TestStatefulStoresRedisDisabled`） |
 | 释放钩子 | `global.RegisterRelease(fn)` / `global.Release(ctx)`（幂等，LIFO） | Release 后注册 panic（守护测试：`TestRelease_Idempotent`、`TestRelease_LIFOOrder`、`TestRegisterRelease_AfterReleasePanics`） |
+
+## 事务经 ctx 携带
+
+跨多次 DAO 写入的原子化不走「dao 层各自 Transaction」拼装，而是 `database.WithTx` 开事务、
+ctx 向下携带、DAO 认领（`internal/database/tx.go`）：
+
+- **service 层**：`database.WithTx(ctx, "<连接名>", fn)`——ctx 已带**同名**事务则直接加入（嵌套
+  不重开，内层错误沿 gorm 返回路径让外层一起回滚）；否则按连接名开新事务，把事务与连接名放进
+  传给 fn 的 ctx。连接不可达时报错、fn 不执行。
+- **DAO 层**：各 dao 包私有 `conn(ctx)` 认领（模式见 `.claude/rules/repository-standard.md`
+  「事务」节）——`TxFromContext` 无事务走连接池；**异名报配置错误**而非静默落连接池（那会把写入
+  漏到事务外）；同名返回事务。
+- **事务与连接名成对存放**：不同模块配置了不同 `db_connect` 时取不到（或报错），不会误加入
+  别人的事务把写入落到事务外。
+- **facade 只读契约不变**：机制允许同一连接名下的模块共事务，但跨模块写仍不是模板开的口子——
+  需要跨模块共事务的业务应落同一模块内（守护测试：`TestWithTx_RollsBackAllWrites`、`TestWithTx_NestedJoinsSameName`、`TestWithTx_UnknownConnectionDoesNotRunFn`）。

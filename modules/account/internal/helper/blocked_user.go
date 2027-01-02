@@ -9,8 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gomooth/xerror"
 	"github.com/gomooth/xerror/xcode"
-
-	"server-api/internal/global"
 )
 
 // 管理端用户短期封禁标记：无状态形态的 access 签发后不可吊销（到期的
@@ -33,8 +31,8 @@ func blockedUserTTL() time.Duration {
 // 无状态 access 立即 401。写失败记 Warn 降级（不打标=本窗口内暂不失效，
 // 下次触发或重登恢复）。
 func BlockAdminUser(ctx context.Context, userID uint) {
-	client := global.AdminSessionStoreClient
-	if client == nil {
+	client, err := sessionAdminClient()
+	if err != nil {
 		return
 	}
 	key := fmt.Sprintf(blockedUserKeyFormat, userID)
@@ -46,8 +44,8 @@ func BlockAdminUser(ctx context.Context, userID uint) {
 // UnblockAdminUser 撤销封禁标记（重新启用触发）：封禁只表达「当前不该在
 // 线」，恢复资格即时放行，不等 TTL 自然过期。删除失败记 Warn 降级。
 func UnblockAdminUser(ctx context.Context, userID uint) {
-	client := global.AdminSessionStoreClient
-	if client == nil {
+	client, err := sessionAdminClient()
+	if err != nil {
 		return
 	}
 	key := fmt.Sprintf(blockedUserKeyFormat, userID)
@@ -59,8 +57,8 @@ func UnblockAdminUser(ctx context.Context, userID uint) {
 // IsAdminUserBlocked 查询封禁标记：命中即管理端守卫拒绝。查询失败按未封禁
 // 降级（可用性优先，不因标记通道瞬断放大成全端不可用）。
 func IsAdminUserBlocked(ctx context.Context, userID uint) bool {
-	client := global.AdminSessionStoreClient
-	if client == nil {
+	client, err := sessionAdminClient()
+	if err != nil {
 		return false
 	}
 	n, err := client.Exists(ctx, fmt.Sprintf(blockedUserKeyFormat, userID)).Result()

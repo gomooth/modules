@@ -1,10 +1,8 @@
 package testhelper
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 // ConfigFinder 定义查找配置文件的接口
@@ -49,34 +47,6 @@ func (f *goModConfigFinder) Find() (string, error) {
 	return "", os.ErrNotExist
 }
 
-// FixedPathConfigFinder 尝试从测试文件的固定相对路径查找
-type fixedPathConfigFinder struct{}
-
-func (f *fixedPathConfigFinder) Find() (string, error) {
-	// 获取调用者目录（测试文件位置）
-	_, filename, _, ok := runtime.Caller(2) // 跳过findConfigFile和SetupTestWithOptions两层
-	if !ok {
-		return "", errors.New("无法获取调用者信息")
-	}
-	callerDir := filepath.Dir(filename)
-
-	// 尝试从测试文件的常见相对路径
-	searchPaths := []string{
-		filepath.Join(callerDir, "../../../storage/config/config.toml"), // app/xxx/internal/xxx_test.go
-		filepath.Join(callerDir, "../../storage/config/config.toml"),    // app/xxx/xxx_test.go
-		filepath.Join(callerDir, "../config/config.toml"),               // 根目录测试文件
-		filepath.Join(callerDir, "config/config.toml"),
-	}
-
-	for _, path := range searchPaths {
-		if _, err := os.Stat(path); err == nil {
-			return path, nil
-		}
-	}
-
-	return "", os.ErrNotExist
-}
-
 // CompositeConfigFinder 按顺序尝试多个查找器
 type compositeConfigFinder struct {
 	finders []ConfigFinder
@@ -95,13 +65,15 @@ func (f *compositeConfigFinder) Find() (string, error) {
 // 搜索顺序：
 // 1. 环境变量 (TEST_CONFIG_PATH)
 // 2. 项目根目录 (基于go.mod)
-// 3. 测试文件的固定相对路径
+//
+// 不设「测试文件相对路径」兜底：go test 的 cwd 恒为包目录、go.mod 恒可上溯，第二顺位
+// 已覆盖它能命中的一切；且本仓构建与测试统一 -trimpath，源码文件路径是模块相对路径，
+// runtime.Caller 推不出文件系统位置。
 func NewDefaultConfigFinder() ConfigFinder {
 	return &compositeConfigFinder{
 		finders: []ConfigFinder{
-			&envConfigFinder{},       // 最高优先级：显式环境变量
-			&goModConfigFinder{},     // 基于项目根目录（最可靠）
-			&fixedPathConfigFinder{}, // 回退方案：相对路径
+			&envConfigFinder{},   // 最高优先级：显式环境变量
+			&goModConfigFinder{}, // 基于项目目录（最可靠）
 		},
 	}
 }

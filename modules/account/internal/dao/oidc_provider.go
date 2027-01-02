@@ -33,21 +33,27 @@ type oidcProvider struct {
 	searcher dbrepo.ISearcher[model.OIDCProvider, filter.OIDCProvider]
 }
 
+// NewOIDCProvider 构造 OIDC 身份源 DAO（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewOIDCProvider() IOIDCProvider {
-	result := &oidcProvider{}
-
-	db, _ := global.Database().Get(DBName())
-	dao, _ := dbrepo.NewDAO[model.OIDCProvider](db)
-	searcher, _ := dbrepo.NewSearcher[model.OIDCProvider, filter.OIDCProvider](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &oidcProvider{}
+	}
+	result := &oidcProvider{db: db}
+	dao, err := dbrepo.NewDAO[model.OIDCProvider](db)
+	if err != nil {
+		return &oidcProvider{}
+	}
+	searcher, err := dbrepo.NewSearcher[model.OIDCProvider, filter.OIDCProvider](db,
 		dbrepo.WithFilterTransfer[model.OIDCProvider, filter.OIDCProvider](result.buildFilter),
 		dbrepo.WithSortMapping[model.OIDCProvider, filter.OIDCProvider](result.getSortMapping()),
 	)
-
-	return &oidcProvider{
-		db:       db,
-		dao:      dao,
-		searcher: searcher,
+	if err != nil {
+		return &oidcProvider{}
 	}
+	result.dao = dao
+	result.searcher = searcher
+	return result
 }
 
 func (p *oidcProvider) buildFilter(filter *filter.OIDCProvider, db *gorm.DB) *gorm.DB {
@@ -88,10 +94,16 @@ func (p *oidcProvider) getSortMapping() *dbquery.SortMapping {
 }
 
 func (p *oidcProvider) First(ctx context.Context, id uint) (*model.OIDCProvider, error) {
+	if p.dao == nil {
+		return nil, xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	return p.dao.First(ctx, id)
 }
 
 func (p *oidcProvider) FirstByName(ctx context.Context, name string) (*model.OIDCProvider, error) {
+	if p.db == nil {
+		return nil, xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	if len(name) == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -107,12 +119,18 @@ func (p *oidcProvider) FirstByName(ctx context.Context, name string) (*model.OID
 }
 
 func (p *oidcProvider) List(ctx context.Context, option dbquery.IQuery[filter.OIDCProvider]) ([]*model.OIDCProvider, error) {
+	if p.searcher == nil {
+		return nil, xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	return p.searcher.List(ctx, option)
 }
 
 // ListEnabled 启用态身份源列表（登录页/可用绑定列表展示序：sort_order 升序，
 // 同序按 id ASC）。
 func (p *oidcProvider) ListEnabled(ctx context.Context) ([]*model.OIDCProvider, error) {
+	if p.db == nil {
+		return nil, xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	var records []*model.OIDCProvider
 	if err := p.db.WithContext(ctx).
 		Where("enabled = ?", true).
@@ -126,6 +144,9 @@ func (p *oidcProvider) ListEnabled(ctx context.Context) ([]*model.OIDCProvider, 
 // Create 身份源写入：先清同标识名的软删撞键行再落新行（唯一索引为全量唯一、
 // 不豁免软删行——先清后插让软删同名可重建，三方言一致）。
 func (p *oidcProvider) Create(ctx context.Context, record *model.OIDCProvider) error {
+	if p.db == nil {
+		return xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	if record == nil {
 		return xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -143,16 +164,25 @@ func (p *oidcProvider) Create(ctx context.Context, record *model.OIDCProvider) e
 }
 
 func (p *oidcProvider) Save(ctx context.Context, record *model.OIDCProvider) error {
+	if p.dao == nil {
+		return xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	return p.dao.Save(ctx, record)
 }
 
 func (p *oidcProvider) Delete(ctx context.Context, id uint) (int64, error) {
+	if p.dao == nil {
+		return 0, xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	return p.dao.Delete(ctx, id)
 }
 
 // BindCounts 批量统计身份源的未解绑绑定数（列表页已绑定人数列一次取齐，
 // 避免逐行 Count）；软删绑定不计入，返回 map 键缺省视为 0。
 func (p *oidcProvider) BindCounts(ctx context.Context, providerIDs []uint) (map[uint]int64, error) {
+	if p.db == nil {
+		return nil, xerror.New("account dao.oidcProvider: database connection " + DBName() + " unavailable")
+	}
 	counts := make(map[uint]int64, len(providerIDs))
 	if len(providerIDs) == 0 {
 		return counts, nil

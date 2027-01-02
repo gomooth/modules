@@ -24,7 +24,7 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
 
 - 生长优先级：①**拆子域优先**——域职责扩张（新资源/子域）→ 新建
   `<面>/<子域>/`（router + controller + 镜像 service 三件套），面壳
-  `main.go` NOTE 锚加一行组合；②**域内文件弹性兜底**——同质动作多 →
+  `main.go` 后插锚下方加一行组合；②**域内文件弹性兜底**——同质动作多 →
   拆 `controller_<动作组>.go`（同包、同一 `Controller` type），
   service 侧 `request_<x>.go` / `response_<x>.go` 同理；③`router.go`
   恒在（Register 是面壳组合锚点，禁止并入其他文件）
@@ -69,7 +69,7 @@ modules/<模块>/<面>/<域>/                    # 域目录（面侧；生成�
 
 ## 路由注册规则
 
-- 域路由在 `<面>/<域>/router.go` 定义，导出 `Register(r gin.IRouter)`；面壳 `main.go` 的 NOTE 锚处 import + 组合调用（面壳 `Register(router *gin.Engine)` 签名不变，由端口运行器经 registry 调用）
+- 域路由在 `<面>/<域>/router.go` 定义，导出 `Register(r gin.IRouter)`；面壳 `main.go` 的后插锚下方 import + 组合调用（面壳 `Register(router *gin.Engine)` 签名不变，由端口运行器经 registry 调用；标记形态与空行约定见 coding-standard「注释约定」）
 - 业务域收面壳建好的现成受保护组（不自建安全组合）；认证域（auth）例外：公开+受保护两组域内自建（登录天然公开）
 - 受保护组的安全组合**单实现双出口**：account 模块内用 `helper.XXXGuard()` 单点；**其他模块一律经 `account.Facade.UserGuard()/AdminGuard()`（模块间只准 import 对方 facade 根包，archtest 守护）**——`modules/account/adminapi/main.go` 是面壳建组+域收组的范本；openapi 面经 `account.Facade.OpenapiAuth()/OpenapiAuthWithoutSign()`，三方应用上下文用 `account.Facade.ParseOpenAPP(ctx)`（返回 Brief 无密钥）
 - **模块面壳禁挂面级中间件**（`router.Use` 零容忍，archtest 守护测试强制）：面级件归端口装配（openapi 面住 `internal/server/openapiport`；user/admin 经 registry 注册——见 [middleware-standard.md](middleware-standard.md) 归属表）。gin `Use` 只覆盖后续注册路由、面挂载序 = modules.go 清单序不可依赖

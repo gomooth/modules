@@ -255,7 +255,7 @@ func TestLoginRateLimitOversizeBody(t *testing.T) {
 	assert.Equal(t, "2", resp.Header.Get("X-RateLimit-Limit"), "拒响应来自账号级回退键（限额 2）")
 }
 
-// --- Redis 全局精确计数（多实例共享）分节 ---
+// SECTION: Redis 全局精确计数（多实例共享）
 
 // TestLoginRateLimitSharedAcrossInstances Redis store 共享计数：两组限流件
 // （模拟两实例）共享同一 Redis 客户端——IP 维度合计计数，两实例合计第 11

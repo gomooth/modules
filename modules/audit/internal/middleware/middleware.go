@@ -44,7 +44,7 @@ func IdentityFrom(c *gin.Context) (sharedaudit.Identity, bool) {
 	return id, true
 }
 
-// —— 采集中间件 ——
+// SECTION: 采集中间件
 
 // 免记清单：探针/静态资源（高频、零审计价值，且探针会被外部监控系统打爆）。
 var auditFreeRoutes = map[string]struct{}{
@@ -162,7 +162,7 @@ func snapshotRequest(c *gin.Context) (rawQuery string, body []byte) {
 	return rawQuery, b
 }
 
-// digestTo 形态钉死：GET 取 query、其他方法取 body 快照；multipart
+// digestOf 按请求方法取参数摘要源：GET 取 query、其他方法取 body 快照；multipart
 // 与跳过预读的大 body（body nil）退回 query 快照。body 形态路由与 CT
 // 声明解耦（畸形 CT 绕过键掩码的教训——JSON body 配
 // form-urlencoded 头走 k=v 路径，串内无 `=`、Cut 失败退化整串 PII 掩码，
@@ -209,7 +209,7 @@ func accountFromBody(body []byte) string {
 	return in.Account
 }
 
-// —— 脱敏纯函数 ——
+// SECTION: 脱敏纯函数
 
 // auditDigestMaxBytes 快照字节上限。
 const auditDigestMaxBytes = 512

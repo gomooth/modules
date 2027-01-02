@@ -7,9 +7,9 @@ paths:
 
 # 消费者约定
 
-## NOTE 注释约定
+## 登记区前插锚
 
-mooth 生成的 `module.go` 登记区恒带 `// NOTE:` 锚：NOTE 恒在登记区末尾，新代码插其上方（之前）。手写模块保持同形态。
+mooth 生成的 `module.go` 登记区恒带前插锚 `// NOTE: 新消费者登记加在此处之前`（恒在登记区末尾，新代码插其上方）。手写模块保持同形态；标记形态与空行约定见 coding-standard「注释约定」。
 
 ## Consumer 组织（按 topic 分文件）
 
@@ -66,7 +66,7 @@ var TestHandler mq.IHandler = mq.FuncHandler(func(ctx context.Context, msg mq.Me
 
 ## 注册入口（模块 Register 登记进 registry）
 
-消费者经模块 `Register()` 方法以 `registry.Consumer` 登记（插消费者 NOTE 锚之前）：
+消费者经模块 `Register()` 方法以 `registry.Consumer` 登记（插消费者前插锚之前）：
 `Engine` 字段声明该登记项挂哪条总线，运行期由 `[consumer].engine` 筛选接线：
 
 ```go

@@ -46,7 +46,7 @@ func TestMakeFilenameUniqueAndHex(t *testing.T) {
 	assert.NotEqual(t, first, second, "连续生成不应重名")
 }
 
-// —— Base64 上传格式一致性（编码恒 jpeg，扩展名/类型须诚实） ——
+// SECTION: Base64 上传格式一致性（编码恒 jpeg，扩展名/类型须诚实）
 
 // png1x1B64 动态生成的 1x1 PNG Base64（std image/png 编码，保证可解码）。
 func png1x1B64(t *testing.T) string {
@@ -133,7 +133,7 @@ func TestBase64ExactLimitAllowed(t *testing.T) {
 	require.Len(t, decoded, 10<<20, "构造自证：解码后恰 10MiB")
 }
 
-// —— 分块上传（块编号从 0 起；合并前校验块齐全与总大小） ——
+// SECTION: 分块上传（块编号从 0 起；合并前校验块齐全与总大小）
 
 // chunkFixture 分块用例夹具：锚定 CWD 到仓根、初始化文件名生成器，返回
 // 保证唯一的 fileID 与它的临时块目录（与 PrepareChunk 的落盘位置同构）。

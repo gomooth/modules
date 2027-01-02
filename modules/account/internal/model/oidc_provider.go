@@ -64,6 +64,6 @@ func (OIDCProvider) TableName() string {
 }
 
 // ShouldAutoCreateUser 首次登录未命中绑定时是否自动建号（nil 按库缺省 true）。
-func (p *OIDCProvider) ShouldAutoCreateUser() bool {
+func (p OIDCProvider) ShouldAutoCreateUser() bool {
 	return p.AutoCreateUser == nil || *p.AutoCreateUser
 }

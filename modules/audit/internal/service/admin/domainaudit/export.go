@@ -22,8 +22,10 @@ import (
 // 写出免深分页但不免滥用，上限防全量拖库）；游标每批 ExportBatchSize 行。
 // 包级变量便于测试调小验证超限拒绝与跨批游标。
 var (
-	ExportMaxRows   int64 = 10000
-	ExportBatchSize       = 500
+	ExportMaxRows int64 = 10000
+	// ExportBatchSize 与 pager.MaxPageSize 同值：游标批量取已顶着平台单页上限，
+	// 调大无余量（上限在 pager），调小走测试注入。
+	ExportBatchSize = 500
 )
 
 // 导出格式（ExportRequest.Format；缺省 csv）。
@@ -102,7 +104,7 @@ func (s *Service) Export(ctx context.Context, in *ExportRequest, w io.Writer, on
 // batchRows 首批 rows 起游标分批消费（id 倒序：每批末行 id 为下批开边界锚点
 // ——游标只降不升，导出期间新落库的更高 id 行不会混入，不重不漏）；
 // len(rows) 不足批大小说明已取尽，不再多发空查询。write 返回错误即中止。
-func batchRows(ctx context.Context, f filter.DomainAuditLog, batch int, first []model.DomainAuditLog, write func(model.DomainAuditLog) error) error {
+func batchRows(ctx context.Context, f filter.DomainAuditLog, batch int, first []*model.DomainAuditLog, write func(*model.DomainAuditLog) error) error {
 	d := dao.NewDomainAuditLog()
 	rows, cursor := first, uint(0)
 	// 循环内查询为游标分批既定形态、非 N+1（至多 ExportMaxRows/ExportBatchSize 次）
@@ -126,7 +128,7 @@ func batchRows(ctx context.Context, f filter.DomainAuditLog, batch int, first []
 
 // writeCSV 写出 CSV：UTF-8 BOM + 表头 + 数据行。RFC 4180 转义由 encoding/csv
 // 承担（含引号/逗号/换行的字段加引号改写的是编码不是内容——原文可原样往返）。
-func writeCSV(ctx context.Context, w io.Writer, f filter.DomainAuditLog, batch int, rows []model.DomainAuditLog) error {
+func writeCSV(ctx context.Context, w io.Writer, f filter.DomainAuditLog, batch int, rows []*model.DomainAuditLog) error {
 	if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
 		return xerror.Wrap(err, "domain audit export: write bom failed")
 	}
@@ -134,7 +136,7 @@ func writeCSV(ctx context.Context, w io.Writer, f filter.DomainAuditLog, batch i
 	if err := cw.Write(csvHeader); err != nil {
 		return xerror.Wrap(err, "domain audit export: write csv header failed")
 	}
-	if err := batchRows(ctx, f, batch, rows, func(row model.DomainAuditLog) error {
+	if err := batchRows(ctx, f, batch, rows, func(row *model.DomainAuditLog) error {
 		return cw.Write(csvFields(row))
 	}); err != nil {
 		return err
@@ -151,7 +153,7 @@ func writeCSV(ctx context.Context, w io.Writer, f filter.DomainAuditLog, batch i
 // 时区 RFC3339——带偏移的秒级时刻，跨时区打开不歧义）。自由文本列经 csvSafe
 // 防公式注入；数字列（ID/操作人ID）与时间列（RFC3339 以数字开头）天然无危险
 // 首字符，不防护。
-func csvFields(r model.DomainAuditLog) []string {
+func csvFields(r *model.DomainAuditLog) []string {
 	return []string{
 		strconv.FormatUint(uint64(r.ID), 10),
 		r.CreatedAt.Format(time.RFC3339),
@@ -183,12 +185,12 @@ func csvSafe(s string) string {
 
 // writeJSON 流式写出 JSON 数组（[item,item,...] 不整块缓冲）：合法 JSON 快照
 // 原样内嵌、空串 null、非法 JSON 历史字符串安全回退为字符串（整体恒合法）。
-func writeJSON(ctx context.Context, w io.Writer, f filter.DomainAuditLog, batch int, rows []model.DomainAuditLog) error {
+func writeJSON(ctx context.Context, w io.Writer, f filter.DomainAuditLog, batch int, rows []*model.DomainAuditLog) error {
 	if _, err := w.Write([]byte("[")); err != nil {
 		return xerror.Wrap(err, "domain audit export: write json head failed")
 	}
 	first := true
-	if err := batchRows(ctx, f, batch, rows, func(row model.DomainAuditLog) error {
+	if err := batchRows(ctx, f, batch, rows, func(row *model.DomainAuditLog) error {
 		b, err := json.Marshal(exportItemOf(row))
 		if err != nil {
 			return err
@@ -227,7 +229,7 @@ type exportItem struct {
 }
 
 // exportItemOf 行 → 导出 JSON 形态。
-func exportItemOf(r model.DomainAuditLog) exportItem {
+func exportItemOf(r *model.DomainAuditLog) exportItem {
 	return exportItem{
 		ID:         r.ID,
 		ActorID:    r.ActorID,

@@ -14,6 +14,7 @@ import (
 	redisstore "github.com/eko/gocache/store/redis/v4"
 	"github.com/gomooth/framework/dbmanager"
 	"github.com/gomooth/framework/dbutil"
+	"github.com/gomooth/framework/redismanager"
 	"github.com/gomooth/locker"
 	"github.com/gomooth/xerror"
 	"github.com/redis/go-redis/v9"
@@ -26,45 +27,48 @@ import (
 	"server-api/internal/telemetry"
 )
 
+// Redis 连接名常量：initRedis/initCache 装配时注册进连接管理器的内置连接
+// （模块具名连接经 [[data.redis.connects]] 按自声明名注册）。
+const (
+	// RedisDefault 主 Redis 连接（[data.redis] 单连接键）
+	RedisDefault = "default"
+	// RedisSessionUser 用户端会话连接——DB 隔离键空间（缺省 DB10）
+	RedisSessionUser = "session:user"
+	// RedisSessionAdmin 管理端会话连接——DB 隔离键空间（缺省 DB11），
+	// 同一用户两端登录互不顶号、Clean 不连坐
+	RedisSessionAdmin = "session:admin"
+	// RedisCache 缓存存储连接（[data.cache.redis]——缓存键空间/tag 键所在库，
+	// 与主 Redis 可分库）
+	RedisCache = "cache"
+)
+
 var (
-	_redisClient  *redis.Client
 	_locker       locker.ILocker
 	_cacheManager *cache.Cache[string]
 
-	// _cacheRedisClient 缓存存储 redis 连接（[data.cache].redis——与主 Redis
-	// 可分库部署）：需与缓存键空间对齐的消费者（tag 键族扫删等）经
-	// CacheRedisClient() 取此实例，而非 RedisClient()
-	_cacheRedisClient *redis.Client
+	// _redisManager Redis 连接管理器（进程内单例，恒非 nil）：Redis 相关
+	// 连接统一按名注册/取用
+	_redisManager = redismanager.NewMemoryManager()
 
-	// SessionStoreClient 用户端会话客户端（Redis DB 10）
-	SessionStoreClient *redis.Client
-	// AdminSessionStoreClient 管理端会话客户端（Redis DB 11）——
-	// 端口间键空间隔离：同一用户两端登录互不顶号、Clean 不连坐
-	AdminSessionStoreClient *redis.Client
+	// _redisManagerReleaseRegistered 管理器回收钩子已登记标志（同批装配
+	// 只登记一次；随 ResetForTest 复位供测试复跑重登记）
+	_redisManagerReleaseRegistered bool
 )
 
 func Database() dbmanager.IDatabaseManager {
 	return database.Database()
 }
 
-// RedisClient redis 实例
-func RedisClient() (*redis.Client, error) {
-	if _redisClient == nil {
-		return nil, xerror.New("redis client is disabled")
-	}
-
-	return _redisClient, nil
-}
-
-// CacheRedisClient 缓存存储 redis 实例（[data.cache].redis 连接——缓存键
-// 空间/tag 键所在库，与主 Redis 可分库）：需与缓存键空间对齐的消费者使用；
-// 缓存未启用或非 redis 引擎时返回错误。
-func CacheRedisClient() (*redis.Client, error) {
-	if _cacheRedisClient == nil {
-		return nil, xerror.New("cache redis client is disabled")
-	}
-
-	return _cacheRedisClient, nil
+// Redis Redis 连接管理器（恒非 nil）：initRedis/initCache 把各 Redis 连接
+// （主连接、两端会话、[[data.redis.connects]] 具名连接、缓存存储连接）
+// 注册进同一管理器，消费方按名取用——
+//
+//	client, err := global.Redis().Get(global.RedisDefault)
+//
+// redis 未启用时全部连接不装配，Get 返回 not found（fail-fast，等价旧
+// 访问器的 disabled 报错语义）。
+func Redis() redismanager.IRedisManager {
+	return _redisManager
 }
 
 // Locker 分布式锁
@@ -158,75 +162,107 @@ func initDB() error {
 }
 
 func initRedis() error {
-	if !config.Current().Data.Redis.Enabled {
+	cfg := config.Current().Data.Redis
+	if !cfg.Enabled {
 		Log.Debug("redis disabled, skip")
 		return nil
 	}
 
-	// redis span 追踪 hook：三个 client 构造后统一挂载。Trace 未启用或
+	// 连接名冲突先行校验（不触网）：manager.Register 对重名是
+	// last-write-wins（不报错），静默顶替会掩盖配置笔误——内置名
+	// （default/session:user/session:admin/cache）保留，connects 彼此及与
+	// 内置名重名即启动报错。cache 尤须挡下：同名 connects 放行会被 initCache
+	// 的注册静默顶替，模块经 redis_connect = "cache" 拿到的是缓存存储
+	// client（addr/db 皆错的误路由）。全部校验先于任何连接构造，配置错误
+	// 不等探活超时才暴露
+	used := map[string]struct{}{
+		RedisDefault:      {},
+		RedisSessionUser:  {},
+		RedisSessionAdmin: {},
+		RedisCache:        {},
+	}
+	for i := range cfg.Connects {
+		name := cfg.Connects[i].Name
+		if name == "" {
+			return xerror.New("redis connect name required (set [[data.redis.connects]].name)")
+		}
+		if _, dup := used[name]; dup {
+			return xerror.New("redis connect name duplicated: " + name)
+		}
+		used[name] = struct{}{}
+	}
+
+	// redis span 追踪 hook：各 client 构造后统一挂载。Trace 未启用或
 	// RedisSpan 关闭时 RedisHook 返回 nil——AddHook(nil) 会 panic，判空必须
 	redisHook := telemetry.RedisHook()
 
-	_redisClient = redis.NewClient(&redis.Options{
-		Addr:     config.Current().Data.Redis.Addr,
-		Password: config.Current().Data.Redis.Password,
-		DB:       config.Current().Data.Redis.DB,
-	})
-	if redisHook != nil {
-		_redisClient.AddHook(redisHook)
+	// register 装配一只已探活的连接：Ping 成功才入管理器（探活失败即整体
+	// 失败，不留半只死连接）
+	register := func(name string, client *redis.Client) error {
+		if redisHook != nil {
+			client.AddHook(redisHook)
+		}
+		if err := client.Ping(context.Background()).Err(); nil != err {
+			return xerror.Wrap(err, "redis client connect failed: "+name)
+		}
+		return Redis().Register(name, client)
 	}
-	if err := _redisClient.Ping(context.Background()).Err(); nil != err {
-		return xerror.Wrap(err, "redis client connect failed")
+
+	if err := register(RedisDefault, redis.NewClient(&redis.Options{
+		Addr:     cfg.Addr,
+		Password: cfg.Password,
+		DB:       cfg.DB,
+	})); err != nil {
+		return err
 	}
 
 	// 用户端/管理端会话客户端：DB 隔离实现端口间键空间隔离（缺省 user=10、admin=11）
-	SessionStoreClient = redis.NewClient(&redis.Options{
-		Addr:     config.Current().Data.Redis.Addr,
-		Password: config.Current().Data.Redis.Password,
+	if err := register(RedisSessionUser, redis.NewClient(&redis.Options{
+		Addr:     cfg.Addr,
+		Password: cfg.Password,
 		DB:       config.Current().UserSessionRedisDB(),
-	})
-	if redisHook != nil {
-		SessionStoreClient.AddHook(redisHook)
+	})); err != nil {
+		return err
 	}
-	if err := SessionStoreClient.Ping(context.Background()).Err(); nil != err {
-		return xerror.Wrap(err, "redis client connect failed")
-	}
-
-	AdminSessionStoreClient = redis.NewClient(&redis.Options{
-		Addr:     config.Current().Data.Redis.Addr,
-		Password: config.Current().Data.Redis.Password,
+	if err := register(RedisSessionAdmin, redis.NewClient(&redis.Options{
+		Addr:     cfg.Addr,
+		Password: cfg.Password,
 		DB:       config.Current().AdminSessionRedisDB(),
-	})
-	if redisHook != nil {
-		AdminSessionStoreClient.AddHook(redisHook)
-	}
-	if err := AdminSessionStoreClient.Ping(context.Background()).Err(); nil != err {
-		return xerror.Wrap(err, "redis client connect failed")
+	})); err != nil {
+		return err
 	}
 
-	RegisterRelease(func(ctx context.Context) error {
-		var errs []error
-		if _redisClient != nil {
-			if err := _redisClient.Close(); err != nil {
-				errs = append(errs, err)
-			}
+	// 具名连接：模块经 [modules.<name>].redis_connect 按名取用
+	// （缺省 default 即上方主连接）
+	for i := range cfg.Connects {
+		cn := cfg.Connects[i]
+		if err := register(cn.Name, redis.NewClient(&redis.Options{
+			Addr:     cn.Addr,
+			Password: cn.Password,
+			DB:       cn.DB,
+		})); err != nil {
+			return err
 		}
-		if SessionStoreClient != nil {
-			if err := SessionStoreClient.Close(); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		if AdminSessionStoreClient != nil {
-			if err := AdminSessionStoreClient.Close(); err != nil {
-				errs = append(errs, err)
-			}
-		}
-		return errors.Join(errs...)
-	})
+	}
+
+	registerRedisCloseAll()
 
 	Log.Debug("redis enabled, init success")
 
 	return nil
+}
+
+// registerRedisCloseAll 登记连接管理器统一回收：redis 与缓存两条装配路径
+// 共用一条回收钩子（幂等——同批装配只登记一次；CloseAll 关连接并清表，
+// 此后 Get 报 not found）。随 ResetForTest 复位，测试复跑可重登记。
+func registerRedisCloseAll() {
+	if _redisManagerReleaseRegistered {
+		return
+	}
+	_redisManagerReleaseRegistered = true
+	RegisterRelease(func(ctx context.Context) error {
+		return Redis().CloseAll()
+	})
 }
 
 func initCache() error {
@@ -244,7 +280,7 @@ func initCache() error {
 			return xerror.New("cache redis config not exist")
 		}
 
-		_cacheRedisClient = redis.NewClient(&redis.Options{
+		cacheClient := redis.NewClient(&redis.Options{
 			Addr:     cnf.Addr,
 			Password: cnf.Password,
 			DB:       cnf.DB,
@@ -252,14 +288,17 @@ func initCache() error {
 		// redis span 追踪 hook（trace 延后清理：cache client 与主库同待遇；
 		// Trace 未启用或 RedisSpan 关闭时 RedisHook 返回 nil——判空防 AddHook(nil) panic）
 		if h := telemetry.RedisHook(); h != nil {
-			_cacheRedisClient.AddHook(h)
+			cacheClient.AddHook(h)
 		}
-		if err := _cacheRedisClient.Ping(context.Background()).Err(); nil != err {
+		if err := cacheClient.Ping(context.Background()).Err(); nil != err {
 			return xerror.Wrap(err, "cache redis connect failed")
+		}
+		if err := Redis().Register(RedisCache, cacheClient); nil != err {
+			return err
 		}
 
 		stored = redisstore.NewRedis(
-			_cacheRedisClient,
+			cacheClient,
 			store.WithExpiration(15*time.Minute), // 默认缓存15分钟，防止缓存默认永存
 		)
 	default:
@@ -268,12 +307,9 @@ func initCache() error {
 
 	cacheManager := cache.New[string](stored)
 	_cacheManager = cacheManager
-	RegisterRelease(func(ctx context.Context) error {
-		if _cacheRedisClient != nil {
-			return _cacheRedisClient.Close()
-		}
-		return nil
-	})
+	// 缓存连接的回收统一走管理器 CloseAll：随 initRedis 已登记时此处为
+	// no-op；仅缓存启用形态（redis 关闭）由此处补登记
+	registerRedisCloseAll()
 	Log.Debug("cache manger init ... success")
 	return nil
 }

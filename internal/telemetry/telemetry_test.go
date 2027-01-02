@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"server-api/internal/config"
+	"server-api/internal/logger"
 	"server-api/internal/telemetry"
 	"server-api/testhelper"
 )
@@ -165,6 +166,9 @@ func TestInitUnreachableEndpointStillSucceeds(t *testing.T) {
 	orig := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelError})))
 	defer slog.SetDefault(orig)
+	// otel 错误行只落本地形态日志器（LocalOnly，不经远端扇出）：清掉它让输出回落到
+	// 这里捕获的 slog.Default()
+	logger.ResetLocalOnlyForTest()
 
 	_, span := pkgtelemetry.Tracer("t").Start(context.Background(), "s")
 	span.End()
@@ -208,6 +212,9 @@ func TestInitHttpsEndpointAccepted(t *testing.T) {
 	orig := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelError})))
 	defer slog.SetDefault(orig)
+	// otel 错误行只落本地形态日志器（LocalOnly，不经远端扇出）：清掉它让输出回落到
+	// 这里捕获的 slog.Default()
+	logger.ResetLocalOnlyForTest()
 
 	_, span := pkgtelemetry.Tracer("t").Start(context.Background(), "s")
 	span.End()

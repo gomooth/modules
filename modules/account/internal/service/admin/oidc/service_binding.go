@@ -178,7 +178,7 @@ func (s *Service) AdminUnbind(ctx context.Context, bindID uint) error {
 	return nil
 }
 
-// ---- 绑定侧辅助 ----
+// SECTION: 绑定侧辅助
 
 // firstBind 取绑定行：不存在折叠为 11021 同形（404「绑定记录不存在」）——
 // 绑定错误码未单列，复用同号的 404 形态并给出准确文案。
@@ -289,7 +289,7 @@ func distinctBindRefs(records []*model.OIDCAccountBind, pick func(*model.OIDCAcc
 	return ids
 }
 
-// ---- 模型转换 ----
+// SECTION: 模型转换
 
 // toBindingEntity 绑定行 → 绑定实体（外部身份快照，无本地用户信息）。
 func toBindingEntity(record *model.OIDCAccountBind) *BindingEntity {

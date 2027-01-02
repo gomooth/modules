@@ -32,6 +32,7 @@ logs
 !.claude/skills
 .claude/skills/*
 !.claude/skills/mooth
+!.claude/skills/family-api
 .superpowers
 *.local.md
 

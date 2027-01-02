@@ -41,7 +41,7 @@ const (
 // enabled 每请求读 global.Config()（热更关停即直通）；限额为挂载期定值
 // （ulule limiter 的 rate 随实例构造，改动需重启）。
 func LoginRateLimit(port string) []gin.HandlerFunc {
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	if err != nil {
 		slog.Warn("login rate limiter: redis unavailable, per-instance counting",
 			"port", port, "err", err)
@@ -166,7 +166,7 @@ func loginAccount(c *gin.Context) string {
 func IPOnlyRateLimit(port string) gin.HandlerFunc {
 	ipLimit, _ := loginRateLimits(port)
 
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	if err != nil {
 		slog.Warn("ip-only rate limiter: redis unavailable, per-instance counting",
 			"port", port, "err", err)

@@ -2,9 +2,11 @@ package helper
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,11 +16,44 @@ import (
 
 func TestMain(m *testing.M) { testhelper.RunMain(m, testhelper.SetupTestWithDB) }
 
+// registerSessionClientForTest 用 client 顶替具名会话连接（miniredis 注入
+// 缝，Register 覆盖在先注册）；先前注册态经 t.Cleanup 还原——可能来自
+// SetupTestWithDB 的生产装配，只 Unregister 会殃及同进程后行用例。
+func registerSessionClientForTest(t *testing.T, name string, client *goredis.Client) {
+	t.Helper()
+	prev, err := global.Redis().Get(name)
+	hadPrev := err == nil
+	require.NoError(t, global.Redis().Register(name, client))
+	t.Cleanup(func() {
+		if hadPrev {
+			_ = global.Redis().Register(name, prev)
+			return
+		}
+		_ = global.Redis().Unregister(name)
+	})
+}
+
+// unregisterSessionClientForTest 注销具名会话连接（模拟 redis 未装配——
+// 未注册即 disabled），先前注册态经 t.Cleanup 还原（语义同上）。
+func unregisterSessionClientForTest(t *testing.T, name string) {
+	t.Helper()
+	prev, err := global.Redis().Get(name)
+	hadPrev := err == nil
+	_ = global.Redis().Unregister(name)
+	t.Cleanup(func() {
+		if hadPrev {
+			_ = global.Redis().Register(name, prev)
+		}
+	})
+}
+
 // TestSessionStorePortIsolation 验证管理端与用户端会话键空间隔离：
 // 同一 userID 在两端口登录互不顶号、Clean 不连坐（per-port Redis DB 隔离）。
-// 需要 Redis；未启用时跳过。
+// 需要 Redis；两只会话连接未装配（未启用）时跳过。
 func TestSessionStorePortIsolation(t *testing.T) {
-	if global.SessionStoreClient == nil || global.AdminSessionStoreClient == nil {
+	registered := global.Redis().List()
+	if !slices.Contains(registered, global.RedisSessionUser) ||
+		!slices.Contains(registered, global.RedisSessionAdmin) {
 		t.Skip("redis disabled, skip session isolation test")
 	}
 
@@ -52,11 +87,8 @@ func TestSessionStorePortIsolation(t *testing.T) {
 // ErrSessionRedisDisabled（错误码 11011 + 启用指引），fail-secure 无内存
 // 降级——「未启用时降级内存存储」的旧口径已随无调用的降级工厂退役。
 func TestStatefulStoresRedisDisabled(t *testing.T) {
-	savedUser, savedAdmin := global.SessionStoreClient, global.AdminSessionStoreClient
-	global.SessionStoreClient, global.AdminSessionStoreClient = nil, nil
-	t.Cleanup(func() {
-		global.SessionStoreClient, global.AdminSessionStoreClient = savedUser, savedAdmin
-	})
+	unregisterSessionClientForTest(t, global.RedisSessionUser)
+	unregisterSessionClientForTest(t, global.RedisSessionAdmin)
 
 	_, err := AdminStatefulStore()
 	assert.ErrorIs(t, err, ErrSessionRedisDisabled)

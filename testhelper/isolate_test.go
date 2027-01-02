@@ -203,9 +203,9 @@ func TestIsolateSQLiteDSNMemoryNotTracked(t *testing.T) {
 }
 
 // TestIsolationCoversMQRedis MQ 两端（consumer/producer）Redis 测试库随进程
-// 派生：isolate 后主连接/缓存/锁/消费者/生产者五处 db 同 slot 相等且落在
-// 5-15 派生窗口——两端缺派生时多包并行经 MQ 的用例共用配置 db，同 topic
-// 跨包串消息。
+// 派生：isolate 后主连接/具名连接/缓存/锁/消费者/生产者六处 db 同 slot 相等
+// 且落在 5-15 派生窗口——两端缺派生时多包并行经 MQ 的用例共用配置 db，同
+// topic 跨包串消息；具名连接缺派生即模块连接逃出本进程 slot。
 func TestIsolationCoversMQRedis(t *testing.T) {
 	mr := miniredis.RunT(t)
 	t.Cleanup(global.ResetForTest)
@@ -240,6 +240,8 @@ func TestIsolationCoversMQRedis(t *testing.T) {
 
 	cfg = global.Config()
 	db := cfg.Data.Redis.DB
+	require.NotEmpty(t, cfg.Data.Redis.Connects, "夹具应含一条具名连接供断言")
+	assert.Equal(t, db, cfg.Data.Redis.Connects[0].DB, "具名连接 db 应与主连接同 slot（缺派生即逃出本进程 slot）")
 	assert.Equal(t, db, cfg.Data.Cache.Redis.DB, "缓存 db 应与主连接同 slot")
 	assert.Equal(t, db, cfg.Data.Locker.Redis.DB, "锁 db 应与主连接同 slot")
 	assert.Equal(t, db, cfg.Consumer.Redis.DB, "消费者 db 应与主连接同 slot（缺派生即跨包串消息）")

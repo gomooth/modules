@@ -23,7 +23,7 @@ const (
 // ipRateLimit 开放面 IP 限流（面级件）。Redis 未启用时降级为直通
 // （clone 开箱零外部依赖； 禁用组件返回 error 的容错）。
 func ipRateLimit() gin.HandlerFunc {
-	client, err := global.RedisClient()
+	client, err := global.Redis().Get(global.RedisDefault)
 	if err != nil {
 		slog.Warn("openapi rate limiter disabled: redis unavailable", "err", err)
 		return func(c *gin.Context) {}

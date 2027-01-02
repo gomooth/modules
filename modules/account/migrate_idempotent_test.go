@@ -17,10 +17,10 @@ import (
 	"server-api/testhelper"
 )
 
-// 迁移幂等守护（sqlite 专属）：表内已有数据时再跑一次 migrate 不得重建任何表——
-// 比对 sqlite_master 全部建表语句逐字不变、schema_version 增量不超视图重建底噪，
-// 且依赖视图 vw_users 仍可查。驱动按首行值回推列长度曾让二次 AutoMigrate 假判
-// 列差异而重建表、撞依赖视图。
+// TestMigrateIdempotentWithData 迁移幂等守护（sqlite 专属）：表内已有数据时
+// 再跑一次 migrate 不得重建任何表——比对 sqlite_master 全部建表语句逐字不变、
+// schema_version 增量不超视图重建底噪，且依赖视图 vw_users 仍可查。驱动按
+// 首行值回推列长度曾让二次 AutoMigrate 假判列差异而重建表、撞依赖视图。
 func TestMigrateIdempotentWithData(t *testing.T) {
 	testhelper.SkipUnlessDialect(t, "sqlite")
 	// SkipUnlessDialect 按配置文件声明判定（example 声明 sqlite 即放行），而 PG 档

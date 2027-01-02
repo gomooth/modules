@@ -1,10 +1,17 @@
 #!/bin/sh
-# pre-commit 本地闸（与 CI gate job 同构三步）：staged 文件 goimports → golangci-lint（含 govet，
-# 顶替原 go vet 步；版本在 Makefile 单点）→ 单测档。跳过本次检查：git commit --no-verify
+# pre-commit 本地闸（与 CI gate job 同构四步）：依赖授权（staged 含 go.mod 时）→ staged 文件 goimports →
+# golangci-lint 全量（含 govet，顶替原 go vet 步；版本在 Makefile 单点）→ 单测档。
+# 跳过本次检查：git commit --no-verify
 # lint 与测试步看的是工作区而非 index：staged 好、工作区坏会误拦；staged 坏、工作区好本地放过、
 # 由 CI gate 兜底——与原 vet/测试步同性质，只有 goimports 步从 index 取内容。
 # --no-renames：纯 rename（内容零修改）在默认 rename 检测下状态为 R、
 # 被 ACM 过滤逃逸闸（rename 拆为 A+D 后新路径命中；只看内容闸不管删路径）
+# 依赖授权闸：staged 含 go.mod 即扫构建图内模块许可证（新依赖与升版本都可能换证）。挂在 .go 过滤
+# 之前——纯依赖升级的提交没有 .go 变更，否则逃过全部检查。实现与版本在 Makefile 单点（经 make license-check）
+if git diff --cached --name-only --no-renames | grep -qx 'go.mod'; then
+    echo "pre-commit: 依赖授权检查（mooth license-check）" >&2
+    make --no-print-directory license-check || exit 1
+fi
 staged=$(git diff --cached --name-only --no-renames --diff-filter=ACM | grep '\.go$')
 [ -z "$staged" ] && exit 0
 
@@ -25,9 +32,9 @@ for f in $staged; do
 done
 [ "$fail" -ne 0 ] && exit 1
 
-# lint 含 govet，顶替原 go vet 步；版本在 Makefile 单点（首次运行需下载并编译 golangci-lint，分钟级，之后约 10 秒）
-echo "pre-commit: golangci-lint（首次运行需编译，分钟级；之后约 10 秒）" >&2
-make --no-print-directory lint || exit 1
+# lint-full 含 govet，顶替原 go vet 步；版本在 Makefile 单点（首次运行需下载并编译 golangci-lint，分钟级，之后约 10 秒）
+echo "pre-commit: golangci-lint 全量（首次运行需编译，分钟级；之后约 10 秒）" >&2
+make --no-print-directory lint-full || exit 1
 # 测试步经资源协调器启动（CI 态自动只透传）；测试步同时享受测试二进制缓存（重跑秒级）；
 # -count=1 必留——读 git 索引的守护
 # 测试（如 TestOnlyExampleConfigTracked）索引状态不在测试缓存键内，去掉即缓存

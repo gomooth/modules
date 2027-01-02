@@ -38,19 +38,23 @@ type codelessHidingResponse struct {
 
 var _ restful.IResponse = codelessHidingResponse{}
 
+// SetHeader 设置响应头（透传内层，不接管）。
 func (r codelessHidingResponse) SetHeader(key, value string) restful.IResponse {
 	r.IResponse.SetHeader(key, value)
 	return r
 }
 
+// WithError 写错误响应（无业务码的 5xx 折通用内部错误文案）。
 func (r codelessHidingResponse) WithError(err error) {
 	r.IResponse.WithError(r.hideCodeless(err))
 }
 
+// WithErrorData 写错误+数据响应（错误侧同 WithError）。
 func (r codelessHidingResponse) WithErrorData(err error, data any) {
 	r.IResponse.WithErrorData(r.hideCodeless(err), data)
 }
 
+// Delete 写删除响应（错误侧同 WithError）。
 func (r codelessHidingResponse) Delete(err error) {
 	if err != nil {
 		r.WithError(err)
@@ -59,6 +63,7 @@ func (r codelessHidingResponse) Delete(err error) {
 	r.IResponse.Delete(nil)
 }
 
+// Post 写创建/更新响应（空实体按参数错误处理）。
 func (r codelessHidingResponse) Post(entity any) {
 	if entity == nil {
 		r.WithError(xerror.New("post must has response entity"))
@@ -67,6 +72,7 @@ func (r codelessHidingResponse) Post(entity any) {
 	r.IResponse.Post(entity)
 }
 
+// Put 写更新响应（空实体按参数错误处理）。
 func (r codelessHidingResponse) Put(entity any) {
 	if entity == nil {
 		r.WithError(xerror.New("put must has response entity"))

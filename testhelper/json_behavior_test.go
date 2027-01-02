@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 经典 encoding/json 在 Go 1.27（v2 后端）下保持宽容兼容语义的行为基线。
-// 若未来 Go 版本使以下任一断言失败，说明默认行为发生严格化，需评估业务影响
-// 并考虑 GOEXPERIMENT 回退。
+// TestJSONDuplicateKeyBaseline 经典 encoding/json 在 Go 1.27（v2 后端）下
+// 保持宽容兼容语义的行为基线。若未来 Go 版本使以下任一断言失败，说明默认
+// 行为发生严格化，需评估业务影响并考虑 GOEXPERIMENT 回退。
 func TestJSONDuplicateKeyBaseline(t *testing.T) {
 	var m map[string]int
 	require.NoError(t, json.Unmarshal([]byte(`{"a":1,"a":2}`), &m))

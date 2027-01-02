@@ -377,7 +377,7 @@ func TestAuditMiddlewareRecords(t *testing.T) {
 	assert.Equal(t, uint(0), e.UserID)
 	assert.Equal(t, "audit@t.com", e.Account)
 	assert.Equal(t, "", e.Role)
-	// trace 关：零值 TraceID 的字符串形态（32 个 0，可接受——形态钉死）
+	// trace 关：零值 TraceID 的字符串形态（32 个 0，可接受——trace 未启用时的缺省渲染契约）
 	assert.Equal(t, "00000000000000000000000000000000", e.TraceID)
 
 	// GET：query 快照（敏感键掩码）

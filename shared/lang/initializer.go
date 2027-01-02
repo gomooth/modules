@@ -26,6 +26,7 @@ import (
 // 后 miss 显示码本身，重载或部署即恢复。
 const langCacheTTL = 30 * 24 * time.Hour
 
+// Init 词条缓存初始化：发现支持语言全集、清旧缓存、装本地文件与 DB 词条。
 func Init(ctx context.Context) error {
 	if !global.Config().Data.Cache.Enabled {
 		slog.WarnContext(ctx, "lang init skip, because cache is disabled")

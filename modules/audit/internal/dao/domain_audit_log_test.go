@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	_ "time/tzdata" // 内嵌 tz 数据库：无系统 tzdata 的 runner 上 LoadLocation 亦可用
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"server-api/internal/config"
 	"server-api/internal/database"
@@ -45,7 +48,7 @@ func openDomainLogs(t *testing.T) *gorm.DB {
 // seedDomainLogs 固定序落四行（走 DAO 真实写路径，ID 递增序即写入序）：obj-a
 // 两行（两个动作、两个操作者）、obj-b 一行；账号覆盖字面 % 与 _（模糊转义的
 // 守护样本）。时间戳由 gorm 落库时刻回填。
-func seedDomainLogs(t *testing.T) []model.DomainAuditLog {
+func seedDomainLogs(t *testing.T) []*model.DomainAuditLog {
 	t.Helper()
 	rows := []model.DomainAuditLog{
 		{ObjectType: daoTestObjectType, ObjectID: "obj-a", ActionType: "create", ActorID: daoTestActor1, Account: "plain@t.com"},
@@ -57,11 +60,11 @@ func seedDomainLogs(t *testing.T) []model.DomainAuditLog {
 	for i := range rows {
 		require.NoError(t, d.Create(context.Background(), &rows[i]))
 	}
-	return rows
+	return []*model.DomainAuditLog{&rows[0], &rows[1], &rows[2], &rows[3]}
 }
 
 // assertIDsDesc 断言行序严格 id 倒序（最新在前——游标与翻页序的守护点）。
-func assertIDsDesc(t *testing.T, rows []model.DomainAuditLog) {
+func assertIDsDesc(t *testing.T, rows []*model.DomainAuditLog) {
 	t.Helper()
 	for i := 1; i < len(rows); i++ {
 		assert.Greater(t, rows[i-1].ID, rows[i].ID, "应严格 id 倒序（最新在前）")
@@ -69,7 +72,7 @@ func assertIDsDesc(t *testing.T, rows []model.DomainAuditLog) {
 }
 
 // rowIDs 取行 id 列。
-func rowIDs(rows []model.DomainAuditLog) []uint {
+func rowIDs(rows []*model.DomainAuditLog) []uint {
 	ids := make([]uint, len(rows))
 	for i, row := range rows {
 		ids[i] = row.ID
@@ -120,6 +123,44 @@ func storedSubsecondFrac(raw string) string {
 		return ""
 	}
 	return strings.TrimRight(m[1], "0")
+}
+
+// sqlRecorder gorm SQL 记录器（Trace 回调收集 Explain 原文）——DAO 查询形态
+// 断言用（游标条件/默认排序/过滤参数是否真的进了 SQL）。
+type sqlRecorder struct {
+	mu   sync.Mutex
+	sqls []string
+}
+
+func (r *sqlRecorder) LogMode(gormlogger.LogLevel) gormlogger.Interface { return r }
+func (r *sqlRecorder) Info(context.Context, string, ...any)             {}
+func (r *sqlRecorder) Warn(context.Context, string, ...any)             {}
+func (r *sqlRecorder) Error(context.Context, string, ...any)            {}
+
+func (r *sqlRecorder) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	sql, _ := fc()
+	r.mu.Lock()
+	r.sqls = append(r.sqls, sql)
+	r.mu.Unlock()
+}
+
+// text 收集到的全部 SQL（按发生序拼接）。
+func (r *sqlRecorder) text() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.sqls, "\n")
+}
+
+// withSQLCapture 临时把共享连接的 gorm logger 换成记录器（用例结束还原）：
+// DAO 的 searcher 构造即持有该连接，每次查询经 WithContext 拷贝当刻 Config
+// ——由此截获 DAO 实际发出的 SQL 形态。
+func withSQLCapture(t *testing.T, db *gorm.DB) *sqlRecorder {
+	t.Helper()
+	rec := &sqlRecorder{}
+	prev := db.Logger
+	db.Logger = rec
+	t.Cleanup(func() { db.Logger = prev })
+	return rec
 }
 
 // TestDomainAuditLogListFilters 对象类型/对象ID/动作/操作人精确过滤 + 账号模糊
@@ -328,11 +369,50 @@ func TestDomainAuditLogCount(t *testing.T) {
 	assert.Equal(t, int64(1), total, "字面下划线只命中一行")
 }
 
+// TestDomainAuditLogListBatchFirstBatch 首批（maxID=0）的 SQL 形态与过滤生效：
+// 不带 id < 游标条件（空串游标从头部开始——传 "0" 会退化成 id < '0' 空结果）、
+// 保持 id DESC 默认排序、时间区间过滤进 SQL；结果只含区间内行且最新在前。
+func TestDomainAuditLogListBatchFirstBatch(t *testing.T) {
+	db := openDomainLogs(t)
+	d := dao.NewDomainAuditLog()
+	ctx := context.Background()
+
+	rows := []model.DomainAuditLog{
+		{ObjectType: daoTestObjectType, ObjectID: "fb-out", ActionType: "create", CreatedAt: time.Date(2026, 12, 1, 8, 0, 0, 0, time.Local)},
+		{ObjectType: daoTestObjectType, ObjectID: "fb-in-1", ActionType: "create", CreatedAt: time.Date(2026, 12, 13, 8, 0, 0, 0, time.Local)},
+		{ObjectType: daoTestObjectType, ObjectID: "fb-in-2", ActionType: "update", CreatedAt: time.Date(2026, 12, 14, 8, 0, 0, 0, time.Local)},
+	}
+	for i := range rows {
+		require.NoError(t, d.Create(ctx, &rows[i]))
+	}
+
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.Local)
+	end := time.Date(2026, 12, 20, 0, 0, 0, 0, time.Local)
+	f := filter.DomainAuditLog{ObjectType: daoTestObjectType, Start: &start, End: &end, EndExclusive: true}
+
+	rec := withSQLCapture(t, db)
+	batch, err := d.ListBatch(ctx, f, 0, 10)
+	require.NoError(t, err)
+
+	sql := rec.text()
+	assert.NotContains(t, sql, "id <", "首批（maxID=0）不应带 id < 游标条件")
+	assert.Contains(t, sql, "ORDER BY id DESC", "游标批量取应保持 id DESC（最新在前）")
+	assert.Contains(t, sql, "created_at >=", "时间区间过滤应进 SQL")
+	assert.Contains(t, sql, "created_at <", "EndExclusive 开边界应进 SQL")
+	assert.NotContains(t, sql, "created_at <=", "EndExclusive=true 不应落闭区间算子")
+
+	// filter 生效：只回区间内两行、严格 id DESC（最新在前）
+	require.Len(t, batch, 2)
+	assertIDsDesc(t, batch)
+	assert.Equal(t, []string{"fb-in-2", "fb-in-1"},
+		[]string{batch[0].ObjectID, batch[1].ObjectID}, "区间外的行不应命中")
+}
+
 // TestDomainAuditLogListBatchCursor 游标翻页不重不漏：maxID 从 0 起步、按页内
 // 末行 ID 推进（maxID > 0 时只取 id < maxID）翻完，收集序严格 id DESC 且并集
 // 等于全量（导出免深分页 offset 的前提）。
 func TestDomainAuditLogListBatchCursor(t *testing.T) {
-	openDomainLogs(t)
+	db := openDomainLogs(t)
 	rows := seedDomainLogs(t)
 	d := dao.NewDomainAuditLog()
 	ctx := context.Background()
@@ -355,6 +435,17 @@ func TestDomainAuditLogListBatchCursor(t *testing.T) {
 	wantDesc := rowIDs(rows)
 	slices.Reverse(wantDesc) // 全量 id DESC
 	assert.Equal(t, wantDesc, collected, "游标翻页应不重不漏还原全量 id DESC")
+
+	// SQL 形态证据（Explain 原文）：maxID>0 批次带 id < 游标条件，游标值取
+	// FormatUint 的字符串形态（searcher 游标契约 CursorPage.Value 为 string）
+	rec := withSQLCapture(t, db)
+	cursorID := maxID // 游标已停在最旧行：再取一批应为空，SQL 形态仍可断言
+	batch, err := d.ListBatch(ctx, f, cursorID, 2)
+	require.NoError(t, err)
+	assert.Empty(t, batch, "游标已越过最旧行，本批应为空")
+	// 引号形态随方言（sqlite 双引号、MySQL/PG 单引号），正则同时钉住两种
+	assert.Regexp(t, "id < ['\"]"+strconv.FormatUint(uint64(cursorID), 10)+"['\"]",
+		rec.text(), "maxID>0 批次的 SQL 应带 id < 游标条件")
 }
 
 // TestDomainAuditLogFacets 空表与非空两态：空表返回空切片（非 nil——词表经检索

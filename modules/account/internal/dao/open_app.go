@@ -38,21 +38,27 @@ type openApp struct {
 	search dbrepo.ISearcher[model.OpenAPP, filter.OpenAPP]
 }
 
+// NewOpenAPP 构造 OpenAPP DAO（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewOpenAPP() IOpenApp {
-	result := &openApp{}
-
-	db, _ := global.Database().Get(DBName())
-	dao, _ := dbrepo.NewDAO[model.OpenAPP](db)
-	searcher, _ := dbrepo.NewSearcher[model.OpenAPP, filter.OpenAPP](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &openApp{}
+	}
+	result := &openApp{db: db}
+	dao, err := dbrepo.NewDAO[model.OpenAPP](db)
+	if err != nil {
+		return &openApp{}
+	}
+	searcher, err := dbrepo.NewSearcher[model.OpenAPP, filter.OpenAPP](db,
 		dbrepo.WithFilterTransfer[model.OpenAPP, filter.OpenAPP](result.buildFilter),
 		dbrepo.WithSortMapping[model.OpenAPP, filter.OpenAPP](result.getSortMapping()),
 	)
-
-	return &openApp{
-		db:     db,
-		dao:    dao,
-		search: searcher,
+	if err != nil {
+		return &openApp{}
 	}
+	result.dao = dao
+	result.search = searcher
+	return result
 }
 
 func (u *openApp) buildFilter(filter *filter.OpenAPP, db *gorm.DB) *gorm.DB {
@@ -89,10 +95,16 @@ func (u *openApp) getSortMapping() *dbquery.SortMapping {
 }
 
 func (u *openApp) Create(ctx context.Context, record *model.OpenAPP) error {
+	if u.dao == nil {
+		return xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Create(ctx, record)
 }
 
 func (u *openApp) Creates(ctx context.Context, records []*model.OpenAPP) error {
+	if u.dao == nil {
+		return xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Creates(ctx, records)
 }
 
@@ -101,6 +113,9 @@ func (u *openApp) CreateOrUpdate(ctx context.Context, record *model.OpenAPP) err
 }
 
 func (u *openApp) CreateOrUpdates(ctx context.Context, records []*model.OpenAPP) error {
+	if u.db == nil {
+		return xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	// 验证参数
 	if len(records) == 0 {
 		return xerror.NewXCode(xcode.DBRequestParamError)
@@ -129,22 +144,37 @@ func (u *openApp) CreateOrUpdates(ctx context.Context, records []*model.OpenAPP)
 }
 
 func (u *openApp) Save(ctx context.Context, record *model.OpenAPP) error {
+	if u.dao == nil {
+		return xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Save(ctx, record)
 }
 
 func (u *openApp) Delete(ctx context.Context, id uint) (int64, error) {
+	if u.dao == nil {
+		return 0, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Delete(ctx, id)
 }
 
 func (u *openApp) Remove(ctx context.Context, id uint) (int64, error) {
+	if u.dao == nil {
+		return 0, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.Remove(ctx, id)
 }
 
 func (u *openApp) First(ctx context.Context, id uint) (*model.OpenAPP, error) {
+	if u.dao == nil {
+		return nil, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.First(ctx, id)
 }
 
 func (u *openApp) FirstByAppID(ctx context.Context, appID string) (*model.OpenAPP, error) {
+	if u.db == nil {
+		return nil, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	if len(appID) == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -160,6 +190,9 @@ func (u *openApp) FirstByAppID(ctx context.Context, appID string) (*model.OpenAP
 }
 
 func (u *openApp) FirstByOrganization(ctx context.Context, organizationID uint) (*model.OpenAPP, error) {
+	if u.db == nil {
+		return nil, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	if organizationID == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -175,13 +208,22 @@ func (u *openApp) FirstByOrganization(ctx context.Context, organizationID uint) 
 }
 
 func (u *openApp) All(ctx context.Context, option dbquery.IQuery[filter.OpenAPP]) ([]*model.OpenAPP, error) {
+	if u.search == nil {
+		return nil, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.search.FindAll(ctx, option)
 }
 
 func (u *openApp) List(ctx context.Context, option dbquery.IQuery[filter.OpenAPP]) ([]*model.OpenAPP, error) {
+	if u.search == nil {
+		return nil, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.search.List(ctx, option)
 }
 
 func (u *openApp) Paginate(ctx context.Context, option dbquery.IQuery[filter.OpenAPP]) ([]*model.OpenAPP, uint, error) {
+	if u.search == nil {
+		return nil, 0, xerror.New("account dao.openApp: database connection " + DBName() + " unavailable")
+	}
 	return u.search.Paginate(ctx, option)
 }

@@ -1,4 +1,4 @@
-# golangci-lint 配置——本地 make lint / pre-commit / CI gate 同源；工具版本见 Makefile GOLANGCI_VERSION
+# golangci-lint 配置——本地 make lint-full / pre-commit / CI gate 同源；工具版本见 Makefile GOLANGCI_VERSION
 version: "2"
 linters:
   default: none
@@ -8,6 +8,24 @@ linters:
     - ineffassign
     - staticcheck
     - unused
+    - revive
+  settings:
+    revive:
+      rules:
+        - name: exported
+  exclusions:
+    rules:
+      # revive exported 只守跨包可见 API：internal/ 平台子树、testhelper/ 测试支撑
+      # 仓、与测试文件（*_test.go）不参与该门（其余 linter 不受影响）
+      - path: "(^|/)internal/"
+        linters:
+          - revive
+      - path: "(^|/)testhelper/"
+        linters:
+          - revive
+      - path: "_test\\.go"
+        linters:
+          - revive
 issues:
   # 门禁不截断：一次看全
   max-issues-per-linter: 0

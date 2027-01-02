@@ -13,4 +13,5 @@ func Register(router *gin.Engine) {
 	auth.Register(router)
 
 	// NOTE: 域 Register 在此组合（import + 调用；受保护组的中间件组合留面壳）
+
 }

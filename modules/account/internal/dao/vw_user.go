@@ -33,21 +33,27 @@ type vwUser struct {
 	searcher dbrepo.ISearcher[model.VWUser, filter.User]
 }
 
+// NewVWUser 构造用户视图 DAO（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewVWUser() IVWUser {
-	result := &vwUser{}
-
-	db, _ := global.Database().Get(DBName())
-	dao, _ := dbrepo.NewDAO[model.VWUser](db)
-	searcher, _ := dbrepo.NewSearcher[model.VWUser, filter.User](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &vwUser{}
+	}
+	result := &vwUser{db: db}
+	dao, err := dbrepo.NewDAO[model.VWUser](db)
+	if err != nil {
+		return &vwUser{}
+	}
+	searcher, err := dbrepo.NewSearcher[model.VWUser, filter.User](db,
 		dbrepo.WithFilterTransfer[model.VWUser, filter.User](result.buildFilter),
 		dbrepo.WithSortMapping[model.VWUser, filter.User](result.getSortMapping()),
 	)
-
-	return &vwUser{
-		db:       db,
-		dao:      dao,
-		searcher: searcher,
+	if err != nil {
+		return &vwUser{}
 	}
+	result.dao = dao
+	result.searcher = searcher
+	return result
 }
 
 func (u *vwUser) buildFilter(filter *filter.User, db *gorm.DB) *gorm.DB {
@@ -85,10 +91,16 @@ func (u *vwUser) getSortMapping() *dbquery.SortMapping {
 }
 
 func (u *vwUser) First(ctx context.Context, id uint, preloads ...string) (*model.VWUser, error) {
+	if u.dao == nil {
+		return nil, xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	return u.dao.FirstWith(ctx, id, preloads...)
 }
 
 func (u *vwUser) FirstByAccount(ctx context.Context, account string, preloads ...string) (*model.VWUser, error) {
+	if u.db == nil {
+		return nil, xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	if len(account) == 0 {
 		return nil, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -113,6 +125,9 @@ func (u *vwUser) FirstByAccount(ctx context.Context, account string, preloads ..
 func (u *vwUser) FirstThirdOpenID(ctx context.Context, third attr.UserFromPlatform, appID string, userID uint) (
 	string /*unionID*/, string /*openID*/, error,
 ) {
+	if u.db == nil {
+		return "", "", xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	switch third {
 	case attr.UserFromPlatformWechat:
 		var record model.UserWechat
@@ -144,18 +159,30 @@ func (u *vwUser) FirstThirdOpenID(ctx context.Context, third attr.UserFromPlatfo
 }
 
 func (u *vwUser) All(ctx context.Context, option dbquery.IQuery[filter.User]) ([]*model.VWUser, error) {
+	if u.searcher == nil {
+		return nil, xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	return u.searcher.FindAll(ctx, option)
 }
 
 func (u *vwUser) List(ctx context.Context, option dbquery.IQuery[filter.User]) ([]*model.VWUser, error) {
+	if u.searcher == nil {
+		return nil, xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	return u.searcher.List(ctx, option)
 }
 
 func (u *vwUser) Paginate(ctx context.Context, option dbquery.IQuery[filter.User]) ([]*model.VWUser, uint, error) {
+	if u.searcher == nil {
+		return nil, 0, xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	return u.searcher.Paginate(ctx, option)
 }
 
 func (u *vwUser) ListRoles(ctx context.Context, id uint) ([]*model.UserRole, error) {
+	if u.db == nil {
+		return nil, xerror.New("account dao.vwUser: database connection " + DBName() + " unavailable")
+	}
 	db := u.db.WithContext(ctx).Model(model.UserRole{}).
 		Where("user_id = ?", id)
 

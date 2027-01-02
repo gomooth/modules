@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,10 @@ type fakeModuleConfig struct {
 
 type fakeWithDBConnect struct {
 	DBConnect string `toml:"db_connect"`
+}
+
+type fakeWithRedisConnect struct {
+	RedisConnect string `toml:"redis_connect"`
 }
 
 type fakeOtherConfig struct{ X int } // 同名异类型重登记用
@@ -124,6 +129,44 @@ func TestRegisterModuleConfigPanics(t *testing.T) {
 
 	assert.NotPanics(t, func() { RegisterModuleConfig[fakeModuleConfig]("fake") })
 	assert.Panics(t, func() { RegisterModuleConfig[fakeOtherConfig]("fake") }, "同名异类型重登记应 panic")
+}
+
+// TestRegisterModuleConfigRejectsRedisConnect 平台级键不止 db_connect 一个：
+// redis_connect 同在拒绝之列，登记期即炸且文案点名键名。
+func TestRegisterModuleConfigRejectsRedisConnect(t *testing.T) {
+	resetModuleRegistries(t)
+
+	var panicVal any
+	func() {
+		defer func() { panicVal = recover() }()
+		RegisterModuleConfig[fakeWithRedisConnect]("fake")
+	}()
+	require.NotNil(t, panicVal, "声明 redis_connect 应 panic")
+	assert.Contains(t, fmt.Sprint(panicVal), "redis_connect", "panic 文案应点名键名")
+}
+
+// TestDecodeModuleConfigsStripsRedisConnect 平台级键 redis_connect 在段级解码
+// 前剔除：由 ModuleConfig.RedisConnect 承接，不进模块结构体（不产生未声明键
+// 告警）、不进 Extras。
+func TestDecodeModuleConfigsStripsRedisConnect(t *testing.T) {
+	resetModuleRegistries(t)
+	RegisterModuleConfig[fakeModuleConfig]("fake")
+
+	cfg, warnings, err := ParseConfig([]byte(`[modules.fake]
+redis_connect = "x"
+name = "n"
+`))
+	require.NoError(t, err)
+
+	mc := cfg.Modules["fake"]
+	assert.Equal(t, "x", mc.RedisConnect, "平台级键应由 ModuleConfig.RedisConnect 承接")
+	got, ok := mc.Config.(fakeModuleConfig)
+	require.True(t, ok, "Config 应为登记的结构体类型, got %T", mc.Config)
+	assert.Equal(t, "n", got.Name)
+	assert.Nil(t, mc.Extras, "声明了结构体的模块段不进 Extras")
+
+	_, found := findWarning(warnings, "config contains unrecognized keys (ignored)")
+	assert.False(t, found, "平台级键不应被模块结构体点名告警, got: %+v", warnings)
 }
 
 // TestRegisterModuleConfigRejectsEmbeddedDBConnect 平台级键经匿名嵌入间接

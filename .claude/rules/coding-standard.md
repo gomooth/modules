@@ -20,6 +20,15 @@ paths:
 
 位数分区（4 位 shared / 5 位自建 / 6 位市场）、NOTE 锚递增与词条规范（键序、`lang.NewResponse`）见 [ecode-lang-standard.md](ecode-lang-standard.md)——编辑 ecode/langs 路径自动注入；service 侧构造器选择见 service-standard「Service 错误处理」。
 
+## 注释约定
+
+两个大写注释标记各管一事，均独立成段（不附着任何声明）、前后各隔一个空行：
+
+- `// SECTION: <名词短语>` 分组标题，承载版式导航——长文件按主题分段，扫标记即得结构
+- `// NOTE:` 锚分两种：**前插锚** `// NOTE: 新 X 加在此处之前` 恒在登记区末尾，新代码插其上方；登记区条目保持字典序且键唯一，新条目按序插入正确位置（锚仍是区段末尾标记）；**后插锚** `// NOTE: X 在此声明/实现/登记/组合` 是骨架占位，代码加其下方。脚手架生成的锚勿改勿删
+
+文档注释（紧贴声明上一行的注释，行尾注释不算）每个导出符号必有：首词与标识符同名，不以标记词开头。revive exported 门禁只守跨包可见 API——`internal/`、`testhelper/`、测试文件已按路径豁免（配置见 `.golangci.yml`）。
+
 ## 格式与 import 纪律
 
 - 提交前 `make fmt`（`goimports -local server-api`，gofmt 超集：格式 +
@@ -48,6 +57,7 @@ import (
 
 - **分层架构**：`Controller → Service → Repository(DAO + Cache) → Database`，依赖单向 — 详见 `docs/architecture.md`
 - **私有结构体 + 公开工厂函数**：`type user struct{}` + `func NewUser() IUser`
+- **家族优先**：通用能力（缓存、重试、校验、查询构建、分页、错误分类、锁、ID 生成、消息队列等）先取 gomooth 家族包现成件，模块只承载带业务语义的实现；能力索引见 `.claude/skills/family-api/`
 
 ## 嵌入字段字面量初始化
 

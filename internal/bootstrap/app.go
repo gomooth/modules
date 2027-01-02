@@ -17,6 +17,7 @@ import (
 	"server-api/internal/bootstrap/internal/watcher"
 	"server-api/internal/config"
 	"server-api/internal/global"
+	"server-api/internal/logger"
 	"server-api/internal/mqhelper"
 	"server-api/internal/registry"
 	"server-api/internal/secrets"
@@ -70,13 +71,16 @@ func initialize(cnf Param, mainFiles []string) (*config.Loaded, config.LoadOptio
 	}
 
 	// 初始化链路追踪（DB 之前：gorm/redis 的 span 插件需 provider 先就位；
-	// 配置未开时零副作用）
+	// 配置未开时零副作用）。上报日志的资源属性（service.version /
+	// app.run_mode）须在 Init 之前注入
+	telemetry.SetLogResource(global.BuildParam.Version, cnf.LogCategory())
 	if err := telemetry.Init(); err != nil {
 		return nil, opts, fmt.Errorf("init trace failed: %w", err)
 	}
 
 	// Release 注册先于 InitDataBase（LIFO）：DB/Redis 先关，trace flush 收尾
 	global.RegisterRelease(telemetry.Shutdown)
+	attachShipHandler()
 
 	// 初始化db
 	if err := global.InitDataBase(); err != nil {
@@ -84,6 +88,14 @@ func initialize(cnf Param, mainFiles []string) (*config.Loaded, config.LoadOptio
 	}
 
 	return loaded, opts, nil
+}
+
+// attachShipHandler 把日志管道的桥接 handler 挂进日志器扇出槽（管道未建
+// 为 nil，无操作）；停机按 Release LIFO 先摘槽、再由 telemetry.Shutdown
+// flush 尾批。
+func attachShipHandler() {
+	logger.SetShipHandler(telemetry.ShipHandler())
+	global.RegisterRelease(func(context.Context) error { logger.SetShipHandler(nil); return nil })
 }
 
 // resolveMainConfigFiles 一次性解析主文件清单的落盘路径（Boot 与 Command 共用

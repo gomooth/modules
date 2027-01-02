@@ -35,13 +35,25 @@ func RegisterModuleNames(names []string) {
 	registeredModules.Store(&set)
 }
 
+// platformModuleKeys ModuleConfig 显式承接的平台级键（键名 → 承接字段名）：
+// 这些键由 ModuleConfig 的对应字段消费，模块配置结构体不得声明——登记期
+// 拒绝（RegisterModuleConfig）、段级解码前剔除（decodeModuleConfigs）。
+var platformModuleKeys = []struct {
+	Key   string
+	Field string
+}{
+	{"db_connect", "DBConnect"},
+	{"redis_connect", "RedisConnect"},
+}
+
 // RegisterModuleConfig 登记模块的私有配置结构体 T：此后 [modules.<name>] 段
 // 解码到 T（读侧见 Module），段名核对也将其计入合法值域——与 RegisterModuleNames
 // 的清单并存。由模块在 Register 相位调用，声明错误在启动期即炸，不等配置
-// 解析才暴露：空模块名、T 非 struct、T 声明了平台级键 db_connect（该键由
-// ModuleConfig.DBConnect 承接，模块结构体不得声明）、同名换类型重登记均
-// panic；同名同类型重登记幂等（进程内重复 Register、测试 -count=2 的场景）。
-// 写侧 copy-on-write 换表，读侧经 declaredModuleConfig 无锁取快照。
+// 解析才暴露：空模块名、T 非 struct、T 声明了平台级键（db_connect、
+// redis_connect，均由 ModuleConfig 对应字段承接，模块结构体不得声明）、
+// 同名换类型重登记均 panic；同名同类型重登记幂等（进程内重复 Register、
+// 测试 -count=2 的场景）。写侧 copy-on-write 换表，读侧经 declaredModuleConfig
+// 无锁取快照。
 func RegisterModuleConfig[T any](name string) {
 	typ := reflect.TypeOf((*T)(nil)).Elem()
 	if name == "" {
@@ -50,8 +62,10 @@ func RegisterModuleConfig[T any](name string) {
 	if typ.Kind() != reflect.Struct {
 		panic(fmt.Sprintf("config: 模块 %q 的配置类型 %s 不是 struct", name, typ))
 	}
-	if path, ok := dbConnectField(typ); ok {
-		panic(fmt.Sprintf("config: 模块 %q 的配置结构体声明了平台级键 db_connect（字段 %s）——该键由 ModuleConfig.DBConnect 承接，模块结构体不得声明", name, path))
+	for _, pk := range platformModuleKeys {
+		if path, ok := platformKeyField(typ, pk.Key); ok {
+			panic(fmt.Sprintf("config: 模块 %q 的配置结构体声明了平台级键 %s（字段 %s）——该键由 ModuleConfig.%s 承接，模块结构体不得声明", name, pk.Key, path, pk.Field))
+		}
 	}
 
 	for {
@@ -74,15 +88,15 @@ func RegisterModuleConfig[T any](name string) {
 	}
 }
 
-// dbConnectField 找出会把平台级键 db_connect 承接进自己的字段的路径（匿名
-// 嵌入展平，路径以点号连接，如 embedded.DBConnect）；无则 ok=false。字段
-// 枚举与承接名解析都和解析器同口径：toml tag 名优先，无 tag 按字段名大小
-// 写不敏感兜底（解析器不做去下划线归一，无下划线的 DBConnect 字段承接不到
-// 该键、不在拒之列）；匿名（含指针）嵌入结构体广度优先展平进外层字段集——
-// 经嵌入间接声明同样拦在登记期。展平后一律按字段名判定承接：嵌入字段的
+// platformKeyField 找出会把平台级键 key 承接进自己的字段的路径（匿名嵌入
+// 展平，路径以点号连接，如 embedded.DBConnect）；无则 ok=false。字段枚举与
+// 承接名解析都和解析器同口径：toml tag 名优先，无 tag 按字段名大小写不敏感
+// 兜底（解析器不做去下划线归一，无下划线的 DBConnect 字段承接不到该键、
+// 不在拒之列）；匿名（含指针）嵌入结构体广度优先展平进外层字段集——经
+// 嵌入间接声明同样拦在登记期。展平后一律按字段名判定承接：嵌入字段的
 // 类型名从不作为键参与匹配（解析器同款），类型名恰为 DB_Connect 的匿名
 // 嵌入承接不到该键、不在拒之列。
-func dbConnectField(typ reflect.Type) (string, bool) {
+func platformKeyField(typ reflect.Type, key string) (string, bool) {
 	type node struct {
 		typ  reflect.Type
 		path string
@@ -113,7 +127,7 @@ func dbConnectField(typ reflect.Type) (string, bool) {
 				queue = append(queue, node{typ: ft, path: joinFieldPath(cur.path, ft.Name())})
 				continue
 			}
-			if strings.EqualFold(loadName, "db_connect") {
+			if strings.EqualFold(loadName, key) {
 				return joinFieldPath(cur.path, loadName), true
 			}
 		}
@@ -231,8 +245,9 @@ func undeclaredModuleConfigWarnings() []Warning {
 
 // decodeModuleConfigs 把登记了配置结构体的模块段解码进 ModuleConfig.Config：
 // 对配置里存在段的已登记模块，取合并展开后树的 [modules.<name>] 子树副本
-// （浅拷贝上剔除平台级键 db_connect——该键由 ModuleConfig.DBConnect 承接，
-// 留着会被模块结构体当成未声明键），编码回文本后解码到 reflect.New(typ)。
+// （浅拷贝上剔除平台级键——db_connect、redis_connect 由 ModuleConfig 显式
+// 字段承接，留着会被模块结构体当成未声明键），编码回文本后解码到
+// reflect.New(typ)。
 // 子树不是 map 视作空段（零值结构体）。解码失败即报错并点名模块段：类型不符
 // 是配置错误，不让模块带着半套零值起步；报错行号相对本段编码文本，不是原
 // 文件。未消费的键只告警不报错，加 modules.<name>. 前缀返回，由调用方并入
@@ -258,12 +273,12 @@ func decodeModuleConfigs(tree map[string]interface{}, cfg *ProjectConfig) ([]str
 		if _, present := cfg.Modules[name]; !present {
 			continue // 段缺席：未配置不是错误，模块自备缺省，Config 留 nil
 		}
-		// 浅拷贝副本上剔除 db_connect：不改原树（调用方后续仍在用），嵌套表
+		// 浅拷贝副本上剔除平台级键：不改原树（调用方后续仍在用），嵌套表
 		// 只读不写、共享引用无妨
 		sub, _ := mods[name].(map[string]interface{})
 		section := make(map[string]interface{}, len(sub))
 		for k, v := range sub {
-			if k != "db_connect" {
+			if !isPlatformModuleKey(k) {
 				section[k] = v
 			}
 		}
@@ -286,4 +301,17 @@ func decodeModuleConfigs(tree map[string]interface{}, cfg *ProjectConfig) ([]str
 	}
 	sort.Strings(unknown)
 	return unknown, nil
+}
+
+// isPlatformModuleKey 键是否为 ModuleConfig 显式承接的平台级键（键集见
+// platformModuleKeys）：这些键由 ModuleConfig 的显式字段消费，段级解码取
+// 子树副本前剔除，否则会被模块结构体当成未声明键点名告警。键按原样精确
+// 比对（TOML 键大小写敏感），与整树解码的字段 tag 承接同口径。
+func isPlatformModuleKey(key string) bool {
+	for _, pk := range platformModuleKeys {
+		if key == pk.Key {
+			return true
+		}
+	}
+	return false
 }

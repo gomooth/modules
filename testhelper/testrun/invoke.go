@@ -31,17 +31,18 @@ func isGoTestRun(argv []string) bool {
 }
 
 // testPlan 一次 go test 多路执行的装配结果：路清单、要注入的 -ldflags 值（空串 =
-// 不注入）与拆分后的参数
+// 不注入）、是否注入 -trimpath 与拆分后的参数
 type testPlan struct {
-	routes  []route
-	ldflags string
-	args    testArgs
+	routes     []route
+	ldflags    string
+	trimInject bool // argv 与 GOFLAGS 均未给 -trimpath 时为 true，路命令注入之
+	args       testArgs
 }
 
 // planTestRun 装配 go test（argv 完整命令行）的多路执行：拆分参数、展开包模式、分区分槽、
-// 算 strip 值。任一环不成返回 false，调用方回落裸跑：参数是 .go 文件列表、命令行显式
-// 给了 -p（槽位池不接管，否则路命令重复 -p 致总并发失守）、go list 失败、没有包。
-func planTestRun(argv []string, p int, getenv func(string) string) (testPlan, bool) {
+// 算 strip 值与 trimpath 注入位。任一环不成返回 false，调用方回落裸跑：参数是 .go 文件列表、
+// 命令行显式给了 -p（槽位池不接管，否则路命令重复 -p 致总并发失守）、go list 失败、没有包。
+func planTestRun(argv []string, p int, getenv func(string) string, trim trimState) (testPlan, bool) {
 	args, ok := splitTestArgs(argv[2:])
 	if !ok {
 		return testPlan{}, false
@@ -60,7 +61,7 @@ func planTestRun(argv []string, p int, getenv func(string) string) (testPlan, bo
 		return testPlan{}, false
 	}
 	ld, _ := stripLdflags(getenv, true, args)
-	return testPlan{routes: routes, ldflags: ld, args: args}, true
+	return testPlan{routes: routes, ldflags: ld, trimInject: trim == trimAbsent, args: args}, true
 }
 
 // routeOutDir 一路的产物目录：<outDir>/r<路序号>。同名测试包被拆进不同路，各路独立子目录，
@@ -81,14 +82,18 @@ func mkdirRouteDirs(outDir string, n int) error {
 }
 
 // buildRouteArgv 拼一路 go test 命令行：
-// go test -p <slots> [-ldflags <ldflags>] -o <outDir>/r<index>/ <r.pkgs...> <args.flags...> <args.rest...>；
-// ldflags 为空串时省略整对（命令行已有 -ldflags 或 strip 关闭）。-o 以目录收尾（尾部分隔符），
+// go test -p <slots> [-ldflags <ldflags>] [-trimpath] -o <outDir>/r<index>/ <r.pkgs...> <args.flags...> <args.rest...>；
+// ldflags 为空串时省略整对（命令行已有 -ldflags 或 strip 关闭）；trimInject 为真时注入 -trimpath
+// （argv 与 GOFLAGS 已显式给出则不再重复）。-o 以目录收尾（尾部分隔符），
 // go test 据此把各包产物写成 <outDir>/r<index>/<包名>.test。
-func buildRouteArgv(r route, ldflags string, outDir string, args testArgs) []string {
-	argv := make([]string, 0, 8+len(r.pkgs)+len(args.flags)+len(args.rest))
+func buildRouteArgv(r route, ldflags string, outDir string, trimInject bool, args testArgs) []string {
+	argv := make([]string, 0, 9+len(r.pkgs)+len(args.flags)+len(args.rest))
 	argv = append(argv, "go", "test", "-p", strconv.Itoa(r.slots))
 	if ldflags != "" {
 		argv = append(argv, "-ldflags", ldflags)
+	}
+	if trimInject {
+		argv = append(argv, "-trimpath")
 	}
 	argv = append(argv, "-o", routeOutDir(outDir, r.index)+"/")
 	argv = append(argv, r.pkgs...)

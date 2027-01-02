@@ -42,7 +42,9 @@ func registerMigration() {
 			DBConnect: dao.DBName,
 			Checksum:  "0.5.6",
 		},
+
 		// NOTE: 新迁移在此登记（新表/索引一律追加新编号，不回填既有迁移）
+
 	} {
 		if err := registry.RegisterMigrationVersioned(m); err != nil {
 			slog.Warn("audit migration registration failed", "migration", m.Name, "err", err)

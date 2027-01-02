@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -169,6 +170,55 @@ func TestCleanCacheOldFiles(t *testing.T) {
 	require.True(t, os.IsNotExist(err), "子目录超龄文件应删除")
 	_, err = os.Stat(recent)
 	require.NoError(t, err, "近期文件应保留")
+}
+
+func TestCleanResidueAll(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	mk := func(name string, mod time.Time, innerMod time.Time) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(p, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(p, "b001"), []byte("x"), 0o600))
+		require.NoError(t, os.Chtimes(filepath.Join(p, "b001"), innerMod, innerMod))
+		require.NoError(t, os.Chtimes(p, mod, mod))
+		return p
+	}
+	// 2 小时常规线之外才算残留的目录，这里 3 分钟即清：--clean 不受常规超龄线约束
+	old := mk("go-build111", now.Add(-3*time.Minute), now.Add(-3*time.Minute))
+	// 近 1 分钟内有动静的保留：go run 父进程的 $WORK、刚起手的并发编译
+	fresh := mk("go-build222", now.Add(-5*time.Second), now.Add(-5*time.Second))
+	other := mk("other-dir", now.Add(-3*time.Hour), now.Add(-3*time.Hour))
+
+	assert.Equal(t, 1, cleanResidueAll(dir, now), "超 1 分钟的全清、1 分钟内的保留")
+	assert.NoDirExists(t, old)
+	assert.DirExists(t, fresh, "近 1 分钟内有动静的目录保留")
+	assert.DirExists(t, other, "非 go-build 前缀不碰")
+	assert.Equal(t, 0, cleanResidueAll(filepath.Join(dir, "no-such"), now), "目录不存在返回 0")
+}
+
+func TestResidueStats(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.Add(-3 * time.Hour)
+	fresh := now.Add(-5 * time.Minute)
+	mk := func(name string, mod time.Time, size int) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(p, 0o700))
+		// 内部文件 mtime 一并回拨：isResidue 以内部最新文件复核
+		require.NoError(t, os.WriteFile(filepath.Join(p, "b001"), make([]byte, size), 0o600))
+		require.NoError(t, os.Chtimes(filepath.Join(p, "b001"), mod, mod))
+		require.NoError(t, os.Chtimes(p, mod, mod))
+		return p
+	}
+	mk("go-build111", old, 100)
+	mk("go-build222", old, 50)
+	mk("go-build333", fresh, 999)
+
+	count, bytes := residueStats(dir, 2*time.Hour, now)
+	assert.Equal(t, 2, count)
+	assert.Equal(t, int64(150), bytes, "体积只算窗口内的残留")
+	count, _ = residueStats(dir, 0, now)
+	assert.Equal(t, 0, count, "关闭时为 0")
 }
 
 func TestFreeRatio(t *testing.T) {

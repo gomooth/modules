@@ -42,7 +42,8 @@ func (s *facadeStub) HasAnyRole(_ context.Context, _ int64, _ ...string) (bool, 
 }
 func (s *facadeStub) RoleName(_ uint8) string { return "user" }
 
-// 鉴权组合件工厂（替身返回空链：runCommon 类用例不挂路由）。
+// UserGuard 鉴权组合件工厂（替身返回空链：runCommon 类用例不挂路由）。
+// AdminGuard/OpenapiAuth/OpenapiAuthWithoutSign/ParseOpenAPP 同替身语义。
 func (s *facadeStub) UserGuard() []gin.HandlerFunc              { return nil }
 func (s *facadeStub) AdminGuard() []gin.HandlerFunc             { return nil }
 func (s *facadeStub) OpenapiAuth() []gin.HandlerFunc            { return nil }

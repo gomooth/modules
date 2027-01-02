@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gomooth/framework/dberror"
 	"github.com/gomooth/framework/dbquery"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,7 +76,7 @@ func TestOIDCProviderNameUniqueRecreatable(t *testing.T) {
 	// 未删行同名重建 → 唯一索引拦截
 	err := d.Create(ctx, oidcProviderFixture(name))
 	require.Error(t, err)
-	assert.True(t, IsUniqueConstraintErr(err), "未删行同名应命中唯一约束: %v", err)
+	assert.True(t, dberror.IsDuplicateEntry(err), "未删行同名应命中唯一约束: %v", err)
 
 	// 软删后同名可重建：DAO 先清软删撞键行，重建后同名行（含死行）恰 1 条
 	first, err := d.FirstByName(ctx, name)
@@ -99,7 +100,7 @@ func TestOIDCProviderNameUniqueRecreatable(t *testing.T) {
 
 // TestOIDCBindUniqueIndexes 验证两条全量唯一索引 + DAO 先清软删撞键行：
 // 同 (provider_id, subject) 与同 (provider_id, user_id) 的未删行重复插入均被
-// 拦截且 IsUniqueConstraintErr 命中，软删后均可重建且死行已清。
+// 拦截且 dberror.IsDuplicateEntry 命中，软删后均可重建且死行已清。
 func TestOIDCBindUniqueIndexes(t *testing.T) {
 	ctx := context.Background()
 	setupOIDCTablesForTest(t)
@@ -123,12 +124,12 @@ func TestOIDCBindUniqueIndexes(t *testing.T) {
 	// 同 (provider_id, subject)：外部身份已被他人占用
 	err := d.Create(ctx, oidcBindFixture(providerID, userB, subject))
 	require.Error(t, err)
-	assert.True(t, IsUniqueConstraintErr(err), "同 provider+subject 重复插入应命中唯一约束: %v", err)
+	assert.True(t, dberror.IsDuplicateEntry(err), "同 provider+subject 重复插入应命中唯一约束: %v", err)
 
 	// 同 (provider_id, user_id)：本地用户在该身份源下已绑定
 	err = d.Create(ctx, oidcBindFixture(providerID, userA, subject+"-other"))
 	require.Error(t, err)
-	assert.True(t, IsUniqueConstraintErr(err), "同 provider+user 重复插入应命中唯一约束: %v", err)
+	assert.True(t, dberror.IsDuplicateEntry(err), "同 provider+user 重复插入应命中唯一约束: %v", err)
 
 	// 软删后可重建：DAO 先清软删撞键行，重建后同键行（含死行）恰 1 条
 	bind, err := d.FirstByProviderSubject(ctx, providerID, subject)
@@ -167,7 +168,7 @@ func TestOIDCCreateKeepsLiveColliderUnique(t *testing.T) {
 	// 活行撞键 → 唯一索引拦截
 	err := d.Create(ctx, oidcBindFixture(providerID, userID, subject))
 	require.Error(t, err)
-	assert.True(t, IsUniqueConstraintErr(err), "活行撞键应命中唯一约束: %v", err)
+	assert.True(t, dberror.IsDuplicateEntry(err), "活行撞键应命中唯一约束: %v", err)
 
 	// 既有活行原样保留（未被清理误删）
 	var n int64
@@ -230,7 +231,7 @@ func TestOIDCCreateUserAndBindAtomic(t *testing.T) {
 	conflict := oidcBindFixture(providerID, 0, subject)
 	err := d.CreateUserAndBind(ctx, rolled, rolledStat, genres, conflict)
 	require.Error(t, err)
-	assert.True(t, IsUniqueConstraintErr(err), "绑定撞唯一索引应原样报冲突: %v", err)
+	assert.True(t, dberror.IsDuplicateEntry(err), "绑定撞唯一索引应原样报冲突: %v", err)
 
 	var orphans int64
 	require.NoError(t, db.Unscoped().Model(&model.User{}).

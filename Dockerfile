@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     && VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "${VERSION}") \
     && GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown") \
     && BUILD_TIME=$(date -u +"%Y-%m-%d %H:%M:%S") \
-    && GOPROXY=https://goproxy.cn CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=$VERSION -X 'main.buildTime=$BUILD_TIME' -X main.gitCommit=$GIT_COMMIT" -o ./bin/main ./cmd/server \
+    && GOPROXY=https://goproxy.cn CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION -X 'main.buildTime=$BUILD_TIME' -X main.gitCommit=$GIT_COMMIT" -o ./bin/main ./cmd/server \
     && upx ./bin/main
 
 

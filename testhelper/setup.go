@@ -204,6 +204,11 @@ func applyInfraOverrides(opts SetupOptions) error {
 
 	if addr := strings.TrimSpace(os.Getenv("TEST_REDIS_ADDR")); addr != "" {
 		cfg.Data.Redis.Addr = addr
+		// 具名连接（[[data.redis.connects]]）随主连接同源改写：initRedis
+		// 对每只注册连接逐只探活，漏改写即在异址环境启动失败
+		for i := range cfg.Data.Redis.Connects {
+			cfg.Data.Redis.Connects[i].Addr = addr
+		}
 		cfg.Data.Cache.Redis.Addr = addr
 		cfg.Data.Locker.Redis.Addr = addr
 		cfg.Consumer.Redis.Addr = addr

@@ -11,7 +11,8 @@ import (
 // CreatedAt 才能单独打索引（时间范围查询）；索引一律 gorm 自动命名
 // （sqlite 索引名为库级全局，禁显式命名）；迁移禁建外键。
 type AuditLog struct {
-	ID         uint `gorm:"primaryKey"`
+	ID uint `gorm:"primaryKey"`
+
 	Port       string
 	UserID     uint `gorm:"index"`
 	Account    string
@@ -23,8 +24,9 @@ type AuditLog struct {
 	IP         string
 	UA         string `gorm:"size:256"`
 	TraceID    string
-	BodyDigest string    `gorm:"size:512"`
-	CreatedAt  time.Time `gorm:"index"`
-	UpdatedAt  time.Time
-	DeletedAt  gorm.DeletedAt `gorm:"index"`
+	BodyDigest string `gorm:"size:512"`
+
+	CreatedAt time.Time `gorm:"index"`
+	UpdatedAt time.Time
+	DeletedAt gorm.DeletedAt `gorm:"index"`
 }

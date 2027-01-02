@@ -21,7 +21,7 @@ import (
 
 // TestParseAdminAccessUser 独立管理端 Bearer 解析（公开回调入口，无 guard
 // 链可用）：stateless 形态五分支——合法成功、缺失头/过期/user 面/refresh
-// 拒绝；stateful 形态撤销分支——miniredis 注入 AdminSessionStoreClient
+// 拒绝；stateful 形态撤销分支——miniredis 注入 session:admin 会话连接
 // （AdminStatefulStore 的构造源），Check 失败即拒（照 statefulAdminGuard
 // 的 JWTStatefulWith 校验语义）。SessionMode 启动期缓存经
 // ResetSessionModeForTest 复位（count=2 幂等配套，先例 jwt_option）。
@@ -116,14 +116,12 @@ func TestParseAdminAccessUser(t *testing.T) {
 		client := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
 		t.Cleanup(func() { _ = client.Close() })
 
-		savedClient := global.AdminSessionStoreClient
+		registerSessionClientForTest(t, global.RedisSessionAdmin, client)
 		savedMode := global.Config().App.SessionMode
 		t.Cleanup(func() {
-			global.AdminSessionStoreClient = savedClient
 			global.Config().App.SessionMode = savedMode
 			ResetSessionModeForTest()
 		})
-		global.AdminSessionStoreClient = client
 		global.Config().App.SessionMode = SessionModeStateful
 		ResetSessionModeForTest()
 

@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -78,14 +79,21 @@ func AdminGuard() []gin.HandlerFunc {
 }
 
 func statefulAdminGuard() []gin.HandlerFunc {
+	// stateful 会话链依赖会话客户端（挂载期固化，同 store 构造器）：会话
+	// Redis 未装配不降级（ErrSessionRedisDisabled 同一契约——降级即登录态
+	// 全失守），fail-fast 拒绝挂载、启动期直见因。
+	adminClient, err := sessionAdminClient()
+	if err != nil {
+		panic(fmt.Sprintf("stateful admin guard requires session redis: %v", err))
+	}
 	chain := []gin.HandlerFunc{
 		accountmw.ProtectedRouteMark,
 		RestfulGuard(registry.PortAdmin),
 		middleware.JWTStatefulWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
-			jwtstore.NewMultiRedisStore(global.AdminSessionStoreClient), // 多地登录
-			jwt.WithIdleTTL(SessionIdleTTL),                             // 滑动过期：Check 命中顺延空闲窗口
+			jwtstore.NewMultiRedisStore(adminClient), // 多地登录
+			jwt.WithIdleTTL(SessionIdleTTL),          // 滑动过期：Check 命中顺延空闲窗口
 		),
 	}
 	chain = append(chain, faceGuard("admin"))
@@ -130,14 +138,19 @@ func UserGuard() []gin.HandlerFunc {
 }
 
 func statefulUserGuard() []gin.HandlerFunc {
+	// 语义同 statefulAdminGuard：会话 Redis 未装配 fail-fast 拒绝挂载。
+	userClient, err := sessionUserClient()
+	if err != nil {
+		panic(fmt.Sprintf("stateful user guard requires session redis: %v", err))
+	}
 	chain := []gin.HandlerFunc{
 		accountmw.ProtectedRouteMark,
 		RestfulGuard(registry.PortUser),
 		middleware.JWTStatefulWith(
 			[]byte(global.Config().App.Secret),
 			attr.NewRole,
-			jwtstore.NewSingleRedisStore(global.SessionStoreClient), // 单端登录
-			jwt.WithIdleTTL(SessionIdleTTL),                         // 滑动过期：Check 命中顺延空闲窗口
+			jwtstore.NewSingleRedisStore(userClient), // 单端登录
+			jwt.WithIdleTTL(SessionIdleTTL),          // 滑动过期：Check 命中顺延空闲窗口
 		),
 		faceGuard("user"),
 		middleware.WithRole(attr.RoleUser),

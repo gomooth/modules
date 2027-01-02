@@ -193,7 +193,8 @@ func TestSessionModeFlow(t *testing.T) {
 		return resp.StatusCode, m
 	}
 
-	// —— stateless（默认形态）：双 token + 刷新流 ——
+	// SECTION: stateless（默认形态）：双 token + 刷新流
+
 	code, login := postJSON("/admin/account/auth/tokens",
 		`{"account":"`+loginAccount+`","password":"session-pass-123"}`)
 	require.Equal(t, http.StatusCreated, code)
@@ -225,7 +226,8 @@ func TestSessionModeFlow(t *testing.T) {
 		`{"refreshToken":"`+refreshToken+`"}`)
 	assert.Equal(t, http.StatusUnauthorized, code, "已轮换的 refresh 重放应被拒")
 
-	// —— 切 stateful：缓存复位+重建路由（guard 形态在 Register 期定形，须重挂） ——
+	// SECTION: 切 stateful：缓存复位+重建路由（guard 形态在 Register 期定形，须重挂）
+
 	config.Current().App.SessionMode = "stateful"
 	helper.ResetSessionModeForTest()
 	router2 := gin.New()
@@ -291,7 +293,9 @@ func TestRefreshBannedUserRejected(t *testing.T) {
 	zKey := fmt.Sprintf("jwt:refresh:%d", userID)
 
 	// 前置：登录后管理端 refresh store（多地 zset）应存有该用户族
-	n, err := global.AdminSessionStoreClient.ZCard(ctx, zKey).Result()
+	adminClient, err := global.Redis().Get(global.RedisSessionAdmin)
+	require.NoError(t, err)
+	n, err := adminClient.ZCard(ctx, zKey).Result()
 	require.NoError(t, err)
 	require.Positive(t, int(n), "登录后 refresh store 应存有该用户族（前置）")
 
@@ -302,7 +306,7 @@ func TestRefreshBannedUserRejected(t *testing.T) {
 		`{"refreshToken":"`+refreshToken+`"}`)
 	assert.Equal(t, http.StatusUnauthorized, code, "封禁用户不得经 refresh 续命")
 
-	n, err = global.AdminSessionStoreClient.ZCard(ctx, zKey).Result()
+	n, err = adminClient.ZCard(ctx, zKey).Result()
 	require.NoError(t, err)
 	assert.Zero(t, int(n), "封禁拒绝应伴随族吊销（refresh store 清空）")
 }
@@ -355,7 +359,9 @@ func TestRefreshCrossFaceRejected(t *testing.T) {
 	sKey := fmt.Sprintf("jwt:refresh:%d", userID)
 
 	// 前置：登录后用户端 refresh store（单端 String 键）应存在
-	exists, err := global.SessionStoreClient.Exists(ctx, sKey).Result()
+	userClient, err := global.Redis().Get(global.RedisSessionUser)
+	require.NoError(t, err)
+	exists, err := userClient.Exists(ctx, sKey).Result()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), exists, "登录后用户端 refresh 键应存在（前置）")
 
@@ -365,7 +371,7 @@ func TestRefreshCrossFaceRejected(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code, "跨面 refresh 应被对端拒绝")
 
 	// 对端拒绝不族吊销：user 面 refresh 键仍在（防误伤对端）
-	exists, err = global.SessionStoreClient.Exists(ctx, sKey).Result()
+	exists, err = userClient.Exists(ctx, sKey).Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), exists, "对端拒绝不得吊销原面 refresh 族（防误伤）")
 }
@@ -423,7 +429,9 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 	var userID uint
 	require.NoError(t, db.Model(&model.User{}).Where("account = ?", loginAccount).Pluck("id", &userID).Error)
 	require.NotZero(t, userID)
-	exists, err := global.AdminSessionStoreClient.Exists(ctx, fmt.Sprintf("jwt:refresh:%d", userID)).Result()
+	logoutAdminClient, err := global.Redis().Get(global.RedisSessionAdmin)
+	require.NoError(t, err)
+	exists, err := logoutAdminClient.Exists(ctx, fmt.Sprintf("jwt:refresh:%d", userID)).Result()
 	require.NoError(t, err)
 	assert.Zero(t, exists, "登出应连带清 refresh store 键")
 }

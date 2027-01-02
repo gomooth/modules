@@ -38,7 +38,7 @@ func createBareUser(t *testing.T, db *gorm.DB, account string) *model.User {
 	return u
 }
 
-// 空库不跑种子：迁移后创建的第一个用户 id 不是 1。
+// TestFreshUserTableSkipsID1WithoutSeed 空库不跑种子：迁移后创建的第一个用户 id 不是 1。
 func TestFreshUserTableSkipsID1WithoutSeed(t *testing.T) {
 	db := newFreshUserDB(t)
 
@@ -46,7 +46,7 @@ func TestFreshUserTableSkipsID1WithoutSeed(t *testing.T) {
 	assert.NotEqual(t, uint(1), u.ID, "空库首个用户的 id 不得为 1（id 1 保留给种子管理员）")
 }
 
-// 空库跑完种子：种子占 id 1，其后创建的第一个用户 id 不是 1。
+// TestFreshUserTableSkipsID1AfterSeed 空库跑完种子：种子占 id 1，其后创建的第一个用户 id 不是 1。
 func TestFreshUserTableSkipsID1AfterSeed(t *testing.T) {
 	db := newFreshUserDB(t)
 	require.NoError(t, seedAdmin(db, "seed-admin", "seed-pass-123"))
@@ -55,8 +55,8 @@ func TestFreshUserTableSkipsID1AfterSeed(t *testing.T) {
 	assert.NotEqual(t, uint(1), u.ID, "种子落库后首个新建用户的 id 不得为 1")
 }
 
-// 派生库（testhelper 重档配置的数据库）同口径：整模块迁移后空表首个用户
-// id 不是 1；种子落库后新建用户 id 也不是 1。
+// TestDerivedDBUserTableSkipsID1 派生库（testhelper 重档配置的数据库）同口径：
+// 整模块迁移后空表首个用户 id 不是 1；种子落库后新建用户 id 也不是 1。
 func TestDerivedDBUserTableSkipsID1(t *testing.T) {
 	db, err := global.Database().Get(dbName())
 	require.NoError(t, err)

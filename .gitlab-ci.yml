@@ -1,12 +1,12 @@
 stages: [gate, build]
 
-# gate：本地闸同款——口径全在 Makefile（fmt-check → lint → 单测档闸门态
+# gate：本地闸同款——口径全在 Makefile（fmt-check → lint-full → license-check → 单测档闸门态
 # -count=1，与 .githooks/pre-commit 同构），script 只装 goimports 再 make gate。
-# CI 只跑单测档、零 service；方言档（sqlite / PG）回归由本地 make test 覆盖。
+# CI 只跑单测档、零 service；方言档（sqlite / PG）回归由本地 make test-full 覆盖。
 # 单测步经 testhelper/testrun 资源协调器启动，CI 态自动只透传；strip 由协调器
 # 在闸门态注入（test 二进制缓存同源）——原 gate job 手写 go test 时的
 # -ldflags='-s -w' 随 script 收进 make gate 一并退役。
-# golangci-lint 经 make lint 以 go run 用镜像的 Go 构建——官方 lint 镜像的 Go 版本低于本仓
+# golangci-lint 经 make lint-full 以 go run 用镜像的 Go 构建——官方 lint 镜像的 Go 版本低于本仓
 # go 指令，历史分诊期 job 只有 typecheck 噪音、从未产出真实结论；版本见 Makefile GOLANGCI_VERSION。
 gate:
   stage: gate
