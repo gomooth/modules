@@ -22,6 +22,9 @@ import (
 // 事务内只做纯写入；任一节点写入失败整树回滚。「计数+建线」临界区的跨进程
 // 互斥由调用方持种子锁保证（空表计数无法行锁）。
 func (u *menu) CreateBaseline(ctx context.Context, seeds []model.MenuSeed, resolvePermission func(method, path string) (uint, bool)) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	if len(seeds) == 0 {
 		return false, nil
 	}

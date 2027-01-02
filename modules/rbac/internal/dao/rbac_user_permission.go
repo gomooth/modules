@@ -35,14 +35,23 @@ type rbacUserPermission struct {
 	dao dbrepo.IDAO[model.RbacUserPermission]
 }
 
-// NewRbacUserPermission 用户-权限点直接绑定访问工厂。
+// NewRbacUserPermission 用户-权限点直接绑定访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRbacUserPermission() IRbacUserPermission {
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.RbacUserPermission](db)
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &rbacUserPermission{}
+	}
+	d, err := dbrepo.NewDAO[model.RbacUserPermission](db)
+	if err != nil {
+		return &rbacUserPermission{}
+	}
 	return &rbacUserPermission{db: db, dao: d}
 }
 
 func (u *rbacUserPermission) Creates(ctx context.Context, rows []*model.RbacUserPermission) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.rbacUserPermission: database connection " + DBName() + " unavailable")
+	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -54,6 +63,9 @@ func (u *rbacUserPermission) Creates(ctx context.Context, rows []*model.RbacUser
 
 // PermissionIDsOfUser 用户当前有效直授的权限点 id 集（软删直授不计入；升序）。
 func (u *rbacUserPermission) PermissionIDsOfUser(ctx context.Context, userID uint) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.rbacUserPermission: database connection " + DBName() + " unavailable")
+	}
 	return txPermissionIDsOfUserDirect(u.db.WithContext(ctx), userID)
 }
 
@@ -73,6 +85,9 @@ func txPermissionIDsOfUserDirect(tx *gorm.DB, userID uint) ([]uint, error) {
 // 事务——判定用的查询与绑定写入同事务，并发替换经现状行锁串行化后事务内重判）。
 // 授权边界见 replaceUserPermissionsVerdict。
 func (u *rbacUserPermission) ReplaceUserPermissionsGuarded(ctx context.Context, actorID, targetUserID uint, permissionIDs []uint, superTitle string) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.rbacUserPermission: database connection " + DBName() + " unavailable")
+	}
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := replaceUserPermissionsVerdict(tx, actorID, targetUserID, permissionIDs, superTitle, true); err != nil {
 			return err
@@ -86,6 +101,9 @@ func (u *rbacUserPermission) ReplaceUserPermissionsGuarded(ctx context.Context, 
 // PrecheckReplaceUserPermissions 非事务预检：replaceUserPermissionsVerdict 的
 // 不加锁形态（注入缝不触发），规则序与读失败落向与事务内完全一致。
 func (u *rbacUserPermission) PrecheckReplaceUserPermissions(ctx context.Context, actorID, targetUserID uint, permissionIDs []uint, superTitle string) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.rbacUserPermission: database connection " + DBName() + " unavailable")
+	}
 	return replaceUserPermissionsVerdict(u.db.WithContext(ctx), actorID, targetUserID, permissionIDs, superTitle, false)
 }
 

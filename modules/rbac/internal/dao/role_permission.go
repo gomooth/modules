@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gomooth/framework/dbrepo"
+	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -25,14 +26,23 @@ type rolePermission struct {
 	dao dbrepo.IDAO[model.RolePermission]
 }
 
-// NewRolePermission 角色-权限关联访问工厂。
+// NewRolePermission 角色-权限关联访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRolePermission() IRolePermission {
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.RolePermission](db)
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &rolePermission{}
+	}
+	d, err := dbrepo.NewDAO[model.RolePermission](db)
+	if err != nil {
+		return &rolePermission{}
+	}
 	return &rolePermission{db: db, dao: d}
 }
 
 func (u *rolePermission) Creates(ctx context.Context, rps []*model.RolePermission) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.rolePermission: database connection " + DBName() + " unavailable")
+	}
 	if len(rps) == 0 {
 		return nil
 	}
@@ -43,6 +53,9 @@ func (u *rolePermission) Creates(ctx context.Context, rps []*model.RolePermissio
 }
 
 func (u *rolePermission) DeleteByRole(ctx context.Context, roleID uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.rolePermission: database connection " + DBName() + " unavailable")
+	}
 	if err := u.db.WithContext(ctx).
 		Where("role_id = ?", roleID).
 		Delete(&model.RolePermission{}).Error; err != nil {
@@ -52,5 +65,8 @@ func (u *rolePermission) DeleteByRole(ctx context.Context, roleID uint) error {
 }
 
 func (u *rolePermission) PermissionIDsOfRole(ctx context.Context, roleID uint) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.rolePermission: database connection " + DBName() + " unavailable")
+	}
 	return txPermissionIDsOfRole(u.db.WithContext(ctx), roleID)
 }

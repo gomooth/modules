@@ -5,6 +5,7 @@ import (
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/framework/dbrepo"
+	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -31,20 +32,32 @@ type department struct {
 	searcher dbrepo.ISearcher[model.Department, filter.Department]
 }
 
-// NewDepartment 部门访问工厂。
+// NewDepartment 部门访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewDepartment() IDepartment {
-	result := &department{}
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.Department](db)
-	s, _ := dbrepo.NewSearcher[model.Department, filter.Department](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &department{}
+	}
+	result := &department{db: db}
+	d, err := dbrepo.NewDAO[model.Department](db)
+	if err != nil {
+		return &department{}
+	}
+	s, err := dbrepo.NewSearcher[model.Department, filter.Department](db,
 		dbrepo.WithFilterTransfer[model.Department, filter.Department](result.buildFilter),
 		dbrepo.WithSortMapping[model.Department, filter.Department](result.getSortMapping()),
 	)
-	result.db, result.dao, result.searcher = db, d, s
+	if err != nil {
+		return &department{}
+	}
+	result.dao, result.searcher = d, s
 	return result
 }
 
 func (u *department) First(ctx context.Context, id uint) (*model.Department, error) {
+	if u.dao == nil {
+		return nil, xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	d, err := u.dao.First(ctx, id)
 	if err != nil {
 		return nil, wrapDBErr(err)
@@ -53,6 +66,9 @@ func (u *department) First(ctx context.Context, id uint) (*model.Department, err
 }
 
 func (u *department) Create(ctx context.Context, d *model.Department) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Create(ctx, d); err != nil {
 		return wrapDBErr(err)
 	}
@@ -60,6 +76,9 @@ func (u *department) Create(ctx context.Context, d *model.Department) error {
 }
 
 func (u *department) Save(ctx context.Context, d *model.Department) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Save(ctx, d); err != nil {
 		return wrapDBErr(err)
 	}
@@ -67,6 +86,9 @@ func (u *department) Save(ctx context.Context, d *model.Department) error {
 }
 
 func (u *department) Delete(ctx context.Context, id uint) (int64, error) {
+	if u.dao == nil {
+		return 0, xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	rows, err := u.dao.Delete(ctx, id)
 	if err != nil {
 		return 0, wrapDBErr(err)
@@ -75,6 +97,9 @@ func (u *department) Delete(ctx context.Context, id uint) (int64, error) {
 }
 
 func (u *department) Paginate(ctx context.Context, option dbquery.IQuery[filter.Department]) ([]*model.Department, uint, error) {
+	if u.searcher == nil {
+		return nil, 0, xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	list, total, err := u.searcher.Paginate(ctx, option)
 	if err != nil {
 		return nil, 0, wrapDBErr(err)
@@ -84,6 +109,9 @@ func (u *department) Paginate(ctx context.Context, option dbquery.IQuery[filter.
 
 // All 启用部门全集（sort 排序）。
 func (u *department) All(ctx context.Context) ([]model.Department, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	var depts []model.Department
 	err := u.db.WithContext(ctx).
 		Where("state = 1").
@@ -97,6 +125,9 @@ func (u *department) All(ctx context.Context) ([]model.Department, error) {
 
 // HasChildren 子部门存在性（不设状态条件：停用子部门同样阻断父级删除）。
 func (u *department) HasChildren(ctx context.Context, id uint) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("rbac dao.department: database connection " + DBName() + " unavailable")
+	}
 	var count int64
 	err := u.db.WithContext(ctx).Model(&model.Department{}).
 		Where("parent_id = ?", id).

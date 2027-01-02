@@ -3,6 +3,8 @@ package dao
 import (
 	"context"
 
+	"github.com/gomooth/xerror"
+
 	"server-api/modules/rbac/internal/attr"
 	"server-api/modules/rbac/internal/model"
 )
@@ -13,6 +15,9 @@ import (
 // 整树一次性落库；存量库的菜单表永远非空，后增页面只能逐节点按 path 补——
 // 存在（含软删）即跳过，绝不复活被删菜单、绝不覆盖管理员的改名/调序/隐藏。
 func (u *menu) BackfillMissing(ctx context.Context, seeds []model.MenuSeed, resolvePermission func(method, path string) (uint, bool)) ([]string, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	if len(seeds) == 0 {
 		return nil, nil
 	}

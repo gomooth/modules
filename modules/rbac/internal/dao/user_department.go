@@ -33,14 +33,23 @@ type userDepartment struct {
 	dao dbrepo.IDAO[model.UserDepartment]
 }
 
-// NewUserDepartment 用户-部门绑定访问工厂。
+// NewUserDepartment 用户-部门绑定访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewUserDepartment() IUserDepartment {
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.UserDepartment](db)
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &userDepartment{}
+	}
+	d, err := dbrepo.NewDAO[model.UserDepartment](db)
+	if err != nil {
+		return &userDepartment{}
+	}
 	return &userDepartment{db: db, dao: d}
 }
 
 func (u *userDepartment) Creates(ctx context.Context, uds []*model.UserDepartment) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.userDepartment: database connection " + DBName() + " unavailable")
+	}
 	if len(uds) == 0 {
 		return nil
 	}
@@ -51,6 +60,9 @@ func (u *userDepartment) Creates(ctx context.Context, uds []*model.UserDepartmen
 }
 
 func (u *userDepartment) DeleteByUser(ctx context.Context, userID uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.userDepartment: database connection " + DBName() + " unavailable")
+	}
 	if err := u.db.WithContext(ctx).
 		Where("user_id = ?", userID).
 		Delete(&model.UserDepartment{}).Error; err != nil {
@@ -61,6 +73,9 @@ func (u *userDepartment) DeleteByUser(ctx context.Context, userID uint) error {
 
 // DepartmentsOfUser 绑定部门实体（启用部门）。
 func (u *userDepartment) DepartmentsOfUser(ctx context.Context, userID uint) ([]model.Department, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.userDepartment: database connection " + DBName() + " unavailable")
+	}
 	var depts []model.Department
 	err := u.db.WithContext(ctx).
 		Model(&model.Department{}).
@@ -75,6 +90,9 @@ func (u *userDepartment) DepartmentsOfUser(ctx context.Context, userID uint) ([]
 
 // RowsOfUser 绑定行列表。
 func (u *userDepartment) RowsOfUser(ctx context.Context, userID uint) ([]model.UserDepartment, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.userDepartment: database connection " + DBName() + " unavailable")
+	}
 	var rows []model.UserDepartment
 	err := u.db.WithContext(ctx).
 		Where("user_id = ?", userID).
@@ -87,6 +105,9 @@ func (u *userDepartment) RowsOfUser(ctx context.Context, userID uint) ([]model.U
 
 // PrimaryDepartmentOfUser 主部门（is_primary=true 的第一条；无则 nil）。
 func (u *userDepartment) PrimaryDepartmentOfUser(ctx context.Context, userID uint) (*model.Department, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.userDepartment: database connection " + DBName() + " unavailable")
+	}
 	var dept model.Department
 	err := u.db.WithContext(ctx).
 		Model(&model.Department{}).
@@ -104,6 +125,9 @@ func (u *userDepartment) PrimaryDepartmentOfUser(ctx context.Context, userID uin
 
 // ReplaceUserDepartments 用户-部门全量替换（事务原子；主部门标记随行更新）。
 func (u *userDepartment) ReplaceUserDepartments(ctx context.Context, userID uint, rows []*model.UserDepartment) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.userDepartment: database connection " + DBName() + " unavailable")
+	}
 	ids := make([]uint, 0, len(rows))
 	for _, r := range rows {
 		ids = append(ids, r.DepartmentID)

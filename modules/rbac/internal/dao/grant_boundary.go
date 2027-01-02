@@ -297,5 +297,8 @@ func rowLocking(tx *gorm.DB) func(*gorm.DB) *gorm.DB {
 
 // RoleIDsOfUser 用户当前有效绑定的角色 id 集（非事务裸读；不看角色启停）。
 func (u *rbacUserRole) RoleIDsOfUser(ctx context.Context, userID uint) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	return txCurrentRoleIDs(u.db.WithContext(ctx), userID)
 }

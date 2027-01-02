@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gomooth/framework/dbrepo"
+	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -24,14 +25,23 @@ type roleDepartment struct {
 	dao dbrepo.IDAO[model.RoleDepartment]
 }
 
-// NewRoleDepartment 角色部门集访问工厂。
+// NewRoleDepartment 角色部门集访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRoleDepartment() IRoleDepartment {
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.RoleDepartment](db)
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &roleDepartment{}
+	}
+	d, err := dbrepo.NewDAO[model.RoleDepartment](db)
+	if err != nil {
+		return &roleDepartment{}
+	}
 	return &roleDepartment{db: db, dao: d}
 }
 
 func (u *roleDepartment) Creates(ctx context.Context, rds []*model.RoleDepartment) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.roleDepartment: database connection " + DBName() + " unavailable")
+	}
 	if len(rds) == 0 {
 		return nil
 	}
@@ -42,6 +52,9 @@ func (u *roleDepartment) Creates(ctx context.Context, rds []*model.RoleDepartmen
 }
 
 func (u *roleDepartment) DeleteByRole(ctx context.Context, roleID uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.roleDepartment: database connection " + DBName() + " unavailable")
+	}
 	if err := u.db.WithContext(ctx).
 		Where("role_id = ?", roleID).
 		Delete(&model.RoleDepartment{}).Error; err != nil {
@@ -51,6 +64,9 @@ func (u *roleDepartment) DeleteByRole(ctx context.Context, roleID uint) error {
 }
 
 func (u *roleDepartment) DepartmentIDsOfRole(ctx context.Context, roleID uint) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.roleDepartment: database connection " + DBName() + " unavailable")
+	}
 	var ids []uint
 	err := u.db.WithContext(ctx).
 		Model(&model.RoleDepartment{}).
@@ -64,6 +80,9 @@ func (u *roleDepartment) DepartmentIDsOfRole(ctx context.Context, roleID uint) (
 
 // DepartmentIDsOfUser 用户启用角色（含策略=自定义的角色）的自定义集并集。
 func (u *roleDepartment) DepartmentIDsOfUser(ctx context.Context, userID uint) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.roleDepartment: database connection " + DBName() + " unavailable")
+	}
 	var ids []uint
 	err := u.db.WithContext(ctx).
 		Model(&model.RoleDepartment{}).

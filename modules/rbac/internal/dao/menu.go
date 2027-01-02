@@ -5,6 +5,7 @@ import (
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/framework/dbrepo"
+	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -50,20 +51,32 @@ type menu struct {
 	searcher dbrepo.ISearcher[model.Menu, filter.Menu]
 }
 
-// NewMenu 菜单访问工厂。
+// NewMenu 菜单访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewMenu() IMenu {
-	result := &menu{}
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.Menu](db)
-	s, _ := dbrepo.NewSearcher[model.Menu, filter.Menu](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &menu{}
+	}
+	result := &menu{db: db}
+	d, err := dbrepo.NewDAO[model.Menu](db)
+	if err != nil {
+		return &menu{}
+	}
+	s, err := dbrepo.NewSearcher[model.Menu, filter.Menu](db,
 		dbrepo.WithFilterTransfer[model.Menu, filter.Menu](result.buildFilter),
 		dbrepo.WithSortMapping[model.Menu, filter.Menu](result.getSortMapping()),
 	)
-	result.db, result.dao, result.searcher = db, d, s
+	if err != nil {
+		return &menu{}
+	}
+	result.dao, result.searcher = d, s
 	return result
 }
 
 func (u *menu) First(ctx context.Context, id uint) (*model.Menu, error) {
+	if u.dao == nil {
+		return nil, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	m, err := u.dao.First(ctx, id)
 	if err != nil {
 		return nil, wrapDBErr(err)
@@ -72,6 +85,9 @@ func (u *menu) First(ctx context.Context, id uint) (*model.Menu, error) {
 }
 
 func (u *menu) Create(ctx context.Context, m *model.Menu) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Create(ctx, m); err != nil {
 		return wrapDBErr(err)
 	}
@@ -79,6 +95,9 @@ func (u *menu) Create(ctx context.Context, m *model.Menu) error {
 }
 
 func (u *menu) Save(ctx context.Context, m *model.Menu) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Save(ctx, m); err != nil {
 		return wrapDBErr(err)
 	}
@@ -86,6 +105,9 @@ func (u *menu) Save(ctx context.Context, m *model.Menu) error {
 }
 
 func (u *menu) Delete(ctx context.Context, id uint) (int64, error) {
+	if u.dao == nil {
+		return 0, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	rows, err := u.dao.Delete(ctx, id)
 	if err != nil {
 		return 0, wrapDBErr(err)
@@ -94,6 +116,9 @@ func (u *menu) Delete(ctx context.Context, id uint) (int64, error) {
 }
 
 func (u *menu) Paginate(ctx context.Context, option dbquery.IQuery[filter.Menu]) ([]*model.Menu, uint, error) {
+	if u.searcher == nil {
+		return nil, 0, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	list, total, err := u.searcher.Paginate(ctx, option)
 	if err != nil {
 		return nil, 0, wrapDBErr(err)
@@ -104,6 +129,9 @@ func (u *menu) Paginate(ctx context.Context, option dbquery.IQuery[filter.Menu])
 // MenusOfUser 用户授权的启用菜单。同一菜单经多个角色到达时在查询源头去重
 // （DISTINCT 作用于菜单全列——join 只取 menus.* 列，去重即按整行；方言无关）。
 func (u *menu) MenusOfUser(ctx context.Context, userID uint) ([]model.Menu, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	var menus []model.Menu
 	err := u.db.WithContext(ctx).
 		Model(&model.Menu{}).
@@ -121,6 +149,9 @@ func (u *menu) MenusOfUser(ctx context.Context, userID uint) ([]model.Menu, erro
 
 // All 启用菜单全集。
 func (u *menu) All(ctx context.Context) ([]model.Menu, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	var menus []model.Menu
 	err := u.db.WithContext(ctx).
 		Where("state = 1").
@@ -135,6 +166,9 @@ func (u *menu) All(ctx context.Context) ([]model.Menu, error) {
 // AllIncludeDisabled 全量菜单（含停用）：归属解析以 path 建索引用——解析只管
 // id 指向，停用与否归展示层判定「未归属」。按 sort asc, id asc 稳定序。
 func (u *menu) AllIncludeDisabled(ctx context.Context) ([]model.Menu, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	var menus []model.Menu
 	err := u.db.WithContext(ctx).
 		Order("sort asc, id asc").
@@ -148,6 +182,9 @@ func (u *menu) AllIncludeDisabled(ctx context.Context) ([]model.Menu, error) {
 // CountByPermissionID 以其为页面入口权限点的未删菜单数（软删行不计——软删
 // 视同不存在；停用菜单仍是入口，计入）。
 func (u *menu) CountByPermissionID(ctx context.Context, permissionID uint) (int64, error) {
+	if u.db == nil {
+		return 0, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	var cnt int64
 	err := u.db.WithContext(ctx).
 		Model(&model.Menu{}).
@@ -161,6 +198,9 @@ func (u *menu) CountByPermissionID(ctx context.Context, permissionID uint) (int6
 
 // CountChildren 未删子节点数（软删行不计——软删视同不存在）。
 func (u *menu) CountChildren(ctx context.Context, id uint) (int64, error) {
+	if u.db == nil {
+		return 0, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	var cnt int64
 	err := u.db.WithContext(ctx).
 		Model(&model.Menu{}).
@@ -174,6 +214,9 @@ func (u *menu) CountChildren(ctx context.Context, id uint) (int64, error) {
 
 // ListByIDs 按 id 集批量查询（空集返回空）。
 func (u *menu) ListByIDs(ctx context.Context, ids []uint) ([]model.Menu, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.menu: database connection " + DBName() + " unavailable")
+	}
 	if len(ids) == 0 {
 		return []model.Menu{}, nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gomooth/framework/dbrepo"
+	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -21,14 +22,23 @@ type roleMenu struct {
 	dao dbrepo.IDAO[model.RoleMenu]
 }
 
-// NewRoleMenu 角色-菜单绑定访问工厂。
+// NewRoleMenu 角色-菜单绑定访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRoleMenu() IRoleMenu {
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.RoleMenu](db)
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &roleMenu{}
+	}
+	d, err := dbrepo.NewDAO[model.RoleMenu](db)
+	if err != nil {
+		return &roleMenu{}
+	}
 	return &roleMenu{db: db, dao: d}
 }
 
 func (u *roleMenu) Creates(ctx context.Context, rms []*model.RoleMenu) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.roleMenu: database connection " + DBName() + " unavailable")
+	}
 	if len(rms) == 0 {
 		return nil
 	}
@@ -39,6 +49,9 @@ func (u *roleMenu) Creates(ctx context.Context, rms []*model.RoleMenu) error {
 }
 
 func (u *roleMenu) DeleteByRole(ctx context.Context, roleID uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.roleMenu: database connection " + DBName() + " unavailable")
+	}
 	if err := u.db.WithContext(ctx).
 		Where("role_id = ?", roleID).
 		Delete(&model.RoleMenu{}).Error; err != nil {

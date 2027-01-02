@@ -51,14 +51,20 @@ type roleAuthorization struct {
 	db *gorm.DB
 }
 
-// NewRoleAuthorization 角色授权访问工厂。
+// NewRoleAuthorization 角色授权访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRoleAuthorization() IRoleAuthorization {
-	db, _ := global.Database().Get(DBName())
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &roleAuthorization{}
+	}
 	return &roleAuthorization{db: db}
 }
 
 // AuthorizationOfRole 角色当前有效绑定的菜单 id 集与权限点 id 集（各升序）。
 func (u *roleAuthorization) AuthorizationOfRole(ctx context.Context, roleID uint) (AuthorizationSnapshot, error) {
+	if u.db == nil {
+		return AuthorizationSnapshot{}, xerror.New("rbac dao.roleAuthorization: database connection " + DBName() + " unavailable")
+	}
 	db := u.db.WithContext(ctx)
 	menuIDs, err := txMenuIDsOfRole(db, roleID)
 	if err != nil {
@@ -77,6 +83,9 @@ func (u *roleAuthorization) AuthorizationOfRole(ctx context.Context, roleID uint
 // 角色行锁定读让并发替换在同一角色上串行化，判定读与写入同事务）。授权边界见
 // replaceAuthorizationVerdict。
 func (u *roleAuthorization) ReplaceAuthorizationGuarded(ctx context.Context, actorID, roleID uint, menuIDs, permissionIDs []uint, superTitle string) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.roleAuthorization: database connection " + DBName() + " unavailable")
+	}
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := replaceAuthorizationVerdict(tx, actorID, roleID, menuIDs, permissionIDs, superTitle, true); err != nil {
 			return err
@@ -93,6 +102,9 @@ func (u *roleAuthorization) ReplaceAuthorizationGuarded(ctx context.Context, act
 // PrecheckReplaceAuthorization 非事务预检：replaceAuthorizationVerdict 的不加锁
 // 形态（注入缝不触发），规则序与读失败落向与事务内完全一致。
 func (u *roleAuthorization) PrecheckReplaceAuthorization(ctx context.Context, actorID, roleID uint, menuIDs, permissionIDs []uint, superTitle string) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.roleAuthorization: database connection " + DBName() + " unavailable")
+	}
 	return replaceAuthorizationVerdict(u.db.WithContext(ctx), actorID, roleID, menuIDs, permissionIDs, superTitle, false)
 }
 

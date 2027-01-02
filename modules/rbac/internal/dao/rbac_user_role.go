@@ -41,14 +41,23 @@ type rbacUserRole struct {
 	dao dbrepo.IDAO[model.RbacUserRole]
 }
 
-// NewRbacUserRole 用户-角色绑定访问工厂。
+// NewRbacUserRole 用户-角色绑定访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRbacUserRole() IRbacUserRole {
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.RbacUserRole](db)
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &rbacUserRole{}
+	}
+	d, err := dbrepo.NewDAO[model.RbacUserRole](db)
+	if err != nil {
+		return &rbacUserRole{}
+	}
 	return &rbacUserRole{db: db, dao: d}
 }
 
 func (u *rbacUserRole) Creates(ctx context.Context, urs []*model.RbacUserRole) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	if len(urs) == 0 {
 		return nil
 	}
@@ -62,6 +71,9 @@ func (u *rbacUserRole) Creates(ctx context.Context, urs []*model.RbacUserRole) e
 // 不算存在，授权链也不认它）；软删行占用 (user_id, role_id) 唯一索引，
 // 重建走复活软删行。返回是否发生新建/复活。
 func (u *rbacUserRole) BindFirstOrCreate(ctx context.Context, userID, roleID uint) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	var row model.RbacUserRole
 	err := u.db.WithContext(ctx).Unscoped().
 		Where("user_id = ? AND role_id = ?", userID, roleID).
@@ -87,6 +99,9 @@ func (u *rbacUserRole) BindFirstOrCreate(ctx context.Context, userID, roleID uin
 }
 
 func (u *rbacUserRole) DeleteByUser(ctx context.Context, userID uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	if err := u.db.WithContext(ctx).
 		Where("user_id = ?", userID).
 		Delete(&model.RbacUserRole{}).Error; err != nil {
@@ -96,6 +111,9 @@ func (u *rbacUserRole) DeleteByUser(ctx context.Context, userID uint) error {
 }
 
 func (u *rbacUserRole) UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	var ids []uint
 	err := u.db.WithContext(ctx).
 		Model(&model.RbacUserRole{}).
@@ -111,6 +129,9 @@ func (u *rbacUserRole) UserIDsOfRole(ctx context.Context, roleID uint) ([]uint, 
 // 查询与绑定写入同事务，并发换绑经行锁串行化后事务内重判）。授权边界见
 // replaceUserRolesVerdict。
 func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := replaceUserRolesVerdict(tx, actorID, targetUserID, roleIDs, superTitle, true); err != nil {
 			return err
@@ -124,6 +145,9 @@ func (u *rbacUserRole) ReplaceUserRoles(ctx context.Context, actorID, targetUser
 // PrecheckReplaceUserRoles 非事务预检：replaceUserRolesVerdict 的不加锁形态
 // （注入缝不触发），规则序与读失败落向与事务内完全一致。
 func (u *rbacUserRole) PrecheckReplaceUserRoles(ctx context.Context, actorID, targetUserID uint, roleIDs []uint, superTitle string) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.rbacUserRole: database connection " + DBName() + " unavailable")
+	}
 	return replaceUserRolesVerdict(u.db.WithContext(ctx), actorID, targetUserID, roleIDs, superTitle, false)
 }
 

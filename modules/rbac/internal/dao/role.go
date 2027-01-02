@@ -69,20 +69,32 @@ type role struct {
 	searcher dbrepo.ISearcher[model.Role, filter.Role]
 }
 
-// NewRole 角色访问工厂。
+// NewRole 角色访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewRole() IRole {
-	result := &role{}
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.Role](db)
-	s, _ := dbrepo.NewSearcher[model.Role, filter.Role](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &role{}
+	}
+	result := &role{db: db}
+	d, err := dbrepo.NewDAO[model.Role](db)
+	if err != nil {
+		return &role{}
+	}
+	s, err := dbrepo.NewSearcher[model.Role, filter.Role](db,
 		dbrepo.WithFilterTransfer[model.Role, filter.Role](result.buildFilter),
 		dbrepo.WithSortMapping[model.Role, filter.Role](result.getSortMapping()),
 	)
-	result.db, result.dao, result.searcher = db, d, s
+	if err != nil {
+		return &role{}
+	}
+	result.dao, result.searcher = d, s
 	return result
 }
 
 func (u *role) First(ctx context.Context, id uint) (*model.Role, error) {
+	if u.dao == nil {
+		return nil, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	r, err := u.dao.First(ctx, id)
 	if err != nil {
 		return nil, wrapDBErr(err)
@@ -92,6 +104,9 @@ func (u *role) First(ctx context.Context, id uint) (*model.Role, error) {
 
 // FirstByTitle 按角色名定位（种子按保留名幂等定位依据）。
 func (u *role) FirstByTitle(ctx context.Context, title string) (*model.Role, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	var r model.Role
 	err := u.db.WithContext(ctx).Where("title = ?", title).First(&r).Error
 	if err != nil {
@@ -103,6 +118,9 @@ func (u *role) FirstByTitle(ctx context.Context, title string) (*model.Role, err
 // FirstByTitleUnscoped 含软删行定位（不存在返回 gorm.ErrRecordNotFound 原始值，
 // 便于调用方区分「行不存在」与「行被软删」两态——种子纠正的分支依据）。
 func (u *role) FirstByTitleUnscoped(ctx context.Context, title string) (*model.Role, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	var r model.Role
 	err := u.db.WithContext(ctx).Unscoped().Where("title = ?", title).First(&r).Error
 	if err != nil {
@@ -116,6 +134,9 @@ func (u *role) FirstByTitleUnscoped(ctx context.Context, title string) (*model.R
 
 // Restore 复活软删角色（清软删标记并回启用态）。
 func (u *role) Restore(ctx context.Context, id uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	err := u.db.WithContext(ctx).Unscoped().Model(&model.Role{}).
 		Where("id = ?", id).
 		Updates(map[string]any{"deleted_at": nil, "state": 1}).Error
@@ -126,6 +147,9 @@ func (u *role) Restore(ctx context.Context, id uint) error {
 }
 
 func (u *role) Create(ctx context.Context, r *model.Role) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Create(ctx, r); err != nil {
 		return wrapDBErr(err)
 	}
@@ -133,6 +157,9 @@ func (u *role) Create(ctx context.Context, r *model.Role) error {
 }
 
 func (u *role) Save(ctx context.Context, r *model.Role) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Save(ctx, r); err != nil {
 		return wrapDBErr(err)
 	}
@@ -140,6 +167,9 @@ func (u *role) Save(ctx context.Context, r *model.Role) error {
 }
 
 func (u *role) Delete(ctx context.Context, id uint) (int64, error) {
+	if u.dao == nil {
+		return 0, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	rows, err := u.dao.Delete(ctx, id)
 	if err != nil {
 		return 0, wrapDBErr(err)
@@ -148,6 +178,9 @@ func (u *role) Delete(ctx context.Context, id uint) (int64, error) {
 }
 
 func (u *role) Update(ctx context.Context, id uint, r *model.Role, fields ...string) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Update(ctx, id, r, fields...); err != nil {
 		return wrapDBErr(err)
 	}
@@ -155,6 +188,9 @@ func (u *role) Update(ctx context.Context, id uint, r *model.Role, fields ...str
 }
 
 func (u *role) Paginate(ctx context.Context, option dbquery.IQuery[filter.Role]) ([]*model.Role, uint, error) {
+	if u.searcher == nil {
+		return nil, 0, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	list, total, err := u.searcher.Paginate(ctx, option)
 	if err != nil {
 		return nil, 0, wrapDBErr(err)
@@ -164,6 +200,9 @@ func (u *role) Paginate(ctx context.Context, option dbquery.IQuery[filter.Role])
 
 // RolesOfUser 用户持有的启用角色（软删除与停用角色均不参与授权；按角色 id 升序）。
 func (u *role) RolesOfUser(ctx context.Context, userID uint) ([]model.Role, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	var roles []model.Role
 	err := u.db.WithContext(ctx).
 		Model(&model.Role{}).
@@ -180,6 +219,9 @@ func (u *role) RolesOfUser(ctx context.Context, userID uint) ([]model.Role, erro
 // RolesOfUsers 批量取多用户的启用角色（软删与停用不计入；同一用户的角色按
 // id 升序）。返回按 user_id 分组的映射——无角色用户无键，由调用方补空集条目。
 func (u *role) RolesOfUsers(ctx context.Context, userIDs []uint) (map[uint][]model.Role, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	out := make(map[uint][]model.Role, len(userIDs))
 	if len(userIDs) == 0 {
 		return out, nil
@@ -259,6 +301,9 @@ func IsUniqueViolation(err error) bool {
 
 // SetScope 角色数据权限设置（事务原子）。
 func (u *role) SetScope(ctx context.Context, roleID uint, scope attr.DataScope, departmentIDs []uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.Role{}).Where("id = ?", roleID).
 			Update("data_scope", scope).Error; err != nil {
@@ -297,6 +342,9 @@ func (u *role) SetScope(ctx context.Context, roleID uint, scope attr.DataScope, 
 // 不阻断。数据范围未设取最窄（本部门——fail-secure 方向）；自定义范围（种子
 // 不携带部门集，建出的角色看不到任何数据）、非法范围与空标题报参数错误。
 func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, resolvePermission func(method, path string) (uint, bool), resolveMenu func(path string) (uint, bool)) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	if len(seed.Title) == 0 {
 		return false, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -358,6 +406,9 @@ func (u *role) CreateRoleWithBindings(ctx context.Context, seed model.RoleSeed, 
 // 写路径；契约见 IRole.GrantPermissions）。引用解析在事务外（回调可能查库
 // ——事务内不得再从连接池取连接），补缺在单事务内（现状集读与写入同事务）。
 func (u *role) GrantPermissions(ctx context.Context, roleTitle string, refs []string, resolve func(method, path string) (uint, bool)) (int, error) {
+	if u.db == nil {
+		return 0, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	if len(roleTitle) == 0 {
 		return 0, xerror.NewXCode(xcode.DBRequestParamError)
 	}
@@ -416,6 +467,9 @@ func (u *role) GrantPermissions(ctx context.Context, roleTitle string, refs []st
 // IRole.GrantMenus）。与 GrantPermissions 同形：引用解析在事务外（回调可能查库
 // ——事务内不得再从连接池取连接），补缺在单事务内（现状集读与写入同事务）。
 func (u *role) GrantMenus(ctx context.Context, roleTitle string, refs []string, resolve func(path string) (uint, bool)) (int, error) {
+	if u.db == nil {
+		return 0, xerror.New("rbac dao.role: database connection " + DBName() + " unavailable")
+	}
 	if len(roleTitle) == 0 {
 		return 0, xerror.NewXCode(xcode.DBRequestParamError)
 	}

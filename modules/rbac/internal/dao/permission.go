@@ -9,6 +9,7 @@ import (
 
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/framework/dbrepo"
+	"github.com/gomooth/xerror"
 	"gorm.io/gorm"
 
 	"server-api/internal/global"
@@ -68,20 +69,32 @@ type permission struct {
 	searcher dbrepo.ISearcher[model.Permission, filter.Permission]
 }
 
-// NewPermission 权限点访问工厂。
+// NewPermission 权限点访问工厂（连接不可达时返回零值 DAO——方法内守卫报错）。
 func NewPermission() IPermission {
-	result := &permission{}
-	db, _ := global.Database().Get(DBName())
-	d, _ := dbrepo.NewDAO[model.Permission](db)
-	s, _ := dbrepo.NewSearcher[model.Permission, filter.Permission](db,
+	db, err := global.Database().Get(DBName())
+	if err != nil {
+		return &permission{}
+	}
+	result := &permission{db: db}
+	d, err := dbrepo.NewDAO[model.Permission](db)
+	if err != nil {
+		return &permission{}
+	}
+	s, err := dbrepo.NewSearcher[model.Permission, filter.Permission](db,
 		dbrepo.WithFilterTransfer[model.Permission, filter.Permission](result.buildFilter),
 		dbrepo.WithSortMapping[model.Permission, filter.Permission](result.getSortMapping()),
 	)
-	result.db, result.dao, result.searcher = db, d, s
+	if err != nil {
+		return &permission{}
+	}
+	result.dao, result.searcher = d, s
 	return result
 }
 
 func (u *permission) First(ctx context.Context, id uint) (*model.Permission, error) {
+	if u.dao == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	p, err := u.dao.First(ctx, id)
 	if err != nil {
 		return nil, wrapDBErr(err)
@@ -93,6 +106,9 @@ func (u *permission) First(ctx context.Context, id uint) (*model.Permission, err
 // 不存在返回 (nil, nil)（正常新建分支），真实读错误（连接失败等）原样上抛
 // ——调用方据此中止而非吞错新建。
 func (u *permission) FirstByAPIPoint(ctx context.Context, method, path string) (*model.Permission, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	var p model.Permission
 	err := u.db.WithContext(ctx).
 		Where("method = ? AND path = ? AND type = ?", method, path, attr.PermissionTypeAPI).
@@ -107,6 +123,9 @@ func (u *permission) FirstByAPIPoint(ctx context.Context, method, path string) (
 }
 
 func (u *permission) Create(ctx context.Context, p *model.Permission) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Create(ctx, p); err != nil {
 		return wrapDBErr(err)
 	}
@@ -114,6 +133,9 @@ func (u *permission) Create(ctx context.Context, p *model.Permission) error {
 }
 
 func (u *permission) Update(ctx context.Context, id uint, p *model.Permission, fields ...string) error {
+	if u.dao == nil {
+		return xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	if err := u.dao.Update(ctx, id, p, fields...); err != nil {
 		return wrapDBErr(err)
 	}
@@ -121,6 +143,9 @@ func (u *permission) Update(ctx context.Context, id uint, p *model.Permission, f
 }
 
 func (u *permission) Delete(ctx context.Context, id uint) (int64, error) {
+	if u.dao == nil {
+		return 0, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	rows, err := u.dao.Delete(ctx, id)
 	if err != nil {
 		return 0, wrapDBErr(err)
@@ -129,6 +154,9 @@ func (u *permission) Delete(ctx context.Context, id uint) (int64, error) {
 }
 
 func (u *permission) Paginate(ctx context.Context, option dbquery.IQuery[filter.Permission]) ([]*model.Permission, uint, error) {
+	if u.searcher == nil {
+		return nil, 0, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	list, total, err := u.searcher.Paginate(ctx, option)
 	if err != nil {
 		return nil, 0, wrapDBErr(err)
@@ -140,6 +168,9 @@ func (u *permission) Paginate(ctx context.Context, option dbquery.IQuery[filter.
 // 共享与直授重叠的同一点只计一次；停用角色/权限点不参与授权）；按 id 升序
 // ——缓存载荷稳定。
 func (u *permission) PermissionsOfUser(ctx context.Context, userID uint) ([]model.Permission, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	var perms []model.Permission
 	if err := whereUserHoldsPermission(
 		u.db.WithContext(ctx).Model(&model.Permission{}).Distinct(),
@@ -160,6 +191,9 @@ func (u *permission) PermissionsOfUser(ctx context.Context, userID uint) ([]mode
 // 点绑定放权——仅持 super 的账号不在结果里。点定位为精确匹配，不做 ":x" 段与
 // "/*" 尾缀的通配展开。无启用权限点命中返回空集（非 nil）。
 func (u *permission) UserIDsOfPermission(ctx context.Context, method, path string) ([]uint, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	variants := model.APIPointPathVariants(path)
 	conds := make([]string, 0, len(variants))
 	args := make([]interface{}, 0, len(variants)*2)
@@ -243,6 +277,9 @@ func (u *permission) getSortMapping() *dbquery.SortMapping {
 // 点；入口指向软删行的页面在合并授权时因入口不变量不可授权，须一并改指。迁移
 // 数只计角色绑定与用户直授两类（页面入口改指不计入）。
 func (u *permission) ConvergeDuplicateAPIPoints(ctx context.Context) (int64, int64, error) {
+	if u.db == nil {
+		return 0, 0, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	var rows []model.Permission
 	if err := u.db.WithContext(ctx).
 		Select("id", "method", "path", "type").
@@ -361,6 +398,9 @@ func migrateBindingsToKeeper(tx *gorm.DB, table, ownerCol string, keep, extra ui
 
 // ListByIDs 按 id 集批量查询（空集返回空）。
 func (u *permission) ListByIDs(ctx context.Context, ids []uint) ([]model.Permission, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	if len(ids) == 0 {
 		return []model.Permission{}, nil
 	}
@@ -376,6 +416,9 @@ func (u *permission) ListByIDs(ctx context.Context, ids []uint) ([]model.Permiss
 // 0 是编辑面「未归属」钉值不算悬空）。不再路由驱动，路由已下线的存量行同样
 // 参与补解析（下线端点的权限点仍留在授权树，按宿主归属表解析）。
 func (u *permission) ListUnresolvedAPIPoints(ctx context.Context) ([]model.Permission, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	var perms []model.Permission
 	err := u.db.WithContext(ctx).
 		Where("type = ?", attr.PermissionTypeAPI).
@@ -396,6 +439,9 @@ func (u *permission) liveMenuIDs() *gorm.DB {
 // ListAPIPoints 全量 API 权限点行（路由过滤退役的匹配数据源）：仅取匹配所需
 // 的最小列（id/method/path），软删行经 gorm 作用域排除——已退役行不重复处置。
 func (u *permission) ListAPIPoints(ctx context.Context) ([]model.Permission, error) {
+	if u.db == nil {
+		return nil, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	var perms []model.Permission
 	err := u.db.WithContext(ctx).
 		Select("id", "method", "path").
@@ -413,6 +459,9 @@ func (u *permission) ListAPIPoints(ctx context.Context) ([]model.Permission, err
 // 收敛口径在退役形态下无保留行可迁，直接清绑：被退役路由不再是权限点，绑定
 // 它的角色与用户不得残留死绑定。
 func (u *permission) RetireAPIPoints(ctx context.Context, ids []uint) (int64, int64, error) {
+	if u.db == nil {
+		return 0, 0, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	if len(ids) == 0 {
 		return 0, 0, nil
 	}
@@ -458,6 +507,9 @@ func (u *permission) RetireAPIPoints(ctx context.Context, ids []uint) (int64, in
 // 行被更新（守卫条件与 ListUnresolvedAPIPoints 同一判定——指向活菜单的行与
 // 已钉 0 在并发下也不会被覆盖）。
 func (u *permission) UpdateMenuIDIfUnresolved(ctx context.Context, id, menuID uint) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	res := u.db.WithContext(ctx).
 		Model(&model.Permission{}).
 		Where("id = ? AND (menu_id IS NULL OR (menu_id <> 0 AND menu_id NOT IN (?)))", id, u.liveMenuIDs()).
@@ -471,6 +523,9 @@ func (u *permission) UpdateMenuIDIfUnresolved(ctx context.Context, id, menuID ui
 // UpdateMenuIDIfDangling 仅当归属悬空时改写，返回是否有行被更新（守卫不含
 // NULL——页面入口点的 NULL 归属是设计态，不在此回填）。
 func (u *permission) UpdateMenuIDIfDangling(ctx context.Context, id, menuID uint) (bool, error) {
+	if u.db == nil {
+		return false, xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	res := u.db.WithContext(ctx).
 		Model(&model.Permission{}).
 		Where("id = ? AND menu_id <> 0 AND menu_id NOT IN (?)", id, u.liveMenuIDs()).
@@ -501,6 +556,12 @@ func injectWriteFault(step string) error {
 // 整体回滚——名称/启停落库后归属写失败若半途返回，刚停用的权限点会按缓存继续
 // 授权至 TTL 到期，且该路径上的缓存失效调用被跳过。
 func (u *permission) Modify(ctx context.Context, id uint, title string, state int8, menuID *uint) error {
+	if u.db == nil {
+		return xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
+	if u.dao == nil {
+		return xerror.New("rbac dao.permission: database connection " + DBName() + " unavailable")
+	}
 	return u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 名称与启停（显式列更新零值可写——state 落 0 合法）
 		if err := u.dao.WithTx(tx).Update(ctx, id, &model.Permission{Title: title, State: state}, "title", "state"); err != nil {
