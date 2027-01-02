@@ -2,7 +2,6 @@ package roles
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -56,7 +55,8 @@ func TestRolesCRUD(t *testing.T) {
 
 	// 标题冲突（唯一约束语义 → 业务错误码）
 	_, err = svc.Create(ctx, &CreateRequest{Title: "svc-roles-admin", State: 1, DataScope: 1})
-	assert.Error(t, err, "重复标题应返回冲突错误")
+	require.Error(t, err, "重复标题应返回冲突错误")
+	assert.True(t, xerror.IsErrorCode(err, ecode.RoleTitleExists.Code()), "应落 RoleTitleExists 业务码，实际: %v", err)
 
 	// 详情
 	got, err := svc.First(ctx, created.ID)
@@ -333,44 +333,6 @@ func TestEntityConversion(t *testing.T) {
 	assert.Equal(t, "用户列表", pb.Title)
 	assert.Equal(t, "GET", pb.Method)
 	assert.Equal(t, "/users", pb.Path)
-}
-
-// TestIsUniqueViolationDialects 唯一冲突跨方言识别：MySQL/sqlite/PostgreSQL
-// 三种驱动文案命中；其余错误（含仅列名含 unique 的普通错误、正文恰好含 23505
-// 数字的非唯一冲突错误、其他 SQLSTATE 的约束错误）不误判。
-func TestIsUniqueViolationDialects(t *testing.T) {
-	hits := []string{
-		// MySQL：Duplicate entry
-		"Error 1062 (23000): Duplicate entry 'svc-dup' for key 'roles.title'",
-		// sqlite：UNIQUE constraint failed
-		"UNIQUE constraint failed: roles.title",
-		// PostgreSQL：duplicate key + SQLSTATE 23505（驱动原样文案）
-		`ERROR: duplicate key value violates unique constraint "roles_title_key" (SQLSTATE 23505)`,
-		`ERROR: duplicate key value violates unique constraint "x" (SQLSTATE 23505)`,
-	}
-	for _, msg := range hits {
-		assert.True(t, dao.IsUniqueViolation(errors.New(msg)), "应识别为唯一冲突: %s", msg)
-	}
-
-	misses := []string{
-		"Error 1146 (42S02): Table 'platform.roles' doesn't exist",
-		"Unknown column 'unique_title' in 'field list'",
-		"database is locked",
-		// 正文含 23505 数字但非 SQLSTATE 标注
-		"Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction id=1235050",
-		"pq: could not serialize access due to concurrent update, trace=23505",
-		// 其他 SQLSTATE 的约束错误不是唯一冲突（23503 外键违反）
-		`ERROR: insert or update on table "role_permissions" violates foreign key constraint "fk" (SQLSTATE 23503)`,
-	}
-	for _, msg := range misses {
-		assert.False(t, dao.IsUniqueViolation(errors.New(msg)), "不应误判为唯一冲突: %q", msg)
-	}
-	assert.False(t, dao.IsUniqueViolation(nil))
-
-	// 服务层唯一冲突兜底走同一判定
-	assert.True(t, isDuplicateEntry(errors.New("UNIQUE constraint failed: roles.title")))
-	assert.False(t, isDuplicateEntry(errors.New("boom")))
-	assert.False(t, isDuplicateEntry(nil))
 }
 
 // TestRolesOfUsersFiltersInactive 批量用户角色：停用角色不计入、无角色用户

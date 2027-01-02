@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 
+	"github.com/gomooth/framework/dberror"
 	"github.com/gomooth/framework/dbquery"
 	"github.com/gomooth/xerror"
 
@@ -53,7 +54,7 @@ func (s *Service) Create(ctx context.Context, in *CreateRequest) (*RoleEntity, e
 		DataScope: in.DataScope,
 	}
 	if err := dao.NewRole().Create(ctx, record); err != nil {
-		if isDuplicateEntry(err) {
+		if dberror.IsDuplicateEntry(err) {
 			return nil, xerror.NewXCode(ecode.RoleTitleExists)
 		}
 		return nil, err
@@ -95,7 +96,7 @@ func (s *Service) Modify(ctx context.Context, id uint, in *ModifyRequest) (*Role
 	record.State = in.State
 	record.DataScope = in.DataScope
 	if err := dao.NewRole().Save(ctx, record); err != nil {
-		if isDuplicateEntry(err) {
+		if dberror.IsDuplicateEntry(err) {
 			return nil, xerror.NewXCode(ecode.RoleTitleExists)
 		}
 		return nil, err
@@ -350,10 +351,4 @@ func toPermBrief(p *model.Permission) PermBrief {
 		Method:      p.Method,
 		Path:        p.Path,
 	}
-}
-
-// isDuplicateEntry 唯一索引冲突兜底判定（跨方言文案归一在 dao.IsUniqueViolation
-// ——标题唯一索引兜底并发窗口）。
-func isDuplicateEntry(err error) bool {
-	return dao.IsUniqueViolation(err)
 }

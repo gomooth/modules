@@ -22,6 +22,7 @@ import (
 type Controller struct {
 }
 
+// Paginate 角色分页列表。
 func (c *Controller) Paginate(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
@@ -40,6 +41,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 	rru.ListWithPagination(total, records)
 }
 
+// Create 新建角色（标题唯一；保留名 super 拒建）。
 func (c *Controller) Create(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
@@ -63,6 +65,7 @@ func (c *Controller) Create(ctx *gin.Context) {
 	rru.Post(entity)
 }
 
+// Detail 角色详情。
 func (c *Controller) Detail(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
@@ -81,6 +84,7 @@ func (c *Controller) Detail(ctx *gin.Context) {
 	rru.Retrieve(entity)
 }
 
+// Modify 修改角色（标题改判唯一冲突；保留名 super 只放行备注与数据范围类字段）。
 func (c *Controller) Modify(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
@@ -110,6 +114,7 @@ func (c *Controller) Modify(ctx *gin.Context) {
 	rru.Post(entity)
 }
 
+// Delete 删除角色（软删）。
 func (c *Controller) Delete(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 

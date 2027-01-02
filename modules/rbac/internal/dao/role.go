@@ -283,22 +283,6 @@ func wrapDBErr(err error) error {
 	return xerror.WrapWithXCode(err, xcode.DBFailed)
 }
 
-// IsUniqueViolation 唯一索引冲突的跨方言判定（错误文本小写归一后匹配：
-// MySQL「Duplicate entry」、sqlite「UNIQUE constraint failed」、PostgreSQL
-// 「duplicate key」与 SQLSTATE 标注「sqlstate 23505」——按标注整体匹配，
-// 正文恰好含同一串数字的错误不误判）。用于唯一索引兜底并发窗口的业务码
-// 归一——错误文案命不中即非唯一冲突，不误伤普通失败。
-func IsUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "duplicate entry") ||
-		strings.Contains(msg, "unique constraint") ||
-		strings.Contains(msg, "duplicate key") ||
-		strings.Contains(msg, "sqlstate 23505")
-}
-
 // SetScope 角色数据权限设置（事务原子）。
 func (u *role) SetScope(ctx context.Context, roleID uint, scope attr.DataScope, departmentIDs []uint) error {
 	if u.db == nil {

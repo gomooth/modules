@@ -14,6 +14,7 @@ import (
 type Controller struct {
 }
 
+// Paginate 权限点分页列表。
 func (c *Controller) Paginate(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
@@ -32,6 +33,7 @@ func (c *Controller) Paginate(ctx *gin.Context) {
 	rru.ListWithPagination(total, records)
 }
 
+// Detail 权限点详情。
 func (c *Controller) Detail(ctx *gin.Context) {
 	rru := lang.NewResponse(ctx, true)
 
